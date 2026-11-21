@@ -1,0 +1,140 @@
+import React, { useState } from 'react';
+import { AppProvider, useApp } from './context/AppContext';
+import { AdminPanelView } from './components/AdminPanelView';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { ExamView } from './components/ExamView';
+import { Header } from './components/Header';
+import { HomeView } from './components/HomeView';
+import { InfoModal, type InfoModalType } from './components/InfoModal';
+import { LeaderboardView } from './components/LeaderboardView';
+import { LoginModal } from './components/LoginModal';
+import { ReadingView } from './components/ReadingView';
+import { SegmentsView } from './components/SegmentsView';
+import { UserDashboardView } from './components/UserDashboardView';
+
+const AppShell: React.FC = () => {
+  const { bn, route, navigate, siteSettings, toast, clearToast } = useApp();
+  const [loginModalState, setLoginModalState] = useState<{ open: boolean; mode: 'user' | 'admin' }>({
+    open: false,
+    mode: 'user',
+  });
+  const [infoModal, setInfoModal] = useState<InfoModalType>(null);
+
+  const renderView = () => {
+    switch (route) {
+      case 'home':
+        return <HomeView />;
+      case 'segments':
+        return <SegmentsView detailMode={false} />;
+      case 'segment_detail':
+        return <SegmentsView detailMode={true} />;
+      case 'reading':
+        return <ReadingView modeType="reading" />;
+      case 'latest_questions':
+        return <ReadingView modeType="latest_questions" />;
+      case 'previous_year':
+        return <ReadingView modeType="previous_year" />;
+      case 'exam':
+        return <ExamView liveOnly={false} />;
+      case 'live_exams':
+        return <ExamView liveOnly={true} />;
+      case 'leaderboard':
+        return (
+          <LeaderboardView
+            isLeaderboard={true}
+            onOpenLogin={() => setLoginModalState({ open: true, mode: 'user' })}
+          />
+        );
+      case 'results':
+        return (
+          <LeaderboardView
+            isLeaderboard={false}
+            onOpenLogin={() => setLoginModalState({ open: true, mode: 'user' })}
+          />
+        );
+      case 'dashboard':
+        return <UserDashboardView />;
+      case 'admin':
+        return <AdminPanelView />;
+      default:
+        return <HomeView />;
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#091122] text-slate-100 flex flex-col pb-16 lg:pb-0">
+      <Header
+        onOpenLogin={(mode) => setLoginModalState({ open: true, mode })}
+        onOpenInfoModal={(type) => setInfoModal(type)}
+      />
+
+      <main className="flex-1 w-full max-w-[1360px] mx-auto px-4 py-6 sm:py-8">
+        {renderView()}
+      </main>
+
+      <footer className="border-t border-slate-800/80 bg-[#0b152a]/80 mt-8">
+        <div className="max-w-[1360px] mx-auto px-4 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-400">
+          <div>
+            <strong className="text-slate-200">{siteSettings.siteName}</strong> ·{' '}
+            {bn(siteSettings.taglineBn, siteSettings.taglineEn)}
+          </div>
+          <div className="flex items-center gap-4 flex-wrap">
+            <button type="button" onClick={() => setInfoModal('about')} className="hover:text-white">
+              {bn('সম্পর্কে', 'About')}
+            </button>
+            <button type="button" onClick={() => setInfoModal('contact')} className="hover:text-white">
+              {bn('যোগাযোগ', 'Contact')}
+            </button>
+            <button type="button" onClick={() => setInfoModal('help')} className="hover:text-white">
+              {bn('সহায়তা', 'Help')}
+            </button>
+            <button type="button" onClick={() => navigate('dashboard')} className="hover:text-white">
+              {bn('শিক্ষার্থী অ্যাকাউন্ট', 'Student Account')}
+            </button>
+            <button type="button" onClick={() => navigate('admin')} className="text-indigo-300 hover:text-indigo-200 font-semibold">
+              {bn('অ্যাডমিন প্যানেল', 'Admin Panel')}
+            </button>
+          </div>
+        </div>
+      </footer>
+
+      <LoginModal
+        open={loginModalState.open}
+        mode={loginModalState.mode}
+        onClose={() => setLoginModalState((prev) => ({ ...prev, open: false }))}
+      />
+
+      <InfoModal
+        type={infoModal}
+        onClose={() => setInfoModal(null)}
+        onOpenLogin={() => setLoginModalState({ open: true, mode: 'user' })}
+      />
+
+      {toast && (
+        <div
+          role="status"
+          onClick={clearToast}
+          className={`fixed bottom-20 lg:bottom-6 right-4 z-50 max-w-sm px-4 py-3 rounded-xl shadow-2xl border text-xs font-bold cursor-pointer transition-all ${
+            toast.type === 'success'
+              ? 'bg-emerald-950/95 border-emerald-500/50 text-emerald-100'
+              : toast.type === 'error'
+                ? 'bg-rose-950/95 border-rose-500/50 text-rose-100'
+                : 'bg-[#0f1b33]/95 border-indigo-500/50 text-indigo-100'
+          }`}
+        >
+          {toast.text}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AppProvider>
+        <AppShell />
+      </AppProvider>
+    </ErrorBoundary>
+  );
+}

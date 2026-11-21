@@ -1,0 +1,170 @@
+export type OptionKey = 'A' | 'B' | 'C' | 'D';
+
+export type AppRoute =
+  | 'home'
+  | 'segments'
+  | 'segment_detail'
+  | 'reading'
+  | 'latest_questions'
+  | 'previous_year'
+  | 'exam'
+  | 'live_exams'
+  | 'leaderboard'
+  | 'results'
+  | 'dashboard'
+  | 'admin';
+
+export interface SiteSettings {
+  siteName: string;
+  taglineBn: string;
+  taglineEn: string;
+  contactEmail: string;
+  aboutBn: string;
+  aboutEn: string;
+  helpBn: string;
+  helpEn: string;
+  defaultLanguage: 'bn' | 'en';
+}
+
+export interface ExamSegment {
+  id: string;
+  slug: string;
+  nameBn: string;
+  nameEn: string;
+  descriptionBn: string;
+  descriptionEn: string;
+  icon: string;
+  color: string;
+  order: number;
+  enabled: boolean;
+  defaultDurationMinutes: number;
+  defaultNegativeMark: number;
+  defaultPassMarks: number;
+  fromFirestore?: boolean;
+}
+
+export interface QuestionOptions {
+  A: string;
+  B: string;
+  C: string;
+  D: string;
+}
+
+export interface Question {
+  id: string;
+  segmentId: string;
+  question: string;
+  options: QuestionOptions;
+  correctAnswer: OptionKey;
+  explanation?: string;
+  hideExplanation?: boolean;
+  marksDistribution?: string;
+  sourceName?: string;
+  sourceUrl?: string;
+  googleSearchUrl?: string;
+  subject?: string;
+  topic?: string;
+  difficulty?: 'easy' | 'medium' | 'hard';
+  createdAt: string;
+  publishedAt?: string;
+  verificationStatus?: string;
+  publicationStatus: 'published' | 'draft';
+  isPreviousYear?: boolean;
+  examYear?: string;
+  fromFirestore?: boolean;
+  _fbAuthorUid?: string;
+  _fbCreatedAt?: unknown;
+}
+
+export interface Exam {
+  id: string;
+  titleBn: string;
+  titleEn: string;
+  segmentId: string;
+  questionIds: string[];
+  totalQuestions: number;
+  totalMarks: number;
+  marksDistribution?: string;
+  durationMinutes: number;
+  negativeMarkPerWrong: number;
+  passingMarks: number;
+  randomQuestionOrder: boolean;
+  randomOptionOrder: boolean;
+  maxAttempts: number;
+  startDate?: string;
+  endDate?: string;
+  resultPublishedDate?: string;
+  instructionsBn: string;
+  instructionsEn: string;
+  status: 'live' | 'practice' | 'upcoming' | 'archived';
+  featured: boolean;
+  fromFirestore?: boolean;
+  _fbAuthorUid?: string;
+  _fbCreatedAt?: unknown;
+}
+
+export interface ExamAttempt {
+  id: string;
+  uid?: string;
+  examId: string;
+  examTitle: string;
+  segmentId: string;
+  studentName: string;
+  submittedAt: string;
+  totalQuestions: number;
+  correctCount: number;
+  wrongCount: number;
+  unansweredCount: number;
+  totalMarks: number;
+  marksObtained: number;
+  accuracyPercent: number;
+  passed: boolean;
+  cloudSynced?: boolean;
+}
+
+export interface UserProfile {
+  name: string;
+  targetSegmentId: string;
+  bookmarkedIds: string[];
+  studiedIds: string[];
+  email?: string;
+  photoURL?: string;
+  role?: 'Student' | 'Admin';
+}
+
+export type PdfEngineMode = 'auto' | 'ocr' | 'text';
+export type PdfOcrLang = 'ben+eng' | 'ben' | 'eng' | 'ben+ara+eng' | 'ben+hin+eng' | 'ben+urd+eng';
+export type PdfColMode = 'auto' | '2col' | '1col';
+
+export interface DraftQuestion {
+  id: string;
+  segmentId: string;
+  question: string;
+  options: QuestionOptions;
+  correctAnswer: OptionKey;
+  explanation: string;
+  autoExplanation: string;
+  showExp: boolean;
+  sourceName: string;
+  sourceUrl?: string;
+  googleSearchUrl: string;
+  needsVerify?: boolean;
+  publicationStatus: 'published' | 'draft';
+}
+
+export interface PaperMeta {
+  segmentId: string;
+  examName: string;
+  durationMinutes: number;
+  marksDistribution: string;
+  totalMarks: number;
+  negativeMark: number;
+}
+
+export interface BulkPaper extends PaperMeta {
+  id: string;
+  questions: DraftQuestion[];
+  includeExp: boolean;
+  published: boolean;
+  expanded: boolean;
+}

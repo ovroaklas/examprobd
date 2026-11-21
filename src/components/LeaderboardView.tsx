@@ -1,0 +1,168 @@
+import React, { useMemo, useState } from 'react';
+import { useApp } from '../context/AppContext';
+
+export const LeaderboardView: React.FC<{ isLeaderboard?: boolean; onOpenLogin: () => void }> = ({
+  isLeaderboard = true,
+  onOpenLogin,
+}) => {
+  const { bn, leaderboard, segments, exams, user, goBack } = useApp();
+  const [range, setRange] = useState<'daily' | 'weekly' | 'monthly' | 'all'>('all');
+  const [segFilter, setSegFilter] = useState('all');
+  const [examFilter, setExamFilter] = useState('all');
+
+  const rows = useMemo(() => {
+    const now = Date.now();
+    return leaderboard
+      .filter((a) => {
+        if (segFilter !== 'all' && a.segmentId !== segFilter) return false;
+        if (examFilter !== 'all' && a.examId !== examFilter) return false;
+        if (range !== 'all') {
+          const diffDays = (now - new Date(a.submittedAt).getTime()) / (1000 * 60 * 60 * 24);
+          if (range === 'daily' && diffDays > 1) return false;
+          if (range === 'weekly' && diffDays > 7) return false;
+          if (range === 'monthly' && diffDays > 30) return false;
+        }
+        return true;
+      })
+      .sort((a, b) =>
+        isLeaderboard
+          ? b.marksObtained - a.marksObtained || b.accuracyPercent - a.accuracyPercent
+          : new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime()
+      );
+  }, [leaderboard, segFilter, examFilter, range, isLeaderboard]);
+
+  return (
+    <div className="my-5 space-y-4">
+      <button
+        type="button"
+        onClick={goBack}
+        className="px-3.5 py-2 rounded-xl bg-[#132240] border border-slate-700/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
+      >
+        ← {bn('পূর্বের পেজে ফিরে যান', 'Back')}
+      </button>
+
+      <div className="flex items-end justify-between flex-wrap gap-3">
+        <h1 className="text-2xl font-extrabold text-white">
+          {isLeaderboard ? bn('গ্লোবাল রিয়েল-টাইম লিডারবোর্ড', 'Global Real-Time Leaderboard') : bn('পরীক্ষার ফলাফল আর্কাইভ', 'Results Archive')}
+        </h1>
+
+        <div className="flex flex-wrap gap-1.5">
+          {(
+            [
+              ['daily', bn('দৈনিক', 'Daily')],
+              ['weekly', bn('সাপ্তাহিক', 'Weekly')],
+              ['monthly', bn('মাসিক', 'Monthly')],
+              ['all', bn('সর্বকালীন', 'All-Time')],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setRange(id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                range === id ? 'bg-indigo-600 text-white' : 'bg-[#132240] text-slate-300 hover:text-white'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <select
+          value={segFilter}
+          onChange={(e) => {
+            setSegFilter(e.target.value);
+            setExamFilter('all');
+          }}
+          className="px-3.5 py-2.5 rounded-xl bg-[#091122] border border-slate-700/70 text-sm text-white"
+        >
+          <option value="all">{bn('সকল বিভাগ', 'All Segments')}</option>
+          {segments.map((s) => (
+            <option key={s.id} value={s.id}>
+              {bn(s.nameBn, s.nameEn)}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={examFilter}
+          onChange={(e) => setExamFilter(e.target.value)}
+          className="px-3.5 py-2.5 rounded-xl bg-[#091122] border border-slate-700/70 text-sm text-white"
+        >
+          <option value="all">{bn('সকল পরীক্ষা', 'All Exams')}</option>
+          {exams
+            .filter((e) => segFilter === 'all' || e.segmentId === segFilter)
+            .map((e) => (
+              <option key={e.id} value={e.id}>
+                {bn(e.titleBn, e.titleEn)}
+              </option>
+            ))}
+        </select>
+      </div>
+
+      <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between flex-wrap gap-3 text-xs text-emerald-200">
+        <span>
+          {user
+            ? bn(
+                `গ্লোবাল লাইভ লিডারবোর্ড সক্রিয় — সাইন-ইনকৃত: ${user.displayName || user.email}`,
+                `Global Live Leaderboard Active — Signed in as ${user.displayName || user.email}`
+              )
+            : bn(
+                'সকল শিক্ষার্থীর লাইভ র‍্যাংকিং দেখাচ্ছে। নিজের স্কোর গ্লোবাল লিডারবোর্ডে সেভ করতে Google সাইন-ইন করুন।',
+                'Showing live global rankings. Sign in with Google to save your scores globally.'
+              )}
+        </span>
+        {!user && (
+          <button
+            type="button"
+            onClick={onOpenLogin}
+            className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition-colors"
+          >
+            {bn('Google সাইন-ইন', 'Google Sign-In')}
+          </button>
+        )}
+      </div>
+
+      <div className="overflow-x-auto rounded-2xl border border-slate-800/80 bg-[#0f1b33]">
+        <table className="w-full text-left text-sm border-collapse">
+          <thead>
+            <tr className="bg-[#0b152a] text-xs text-slate-400 border-b border-slate-800">
+              <th className="py-3 px-4">#</th>
+              <th className="py-3 px-4">{bn('শিক্ষার্থী', 'Student')}</th>
+              <th className="py-3 px-4">{bn('পরীক্ষা', 'Exam')}</th>
+              <th className="py-3 px-4">{bn('সঠিক', 'Correct')}</th>
+              <th className="py-3 px-4">{bn('ভুল', 'Wrong')}</th>
+              <th className="py-3 px-4">{bn('সঠিকতা', 'Accuracy')}</th>
+              <th className="py-3 px-4">{bn('নম্বর', 'Score')}</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-800/60 tabular-nums">
+            {rows.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="py-8 text-center text-slate-400 text-xs">
+                  {bn('কোনো ফলাফল পাওয়া যায়নি।', 'No results recorded yet.')}
+                </td>
+              </tr>
+            ) : (
+              rows.map((r, i) => (
+                <tr key={r.id} className="hover:bg-slate-800/20">
+                  <td className="py-3 px-4 font-bold text-slate-300">{i + 1}</td>
+                  <td className="py-3 px-4 font-bold text-white">{r.studentName}</td>
+                  <td className="py-3 px-4 text-slate-300">{r.examTitle}</td>
+                  <td className="py-3 px-4 text-emerald-400">{r.correctCount}</td>
+                  <td className="py-3 px-4 text-rose-400">{r.wrongCount}</td>
+                  <td className="py-3 px-4 text-slate-300">{r.accuracyPercent}%</td>
+                  <td className="py-3 px-4 font-bold text-white">
+                    {r.marksObtained}/{r.totalMarks}
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};

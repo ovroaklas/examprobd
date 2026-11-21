@@ -1,0 +1,569 @@
+{
+  "entities": {
+    "ExamSegment": {
+      "title": "ExamSegment",
+      "description": "An examination category such as BCS, Primary Teacher Recruitment, NTRCA, or Bank Job.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slug": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "nameBn": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "nameEn": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "descriptionBn": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "descriptionEn": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "icon": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "color": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "order": {
+          "type": "number"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "defaultDurationMinutes": {
+          "type": "number"
+        },
+        "defaultNegativeMark": {
+          "type": "number"
+        },
+        "defaultPassMarks": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "nameBn",
+        "nameEn",
+        "order",
+        "enabled",
+        "defaultDurationMinutes",
+        "defaultNegativeMark",
+        "defaultPassMarks"
+      ]
+    },
+    "Question": {
+      "title": "Question",
+      "description": "A multiple-choice question belonging to an exam segment.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "segmentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "optA": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "optB": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "optC": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "optD": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "correctAnswer": {
+          "type": "string",
+          "enum": ["A", "B", "C", "D"]
+        },
+        "explanation": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "hideExplanation": {
+          "type": "boolean"
+        },
+        "marksDistribution": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "sourceName": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "sourceUrl": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "topic": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["easy", "medium", "hard"]
+        },
+        "publicationStatus": {
+          "type": "string",
+          "enum": ["published", "draft"]
+        },
+        "isPreviousYear": {
+          "type": "boolean"
+        },
+        "examYear": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "segmentId",
+        "question",
+        "optA",
+        "optB",
+        "optC",
+        "optD",
+        "correctAnswer",
+        "publicationStatus",
+        "authorUid",
+        "createdAt"
+      ]
+    },
+    "Exam": {
+      "title": "Exam",
+      "description": "A timed mock exam or practice test composed of curated questions.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "titleBn": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "titleEn": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "segmentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "questionIds": {
+          "type": "array"
+        },
+        "totalQuestions": {
+          "type": "number"
+        },
+        "totalMarks": {
+          "type": "number"
+        },
+        "marksDistribution": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "durationMinutes": {
+          "type": "number"
+        },
+        "negativeMarkPerWrong": {
+          "type": "number"
+        },
+        "passingMarks": {
+          "type": "number"
+        },
+        "randomQuestionOrder": {
+          "type": "boolean"
+        },
+        "randomOptionOrder": {
+          "type": "boolean"
+        },
+        "maxAttempts": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["live", "practice", "upcoming", "archived"]
+        },
+        "featured": {
+          "type": "boolean"
+        },
+        "instructionsBn": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "instructionsEn": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "titleBn",
+        "segmentId",
+        "questionIds",
+        "totalQuestions",
+        "totalMarks",
+        "durationMinutes",
+        "negativeMarkPerWrong",
+        "passingMarks",
+        "status",
+        "authorUid",
+        "createdAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user's private profile, target segment, bookmarks, and studied questions.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Student"]
+        },
+        "targetSegmentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bookmarkedIds": {
+          "type": "array"
+        },
+        "studiedIds": {
+          "type": "array"
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "enum": ["bn", "en"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "role",
+        "targetSegmentId",
+        "bookmarkedIds",
+        "studiedIds",
+        "createdAt"
+      ]
+    },
+    "ExamAttempt": {
+      "title": "ExamAttempt",
+      "description": "Private detailed record of an authenticated user's exam attempt.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "examId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "examTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "segmentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "totalQuestions": {
+          "type": "number"
+        },
+        "correctCount": {
+          "type": "number"
+        },
+        "wrongCount": {
+          "type": "number"
+        },
+        "unansweredCount": {
+          "type": "number"
+        },
+        "totalMarks": {
+          "type": "number"
+        },
+        "marksObtained": {
+          "type": "number"
+        },
+        "accuracyPercent": {
+          "type": "number"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "uid",
+        "examId",
+        "examTitle",
+        "segmentId",
+        "studentName",
+        "totalQuestions",
+        "correctCount",
+        "wrongCount",
+        "unansweredCount",
+        "totalMarks",
+        "marksObtained",
+        "accuracyPercent",
+        "passed",
+        "submittedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Publicly visible score entry on the Global Leaderboard.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "examId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "examTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "segmentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "totalQuestions": {
+          "type": "number"
+        },
+        "correctCount": {
+          "type": "number"
+        },
+        "wrongCount": {
+          "type": "number"
+        },
+        "unansweredCount": {
+          "type": "number"
+        },
+        "totalMarks": {
+          "type": "number"
+        },
+        "marksObtained": {
+          "type": "number"
+        },
+        "accuracyPercent": {
+          "type": "number"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "uid",
+        "studentName",
+        "examId",
+        "examTitle",
+        "segmentId",
+        "totalQuestions",
+        "correctCount",
+        "wrongCount",
+        "unansweredCount",
+        "totalMarks",
+        "marksObtained",
+        "accuracyPercent",
+        "passed",
+        "submittedAt"
+      ]
+    },
+    "SiteSettings": {
+      "title": "SiteSettings",
+      "description": "Global platform configuration and informational copy.",
+      "type": "object",
+      "properties": {
+        "siteName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "taglineBn": { "type": "string", "maxLength": 300 },
+        "taglineEn": { "type": "string", "maxLength": 300 },
+        "contactEmail": { "type": "string", "maxLength": 200 },
+        "aboutBn": { "type": "string", "maxLength": 2000 },
+        "aboutEn": { "type": "string", "maxLength": 2000 },
+        "helpBn": { "type": "string", "maxLength": 2000 },
+        "helpEn": { "type": "string", "maxLength": 2000 },
+        "defaultLanguage": { "type": "string", "enum": ["bn", "en"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["siteName", "defaultLanguage"]
+    }
+  },
+  "firestore": {
+    "/segments/{segmentId}": {
+      "schema": { "$ref": "#/entities/ExamSegment" },
+      "description": "Exam category segments; publicly readable when enabled, writable only by admin."
+    },
+    "/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/Question" },
+      "description": "MCQ question bank; published questions are publicly readable, writable only by admin."
+    },
+    "/exams/{examId}": {
+      "schema": { "$ref": "#/entities/Exam" },
+      "description": "Mock exams and practice tests; active exams are publicly readable, writable only by admin."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles and learning progress; strictly owner-accessible or admin."
+    },
+    "/attempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/ExamAttempt" },
+      "description": "Private exam attempt history owned by the authenticated user."
+    },
+    "/leaderboards/{entryId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Public leaderboard scores created by verified users and moderated by admin."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteSettings" },
+      "description": "Platform metadata and site settings; publicly readable, writable only by admin."
+    }
+  }
+}

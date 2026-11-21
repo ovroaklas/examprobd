@@ -1,0 +1,806 @@
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import {
+  collection,
+  doc,
+  getDoc,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  where,
+} from 'firebase/firestore';
+import {
+  auth,
+  commitBatchOps,
+  db,
+  deleteQuestionDoc,
+  formatFriendlyFirestoreError,
+  handleFirestoreError,
+  hydrateFirestoreAttempt,
+  hydrateFirestoreExam,
+  hydrateFirestoreQuestion,
+  isFirebaseAdminUser,
+  OperationType,
+  sanitizeDocId,
+  saveAttemptAndLeaderboardToFirestore,
+  seedDefaultsToFirestore,
+  signInWithGooglePopup,
+  signOutFirebase,
+  syncUserProfileDoc,
+  toFirestoreExamPayload,
+  toFirestoreQuestionPayload,
+  type BatchOp,
+} from '../lib/firebase';
+import { DEFAULT_SITE_SETTINGS, SEED_EXAMS, SEED_QUESTIONS, SEED_SEGMENTS } from '../data/seedData';
+import type {
+  AppRoute,
+  Exam,
+  ExamAttempt,
+  ExamSegment,
+  Question,
+  SiteSettings,
+  UserProfile,
+} from '../types';
+
+const LOCAL_STORAGE_KEY = 'job_exam_pro_aistudio_v1';
+
+interface LocalPersistedData {
+  lang: 'bn' | 'en';
+  profile: UserProfile;
+  attempts: ExamAttempt[];
+}
+
+function loadLocalData(): LocalPersistedData {
+  try {
+    const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        lang: parsed.lang === 'en' ? 'en' : 'bn',
+        profile: {
+          name: parsed.profile?.name || 'শিক্ষার্থী',
+          targetSegmentId: parsed.profile?.targetSegmentId || 'seg-bcs',
+          bookmarkedIds: Array.isArray(parsed.profile?.bookmarkedIds) ? parsed.profile.bookmarkedIds : [],
+          studiedIds: Array.isArray(parsed.profile?.studiedIds) ? parsed.profile.studiedIds : [],
+        },
+        attempts: Array.isArray(parsed.attempts) ? parsed.attempts : [],
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return {
+    lang: 'bn',
+    profile: {
+      name: 'শিক্ষার্থী',
+      targetSegmentId: 'seg-bcs',
+      bookmarkedIds: [],
+      studiedIds: [],
+    },
+    attempts: [],
+  };
+}
+
+export interface ToastMessage {
+  id: number;
+  text: string;
+  type: 'success' | 'error' | 'info';
+}
+
+interface AppContextValue {
+  lang: 'bn' | 'en';
+  bn: (bnText: string, enText: string) => string;
+  toggleLanguage: () => void;
+  route: AppRoute;
+  activeSegmentId: string;
+  canGoBack: boolean;
+  navigate: (next: AppRoute, segmentId?: string) => void;
+  goBack: () => void;
+  readingSegFilter: string;
+  setReadingSegFilter: (segId: string) => void;
+  launchReadingForSegment: (segId: string) => void;
+  selectedExamForStart: Exam | null;
+  setSelectedExamForStart: (ex: Exam | null) => void;
+  openExamInstructions: (exam: Exam) => void;
+  user: User | null;
+  authReady: boolean;
+  isAdmin: boolean;
+  authErrorHint: string;
+  signInWithGoogle: (selectAccount?: boolean) => Promise<User | null>;
+  signOutUser: () => Promise<void>;
+  siteSettings: SiteSettings;
+  segments: ExamSegment[];
+  questions: Question[];
+  exams: Exam[];
+  userAttempts: ExamAttempt[];
+  leaderboard: ExamAttempt[];
+  profile: UserProfile;
+  pendingLeaderboardAttempt: ExamAttempt | null;
+  updateProfile: (name: string, targetSegmentId: string) => Promise<void>;
+  toggleBookmark: (qId: string) => Promise<void>;
+  markStudied: (qId: string) => Promise<void>;
+  recordExamAttempt: (attempt: ExamAttempt) => Promise<void>;
+  publishPendingAttempt: () => Promise<void>;
+  publishQuestionsAndExam: (questions: Question[], exam: Exam) => Promise<boolean>;
+  updateQuestion: (question: Question) => Promise<boolean>;
+  deleteQuestion: (questionId: string) => Promise<boolean>;
+  updateExamAndQuestions: (exam: Exam, updatedQuestions: Question[]) => Promise<boolean>;
+  batchUpdateQuestionExplanations: (updatedQuestions: Question[]) => Promise<boolean>;
+  seedDefaults: () => Promise<boolean>;
+  toast: ToastMessage | null;
+  showToast: (text: string, type?: 'success' | 'error' | 'info') => void;
+  clearToast: () => void;
+  cloudSyncedCount: { questions: number; exams: number; leaderboard: number };
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const initialLocal = useMemo(() => loadLocalData(), []);
+  const [lang, setLang] = useState<'bn' | 'en'>(initialLocal.lang);
+  const [profile, setProfile] = useState<UserProfile>(initialLocal.profile);
+  const [localAttempts, setLocalAttempts] = useState<ExamAttempt[]>(initialLocal.attempts);
+
+  const [route, setRoute] = useState<AppRoute>('home');
+  const [history, setHistory] = useState<Array<{ route: AppRoute; segId: string }>>([]);
+  const [activeSegmentId, setActiveSegmentId] = useState<string>('seg-bcs');
+  const [readingSegFilter, setReadingSegFilter] = useState<string>('all');
+  const [selectedExamForStart, setSelectedExamForStart] = useState<Exam | null>(null);
+
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [authErrorHint, setAuthErrorHint] = useState<string>('');
+
+  const [cloudSegments, setCloudSegments] = useState<ExamSegment[]>([]);
+  const [cloudQuestions, setCloudQuestions] = useState<Question[]>([]);
+  const [cloudExams, setCloudExams] = useState<Exam[]>([]);
+  const [cloudLeaderboard, setCloudLeaderboard] = useState<ExamAttempt[]>([]);
+  const [cloudUserAttempts, setCloudUserAttempts] = useState<ExamAttempt[]>([]);
+  const [deletedIds, setDeletedIds] = useState<Set<string>>(() => new Set());
+  const [pendingLeaderboardAttempt, setPendingLeaderboardAttempt] = useState<ExamAttempt | null>(null);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  const isAdmin = useMemo(() => isFirebaseAdminUser(user), [user]);
+
+  const bn = (bnText: string, enText: string) => (lang === 'en' ? enText : bnText);
+
+  const showToast = (text: string, type: 'success' | 'error' | 'info' = 'info') => {
+    setToast({ id: Date.now(), text, type });
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4200);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Persist local guest preferences
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        LOCAL_STORAGE_KEY,
+        JSON.stringify({ lang, profile, attempts: localAttempts })
+      );
+    } catch {
+      // ignore
+    }
+  }, [lang, profile, localAttempts]);
+
+  // Listen to Firebase Auth state
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+      if (nextUser) {
+        setAuthErrorHint('');
+        // Hydrate or create user profile in Firestore
+        if (nextUser.emailVerified) {
+          try {
+            const uRef = doc(db, 'users', nextUser.uid);
+            const snap = await getDoc(uRef);
+            if (snap.exists()) {
+              const d = snap.data();
+              setProfile((prev) => {
+                const mergedBookmarks = Array.from(
+                  new Set([...(Array.isArray(d.bookmarkedIds) ? d.bookmarkedIds : []), ...prev.bookmarkedIds])
+                ).slice(0, 500);
+                const mergedStudied = Array.from(
+                  new Set([...(Array.isArray(d.studiedIds) ? d.studiedIds : []), ...prev.studiedIds])
+                ).slice(0, 1000);
+                return {
+                  name:
+                    d.displayName ||
+                    (prev.name && prev.name !== 'শিক্ষার্থী' ? prev.name : nextUser.displayName || 'শিক্ষার্থী'),
+                  targetSegmentId: d.targetSegmentId || prev.targetSegmentId || 'seg-bcs',
+                  bookmarkedIds: mergedBookmarks,
+                  studiedIds: mergedStudied,
+                  email: nextUser.email || undefined,
+                  photoURL: nextUser.photoURL || undefined,
+                  role: isFirebaseAdminUser(nextUser) ? 'Admin' : 'Student',
+                };
+              });
+            } else {
+              const nextProfile: UserProfile = {
+                name:
+                  profile.name && profile.name !== 'শিক্ষার্থী'
+                    ? profile.name
+                    : nextUser.displayName || nextUser.email?.split('@')[0] || 'শিক্ষার্থী',
+                targetSegmentId: profile.targetSegmentId || 'seg-bcs',
+                bookmarkedIds: profile.bookmarkedIds,
+                studiedIds: profile.studiedIds,
+                email: nextUser.email || undefined,
+                photoURL: nextUser.photoURL || undefined,
+                role: isFirebaseAdminUser(nextUser) ? 'Admin' : 'Student',
+              };
+              setProfile(nextProfile);
+              await syncUserProfileDoc(nextUser, {
+                name: nextProfile.name,
+                targetSegmentId: nextProfile.targetSegmentId,
+                bookmarkedIds: nextProfile.bookmarkedIds,
+                studiedIds: nextProfile.studiedIds,
+                preferredLanguage: lang,
+              });
+            }
+          } catch (err) {
+            console.warn('Profile hydration warning:', err);
+          }
+
+          // Flush pending leaderboard attempt if user just signed in
+          if (pendingLeaderboardAttempt) {
+            try {
+              await saveAttemptAndLeaderboardToFirestore(pendingLeaderboardAttempt, nextUser);
+              setLocalAttempts((prev) =>
+                prev.map((a) => (a.id === pendingLeaderboardAttempt.id ? { ...a, cloudSynced: true, uid: nextUser.uid } : a))
+              );
+              setPendingLeaderboardAttempt(null);
+              showToast(bn('আপনার স্কোর গ্লোবাল লিডারবোর্ড ও প্রোফাইলে সংরক্ষিত হয়েছে!', 'Score saved to Global Leaderboard & Profile!'), 'success');
+            } catch (err) {
+              console.warn('Pending attempt sync warning:', err);
+            }
+          }
+        }
+      }
+    });
+    return () => unsub();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Public Firestore real-time listeners (segments, questions, exams, leaderboards)
+  useEffect(() => {
+    if (!authReady) return;
+    const unsubs: Array<() => void> = [];
+
+    try {
+      const segQuery = isAdmin
+        ? collection(db, 'segments')
+        : query(collection(db, 'segments'), where('enabled', '==', true));
+      unsubs.push(
+        onSnapshot(
+          segQuery,
+          (snap) => {
+            setCloudSegments(snap.docs.map((d) => ({ ...(d.data() as ExamSegment), fromFirestore: true })));
+          },
+          (err) => {
+            console.warn('Segments snapshot:', err);
+          }
+        )
+      );
+    } catch {
+      // ignore
+    }
+
+    try {
+      const qQuery = isAdmin
+        ? collection(db, 'questions')
+        : query(collection(db, 'questions'), where('publicationStatus', '==', 'published'));
+      unsubs.push(
+        onSnapshot(
+          qQuery,
+          (snap) => {
+            const list = snap.docs.map((d) => hydrateFirestoreQuestion(d.data()));
+            list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+            setCloudQuestions(list);
+          },
+          (err) => {
+            console.warn('Questions snapshot:', err);
+          }
+        )
+      );
+    } catch {
+      // ignore
+    }
+
+    try {
+      const eQuery = isAdmin
+        ? collection(db, 'exams')
+        : query(collection(db, 'exams'), where('status', 'in', ['live', 'practice', 'upcoming']));
+      unsubs.push(
+        onSnapshot(
+          eQuery,
+          (snap) => {
+            setCloudExams(snap.docs.map((d) => hydrateFirestoreExam(d.data())));
+          },
+          (err) => {
+            console.warn('Exams snapshot:', err);
+          }
+        )
+      );
+    } catch {
+      // ignore
+    }
+
+    try {
+      const lbQuery = query(
+        collection(db, 'leaderboards'),
+        where('marksObtained', '>=', 0),
+        orderBy('marksObtained', 'desc'),
+        limit(100)
+      );
+      unsubs.push(
+        onSnapshot(
+          lbQuery,
+          (snap) => {
+            setCloudLeaderboard(snap.docs.map((d) => hydrateFirestoreAttempt(d.data())));
+          },
+          (err) => {
+            console.warn('Leaderboard snapshot:', err);
+          }
+        )
+      );
+    } catch {
+      // ignore
+    }
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  }, [authReady, isAdmin]);
+
+  // Authenticated user's private attempts listener
+  useEffect(() => {
+    if (!authReady || !user) {
+      setCloudUserAttempts([]);
+      return;
+    }
+    const attQuery = query(collection(db, 'attempts'), where('uid', '==', user.uid));
+    const unsub = onSnapshot(
+      attQuery,
+      (snap) => {
+        const list = snap.docs.map((d) => hydrateFirestoreAttempt(d.data()));
+        list.sort((a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime());
+        setCloudUserAttempts(list);
+      },
+      (err) => {
+        console.warn('Attempts snapshot:', err);
+      }
+    );
+    return () => unsub();
+  }, [authReady, user]);
+
+  // Merged segments, questions, exams, leaderboard, and user attempts
+  const segments = useMemo(() => {
+    const cloudMap = new Map(cloudSegments.map((s) => [s.id, s]));
+    const merged = SEED_SEGMENTS.map((s) => (cloudMap.has(s.id) ? { ...s, ...cloudMap.get(s.id) } : s));
+    cloudSegments.forEach((cs) => {
+      if (!merged.some((ms) => ms.id === cs.id)) merged.push(cs);
+    });
+    return merged.sort((a, b) => (Number(a.order) || 99) - (Number(b.order) || 99));
+  }, [cloudSegments]);
+
+  const questions = useMemo(() => {
+    const cloudIds = new Set(cloudQuestions.map((q) => q.id));
+    const localSeed = SEED_QUESTIONS.filter((q) => !cloudIds.has(q.id) && !deletedIds.has(q.id));
+    return [...cloudQuestions.filter((q) => !deletedIds.has(q.id)), ...localSeed];
+  }, [cloudQuestions, deletedIds]);
+
+  const exams = useMemo(() => {
+    const cloudIds = new Set(cloudExams.map((e) => e.id));
+    const localSeed = SEED_EXAMS.filter((e) => !cloudIds.has(e.id) && !deletedIds.has(e.id));
+    return [...cloudExams.filter((e) => !deletedIds.has(e.id)), ...localSeed];
+  }, [cloudExams, deletedIds]);
+
+  const leaderboard = useMemo(() => {
+    const map = new Map<string, ExamAttempt>();
+    cloudLeaderboard.forEach((item) => map.set(item.id, item));
+    localAttempts.forEach((item) => {
+      if (!map.has(item.id)) map.set(item.id, item);
+    });
+    return Array.from(map.values());
+  }, [cloudLeaderboard, localAttempts]);
+
+  const userAttempts = useMemo(() => {
+    const map = new Map<string, ExamAttempt>();
+    cloudUserAttempts.forEach((a) => map.set(a.id, a));
+    localAttempts.forEach((a) => {
+      if (!map.has(a.id)) map.set(a.id, a);
+    });
+    return Array.from(map.values()).sort(
+      (a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime()
+    );
+  }, [cloudUserAttempts, localAttempts]);
+
+  const navigate = (next: AppRoute, segId?: string) => {
+    if (route !== next || (segId && segId !== activeSegmentId)) {
+      if (next === 'home') setHistory([]);
+      else setHistory((prev) => [...prev, { route, segId: activeSegmentId }]);
+    }
+    if (segId) setActiveSegmentId(segId);
+    if (next === 'reading' || next === 'latest_questions' || next === 'previous_year') {
+      if (!segId) setReadingSegFilter('all');
+    }
+    if (next === 'exam' || next === 'live_exams') {
+      setSelectedExamForStart(null);
+    }
+    setRoute(next);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const goBack = () => {
+    setHistory((prev) => {
+      if (prev.length === 0) {
+        setRoute('home');
+        return [];
+      }
+      const last = prev[prev.length - 1];
+      setRoute(last.route);
+      setActiveSegmentId(last.segId);
+      return prev.slice(0, -1);
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const launchReadingForSegment = (segId: string) => {
+    setHistory((prev) => [...prev, { route, segId: activeSegmentId }]);
+    setReadingSegFilter(segId || 'all');
+    setRoute('reading');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openExamInstructions = (exam: Exam) => {
+    setHistory((prev) => [...prev, { route, segId: activeSegmentId }]);
+    setSelectedExamForStart(exam);
+    setRoute('exam');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const toggleLanguage = () => {
+    const nextLang = lang === 'bn' ? 'en' : 'bn';
+    setLang(nextLang);
+    if (user) {
+      syncUserProfileDoc(user, {
+        name: profile.name,
+        targetSegmentId: profile.targetSegmentId,
+        bookmarkedIds: profile.bookmarkedIds,
+        studiedIds: profile.studiedIds,
+        preferredLanguage: nextLang,
+      }).catch(() => {});
+    }
+  };
+
+  const signInWithGoogle = async (selectAccount = false): Promise<User | null> => {
+    try {
+      const signedUser = await signInWithGooglePopup(selectAccount);
+      setAuthErrorHint('');
+      showToast(bn('Google সাইন-ইন সফল হয়েছে!', 'Signed in with Google!'), 'success');
+      return signedUser;
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || '';
+      const msg = err instanceof Error ? err.message : String(err);
+      if (code === 'auth/unauthorized-domain') {
+        const hint = bn(
+          `ডোমেইন '${window.location.hostname}' এখনো Firebase Authorized Domains-এ যুক্ত করা হয়নি। Firebase Console > Authentication > Settings > Authorized domains-এ এটি যুক্ত করুন।`,
+          `Domain '${window.location.hostname}' is not in Firebase Authorized Domains yet.`
+        );
+        setAuthErrorHint(hint);
+        showToast(hint, 'error');
+      } else if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+        showToast(bn(`Google সাইন-ইন ব্যর্থ: ${msg}`, `Google Sign-In failed: ${msg}`), 'error');
+      }
+      return null;
+    }
+  };
+
+  const signOutUser = async () => {
+    await signOutFirebase();
+    setProfile((prev) => ({ ...prev, email: undefined, photoURL: undefined, role: undefined }));
+    showToast(bn('সাইন-আউট সম্পন্ন হয়েছে।', 'Signed out successfully.'), 'info');
+  };
+
+  const updateProfile = async (name: string, targetSegmentId: string) => {
+    const cleanName = name.trim() || profile.name;
+    const nextProfile: UserProfile = {
+      ...profile,
+      name: cleanName,
+      targetSegmentId: targetSegmentId || profile.targetSegmentId,
+    };
+    setProfile(nextProfile);
+    if (user) {
+      try {
+        await syncUserProfileDoc(user, {
+          name: nextProfile.name,
+          targetSegmentId: nextProfile.targetSegmentId,
+          bookmarkedIds: nextProfile.bookmarkedIds,
+          studiedIds: nextProfile.studiedIds,
+          preferredLanguage: lang,
+        });
+        showToast(bn('প্রোফাইল ক্লাউডে সংরক্ষিত হয়েছে!', 'Profile saved to cloud!'), 'success');
+      } catch (err) {
+        showToast(formatFriendlyFirestoreError(err, lang), 'error');
+      }
+    } else {
+      showToast(bn('প্রোফাইল আপডেট হয়েছে (লগইন করলে ক্লাউডে সেভ হবে)।', 'Profile updated locally.'), 'success');
+    }
+  };
+
+  const toggleBookmark = async (qId: string) => {
+    const exists = profile.bookmarkedIds.includes(qId);
+    const nextBookmarks = exists
+      ? profile.bookmarkedIds.filter((id) => id !== qId)
+      : [qId, ...profile.bookmarkedIds].slice(0, 500);
+    setProfile((prev) => ({ ...prev, bookmarkedIds: nextBookmarks }));
+    if (user) {
+      syncUserProfileDoc(user, {
+        name: profile.name,
+        targetSegmentId: profile.targetSegmentId,
+        bookmarkedIds: nextBookmarks,
+        studiedIds: profile.studiedIds,
+        preferredLanguage: lang,
+      }).catch(() => {});
+    }
+  };
+
+  const markStudied = async (qId: string) => {
+    if (profile.studiedIds.includes(qId)) return;
+    const nextStudied = [qId, ...profile.studiedIds].slice(0, 1000);
+    setProfile((prev) => ({ ...prev, studiedIds: nextStudied }));
+    if (user) {
+      syncUserProfileDoc(user, {
+        name: profile.name,
+        targetSegmentId: profile.targetSegmentId,
+        bookmarkedIds: profile.bookmarkedIds,
+        studiedIds: nextStudied,
+        preferredLanguage: lang,
+      }).catch(() => {});
+    }
+  };
+
+  const recordExamAttempt = async (attempt: ExamAttempt) => {
+    setLocalAttempts((prev) => [attempt, ...prev]);
+    if (user && user.emailVerified) {
+      try {
+        await saveAttemptAndLeaderboardToFirestore(attempt, user);
+        setLocalAttempts((prev) =>
+          prev.map((a) => (a.id === attempt.id ? { ...a, cloudSynced: true, uid: user.uid } : a))
+        );
+        setPendingLeaderboardAttempt(null);
+      } catch (err) {
+        setPendingLeaderboardAttempt(attempt);
+        showToast(formatFriendlyFirestoreError(err, lang), 'error');
+      }
+    } else {
+      setPendingLeaderboardAttempt(attempt);
+    }
+  };
+
+  const publishPendingAttempt = async () => {
+    if (!pendingLeaderboardAttempt) return;
+    const signedUser = user || (await signInWithGoogle(false));
+    if (signedUser && signedUser.emailVerified) {
+      try {
+        await saveAttemptAndLeaderboardToFirestore(pendingLeaderboardAttempt, signedUser);
+        setLocalAttempts((prev) =>
+          prev.map((a) =>
+            a.id === pendingLeaderboardAttempt.id ? { ...a, cloudSynced: true, uid: signedUser.uid } : a
+          )
+        );
+        setPendingLeaderboardAttempt(null);
+        showToast(bn('আপনার স্কোর গ্লোবাল লিডারবোর্ডে যুক্ত হয়েছে!', 'Score published to Global Leaderboard!'), 'success');
+      } catch (err) {
+        showToast(formatFriendlyFirestoreError(err, lang), 'error');
+      }
+    }
+  };
+
+  const publishQuestionsAndExam = async (newQs: Question[], newExam: Exam): Promise<boolean> => {
+    if (!user || !isAdmin) {
+      showToast(bn('অ্যাডমিন Google অ্যাকাউন্ট দিয়ে সাইন-ইন করুন।', 'Sign in with authorized admin Google account.'), 'error');
+      return false;
+    }
+    try {
+      const ops: BatchOp[] = newQs.map((q) => ({
+        type: 'set',
+        path: `questions/${sanitizeDocId(q.id, 'q')}`,
+        data: toFirestoreQuestionPayload(q, user.uid, null, false),
+      }));
+      ops.push({
+        type: 'set',
+        path: `exams/${sanitizeDocId(newExam.id, 'exam')}`,
+        data: toFirestoreExamPayload(newExam, user.uid, null, false),
+      });
+      await commitBatchOps(ops);
+      return true;
+    } catch (err) {
+      showToast(formatFriendlyFirestoreError(err, lang), 'error');
+      return false;
+    }
+  };
+
+  const updateQuestion = async (q: Question): Promise<boolean> => {
+    if (!user || !isAdmin) return false;
+    const qId = sanitizeDocId(q.id, 'q');
+    try {
+      const isExistingCloud = Boolean(q.fromFirestore && q._fbAuthorUid && q._fbCreatedAt);
+      const payload = toFirestoreQuestionPayload(
+        q,
+        isExistingCloud ? q._fbAuthorUid! : user.uid,
+        isExistingCloud ? q._fbCreatedAt : null,
+        isExistingCloud
+      );
+      await commitBatchOps([
+        {
+          type: isExistingCloud ? 'update' : 'set',
+          path: `questions/${qId}`,
+          data: payload,
+        },
+      ]);
+      showToast(bn('প্রশ্ন আপডেট হয়েছে!', 'Question updated!'), 'success');
+      return true;
+    } catch (err) {
+      showToast(formatFriendlyFirestoreError(err, lang), 'error');
+      return false;
+    }
+  };
+
+  const deleteQuestion = async (questionId: string): Promise<boolean> => {
+    if (!user || !isAdmin) return false;
+    const target = questions.find((q) => q.id === questionId);
+    setDeletedIds((prev) => new Set(prev).add(questionId));
+    if (target?.fromFirestore) {
+      try {
+        await deleteQuestionDoc(questionId);
+        showToast(bn('প্রশ্ন মুছে ফেলা হয়েছে।', 'Question deleted.'), 'info');
+        return true;
+      } catch (err) {
+        showToast(formatFriendlyFirestoreError(err, lang), 'error');
+        return false;
+      }
+    }
+    showToast(bn('প্রশ্ন তালিকা থেকে সরানো হয়েছে।', 'Question removed.'), 'info');
+    return true;
+  };
+
+  const updateExamAndQuestions = async (exam: Exam, updatedQuestions: Question[]): Promise<boolean> => {
+    if (!user || !isAdmin) return false;
+    try {
+      const ops: BatchOp[] = [];
+      const exCloud = Boolean(exam.fromFirestore && exam._fbAuthorUid && exam._fbCreatedAt);
+      ops.push({
+        type: exCloud ? 'update' : 'set',
+        path: `exams/${sanitizeDocId(exam.id, 'exam')}`,
+        data: toFirestoreExamPayload(
+          exam,
+          exCloud ? exam._fbAuthorUid! : user.uid,
+          exCloud ? exam._fbCreatedAt : null,
+          exCloud
+        ),
+      });
+      updatedQuestions.forEach((uq) => {
+        const qCloud = Boolean(uq.fromFirestore && uq._fbAuthorUid && uq._fbCreatedAt);
+        ops.push({
+          type: qCloud ? 'update' : 'set',
+          path: `questions/${sanitizeDocId(uq.id, 'q')}`,
+          data: toFirestoreQuestionPayload(
+            uq,
+            qCloud ? uq._fbAuthorUid! : user.uid,
+            qCloud ? uq._fbCreatedAt : null,
+            qCloud
+          ),
+        });
+      });
+      await commitBatchOps(ops);
+      showToast(bn('পরীক্ষার তথ্য সংরক্ষিত হয়েছে!', 'Exam metadata updated!'), 'success');
+      return true;
+    } catch (err) {
+      showToast(formatFriendlyFirestoreError(err, lang), 'error');
+      return false;
+    }
+  };
+
+  const batchUpdateQuestionExplanations = async (updatedQuestions: Question[]): Promise<boolean> => {
+    if (!user || !isAdmin || !updatedQuestions.length) return false;
+    try {
+      const ops: BatchOp[] = updatedQuestions.map((uq) => {
+        const qCloud = Boolean(uq.fromFirestore && uq._fbAuthorUid && uq._fbCreatedAt);
+        return {
+          type: qCloud ? 'update' : 'set',
+          path: `questions/${sanitizeDocId(uq.id, 'q')}`,
+          data: toFirestoreQuestionPayload(
+            uq,
+            qCloud ? uq._fbAuthorUid! : user.uid,
+            qCloud ? uq._fbCreatedAt : null,
+            qCloud
+          ),
+        };
+      });
+      await commitBatchOps(ops);
+      return true;
+    } catch (err) {
+      showToast(formatFriendlyFirestoreError(err, lang), 'error');
+      return false;
+    }
+  };
+
+  const seedDefaults = async (): Promise<boolean> => {
+    if (!user || !isAdmin) return false;
+    try {
+      showToast(bn('ডিফল্ট ডেটা Firebase-এ আপলোড হচ্ছে...', 'Uploading default data to Firebase...'), 'info');
+      await seedDefaultsToFirestore(user, SEED_SEGMENTS, SEED_QUESTIONS, SEED_EXAMS);
+      showToast(bn('সব ডিফল্ট বিভাগ, প্রশ্ন ও পরীক্ষা ক্লাউডে সংরক্ষিত হয়েছে!', 'Default data synced to Firebase!'), 'success');
+      return true;
+    } catch (err) {
+      showToast(formatFriendlyFirestoreError(err, lang), 'error');
+      return false;
+    }
+  };
+
+  const value: AppContextValue = {
+    lang,
+    bn,
+    toggleLanguage,
+    route,
+    activeSegmentId,
+    canGoBack: route !== 'home' || history.length > 0,
+    navigate,
+    goBack,
+    readingSegFilter,
+    setReadingSegFilter,
+    launchReadingForSegment,
+    selectedExamForStart,
+    setSelectedExamForStart,
+    openExamInstructions,
+    user,
+    authReady,
+    isAdmin,
+    authErrorHint,
+    signInWithGoogle,
+    signOutUser,
+    siteSettings: DEFAULT_SITE_SETTINGS,
+    segments,
+    questions,
+    exams,
+    userAttempts,
+    leaderboard,
+    profile,
+    pendingLeaderboardAttempt,
+    updateProfile,
+    toggleBookmark,
+    markStudied,
+    recordExamAttempt,
+    publishPendingAttempt,
+    publishQuestionsAndExam,
+    updateQuestion,
+    deleteQuestion,
+    updateExamAndQuestions,
+    batchUpdateQuestionExplanations,
+    seedDefaults,
+    toast,
+    showToast,
+    clearToast: () => setToast(null),
+    cloudSyncedCount: {
+      questions: cloudQuestions.length,
+      exams: cloudExams.length,
+      leaderboard: cloudLeaderboard.length,
+    },
+  };
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+};
+
+export function useApp() {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useApp must be used inside AppProvider');
+  return ctx;
+}
+
+export { handleFirestoreError, OperationType };

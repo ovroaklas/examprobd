@@ -1,0 +1,6 @@
+{
+  "name": "JOB EXAM PRO",
+  "description": "চাকরি পরীক্ষার স্মার্ট প্রস্তুতি ও মডেল টেস্ট প্ল্যাটফর্ম — Competitive Job Examination Preparation, Smart PDF-to-MCQ Converter & Live Mock Test Platform",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
