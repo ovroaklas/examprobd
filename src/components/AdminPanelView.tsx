@@ -44,6 +44,7 @@ import {
   detectExamMetadata,
   evaluateExtractionQuality,
   extractTextFromUploadedFile,
+  groupDraftsIntoBulkPapers,
   isLowQualityMcqExtraction,
   isPlaceholderExplanation,
   makeGoogleVerifyUrl,
@@ -54,6 +55,7 @@ import {
   requestAiExplanationsBatch,
   requestAiExtractMcqs,
   splitBulkPapers,
+  stripLeadingQuestionNumber,
 } from '../utils/pdfExtractor';
 import { PdfDiagnosticPanel } from './PdfDiagnosticPanel';
 
@@ -118,6 +120,7 @@ export const AdminPanelView: React.FC = () => {
   const [bulkPapers, setBulkPapers] = useState<BulkPaper[]>([]);
   const [bulkAiLoading, setBulkAiLoading] = useState(false);
   const [publishingBulk, setPublishingBulk] = useState(false);
+  const [publishingPaperId, setPublishingPaperId] = useState<string | null>(null);
   const [uploadingTarget, setUploadingTarget] = useState<'single' | 'bulk' | null>(null);
 
   // Edit Existing Papers State
@@ -789,13 +792,14 @@ a) 48  b) 58  c) 79  d) 100
 
       const validSegId = segments.some((s) => s.id === singleMeta.segmentId) ? singleMeta.segmentId : 'seg-other';
       const finalQuestions: Question[] = validDrafts.map((d) => {
+        const cleanQuestionText = stripLeadingQuestionNumber(d.question.trim()) || d.question.trim();
         const expText =
           (d.explanation || '').trim() ||
           (d.showExp ? d.autoExplanation || buildAutoExplanation(d, examTitle) : '');
         return {
           id: d.id,
           segmentId: validSegId,
-          question: d.question.trim(),
+          question: cleanQuestionText,
           options: {
             A: d.options.A.trim() || '-',
             B: d.options.B.trim() || '-',
@@ -928,7 +932,12 @@ a) 48  b) 58  c) 79  d) 100
         metaInfo.pageCount,
         metaInfo.unreadablePages
       );
-      const shouldTryAi = pdfEngineMode !== 'text' && (papers.length === 0 || quality.isLowQuality);
+      const localHasStrongMulti =
+        papers.length > 0 &&
+        totalLocalBulkQs.length >= 10 &&
+        metaInfo.unreadablePages === 0 &&
+        !/[\uFFFD\uE000-\uF8FF]/.test(txt);
+      const shouldTryAi = pdfEngineMode !== 'text' && !localHasStrongMulti && (papers.length === 0 || quality.isLowQuality);
 
       if (papers.length > 0 && !shouldTryAi) {
         setBulkPapers(papers);
@@ -955,12 +964,12 @@ a) 48  b) 58  c) 79  d) 100
           finalDrafts: totalLocalBulkQs,
           error: readErrMsg || undefined,
         });
-        showToast(bn(`${papers.length} টি প্রশ্নপত্র স্বয়ংক্রিয়ভাবে কনভার্ট হয়েছে!`, `${papers.length} papers converted!`), 'success');
+        showToast(bn(`${papers.length} টি প্রশ্নপত্র আলাদা হয়েছে!`, `${papers.length} papers converted!`), 'success');
         return;
       }
 
       try {
-        setExtractProgress(bn('AI দিয়ে বাল্ক PDF কনভার্সন চলছে...', 'Running AI PDF extraction...'));
+        setExtractProgress(bn('AI দিয়ে বাল্ক PDF থেকে সম্পূর্ণ প্রশ্নপত্র আলাদা হচ্ছে...', 'Extracting all bulk papers via AI...'));
         const isPdfOrImg =
           /\.pdf$/i.test(file.name) || file.type === 'application/pdf' || file.type?.startsWith('image/');
         const hasReadableExtractedText =
@@ -971,11 +980,32 @@ a) 48  b) 58  c) 79  d) 100
           text: sendPreprocessedTextToAi ? txt : undefined,
           examName: targetTitle,
           segments,
+          bulkMode: true,
           onProgress: setExtractProgress,
           onDiagnostic: (b) => aiBatches.push(b),
         });
         if (aiRes.rawText) setBulkRawText(aiRes.rawText);
-        const chosenDrafts = aiRes.drafts.length > 0 ? aiRes.drafts : totalLocalBulkQs;
+
+        const aiPapers =
+          aiRes.papers && aiRes.papers.length > 0
+            ? aiRes.papers
+            : aiRes.drafts.length > 0
+              ? groupDraftsIntoBulkPapers(aiRes.drafts, targetTitle, segments, aiRes.rawText)
+              : [];
+
+        const keepLocalInstead =
+          papers.length > 0 &&
+          totalLocalBulkQs.length > aiRes.drafts.length * 1.15 &&
+          metaInfo.unreadablePages === 0 &&
+          !/[\uFFFD\uE000-\uF8FF]/.test(txt);
+
+        const chosenPapers = keepLocalInstead ? papers : aiPapers.length > 0 ? aiPapers : papers;
+        const chosenDrafts = keepLocalInstead
+          ? totalLocalBulkQs
+          : aiRes.drafts.length > 0
+            ? aiRes.drafts
+            : totalLocalBulkQs;
+
         setLastDiagnostic({
           id: `diag-${Date.now()}`,
           timestamp: new Date().toLocaleTimeString(),
@@ -986,7 +1016,11 @@ a) 48  b) 58  c) 79  d) 100
           engineMode: pdfEngineMode,
           colMode: pdfColMode,
           ocrLang: pdfOcrLang,
-          executionPath: sendPreprocessedTextToAi ? 'প্রি-প্রসেসড টেক্সট -> বাল্ক AI' : 'বাল্ক লোকাল দুর্বল -> AI এক্সট্র্যাক্ট',
+          executionPath: keepLocalInstead
+            ? `বাল্ক লোকাল সংরক্ষিত (${papers.length} সেট, ${totalLocalBulkQs.length} প্রশ্ন)`
+            : sendPreprocessedTextToAi
+              ? `প্রি-প্রসেসড টেক্সট -> বাল্ক AI (${chosenPapers.length} সেট)`
+              : `বাল্ক AI পেজ-ইমেজ (${chosenPapers.length} সেট)`,
           durationMs: Date.now() - t0,
           rawInputText: rawConcat || txt,
           normalizedInputText: aiRes.rawText || localDiag.normalizedText,
@@ -999,27 +1033,17 @@ a) 48  b) 58  c) 79  d) 100
           finalDrafts: chosenDrafts,
           error: readErrMsg || undefined,
         });
-        if (aiRes.drafts.length > 0) {
-          const splitFromAi = aiRes.rawText ? splitBulkPapers(aiRes.rawText, targetTitle, segments) : [];
-          if (splitFromAi.length >= 2) {
-            setBulkPapers(splitFromAi);
-            showToast(bn(`AI দিয়ে ${splitFromAi.length} টি প্রশ্নপত্র আলাদা হয়েছে!`, `AI extracted ${splitFromAi.length} papers!`), 'success');
-          } else {
-            setBulkPapers([
-              {
-                id: `bp-ai-${Date.now()}`,
-                ...aiRes.meta,
-                questions: aiRes.drafts,
-                includeExp: aiRes.drafts.some((q) => Boolean((q.explanation || '').trim())),
-                published: false,
-                expanded: false,
-              },
-            ]);
-            showToast(bn(`AI দিয়ে ${aiRes.drafts.length} টি প্রশ্নসহ প্রশ্নপত্র তৈরি হয়েছে!`, `AI converted ${aiRes.drafts.length} MCQs!`), 'success');
-          }
-        } else if (papers.length > 0) {
-          setBulkPapers(papers);
-          showToast(bn(`${papers.length} টি প্রশ্নপত্র কনভার্ট হয়েছে!`, `${papers.length} papers converted!`), 'success');
+
+        if (chosenPapers.length > 0) {
+          setBulkPapers(chosenPapers);
+          const totalOut = chosenPapers.reduce((acc, p) => acc + p.questions.length, 0);
+          showToast(
+            bn(
+              `${chosenPapers.length} টি প্রশ্নপত্র (মোট ${totalOut}টি প্রশ্ন) আলাদা করা হয়েছে!`,
+              `Separated ${chosenPapers.length} question papers (${totalOut} MCQs)!`
+            ),
+            'success'
+          );
         } else {
           showToast(bn('ফাইলটি সংযুক্ত হয়েছে, কিন্তু কোনো প্রশ্নপত্র আলাদা করা যায়নি।', 'Could not detect question papers.'), 'error');
         }
@@ -1150,10 +1174,19 @@ a) 48  b) 58  c) 79  d) 100
         text: preferFile ? undefined : localDiag.normalizedText || bulkRawText.trim() || undefined,
         examName: bulkFallbackTitle,
         segments,
+        bulkMode: true,
         onProgress: setExtractProgress,
         onDiagnostic: (b) => aiBatches.push(b),
       });
       if (aiRes.rawText && (!bulkRawText.trim() || canUseFile)) setBulkRawText(aiRes.rawText);
+
+      const aiPapers =
+        aiRes.papers && aiRes.papers.length > 0
+          ? aiRes.papers
+          : aiRes.drafts.length > 0
+            ? groupDraftsIntoBulkPapers(aiRes.drafts, bulkFallbackTitle, segments, aiRes.rawText)
+            : [];
+
       setLastDiagnostic({
         id: `diag-${Date.now()}`,
         timestamp: new Date().toLocaleTimeString(),
@@ -1164,7 +1197,9 @@ a) 48  b) 58  c) 79  d) 100
         engineMode: pdfEngineMode,
         colMode: pdfColMode,
         ocrLang: pdfOcrLang,
-        executionPath: preferFile ? 'বাল্ক AI স্মার্ট কনভার্ট (ফাইল)' : 'প্রি-প্রসেসড টেক্সট -> বাল্ক AI কনভার্ট',
+        executionPath: preferFile
+          ? `বাল্ক AI স্মার্ট কনভার্ট (${aiPapers.length} সেট)`
+          : `প্রি-প্রসেসড টেক্সট -> বাল্ক AI (${aiPapers.length} সেট)`,
         durationMs: Date.now() - t0,
         rawInputText: bulkRawText,
         normalizedInputText: aiRes.rawText || localDiag.normalizedText,
@@ -1176,22 +1211,17 @@ a) 48  b) 58  c) 79  d) 100
         qualityCheck: quality,
         finalDrafts: aiRes.drafts,
       });
-      const splitFromAi = aiRes.rawText ? splitBulkPapers(aiRes.rawText, bulkFallbackTitle, segments) : [];
-      if (splitFromAi.length >= 2) {
-        setBulkPapers(splitFromAi);
-        showToast(bn(`AI দিয়ে ${splitFromAi.length} টি প্রশ্নপত্র আলাদা হয়েছে!`, `AI extracted ${splitFromAi.length} papers!`), 'success');
-      } else if (aiRes.drafts.length > 0) {
-        setBulkPapers([
-          {
-            id: `bp-ai-${Date.now()}`,
-            ...aiRes.meta,
-            questions: aiRes.drafts,
-            includeExp: aiRes.drafts.some((q) => Boolean((q.explanation || '').trim())),
-            published: false,
-            expanded: false,
-          },
-        ]);
-        showToast(bn(`AI দিয়ে ${aiRes.drafts.length} টি প্রশ্নসহ প্রশ্নপত্র তৈরি হয়েছে!`, `AI converted ${aiRes.drafts.length} MCQs!`), 'success');
+
+      if (aiPapers.length > 0) {
+        setBulkPapers(aiPapers);
+        const totalOut = aiPapers.reduce((acc, p) => acc + p.questions.length, 0);
+        showToast(
+          bn(
+            `AI দিয়ে ${aiPapers.length} টি প্রশ্নপত্র (মোট ${totalOut}টি প্রশ্ন) আলাদা হয়েছে!`,
+            `AI extracted ${aiPapers.length} papers (${totalOut} MCQs)!`
+          ),
+          'success'
+        );
       } else {
         showToast(bn('কোনো প্রশ্নপত্র আলাদা করা যায়নি।', 'Could not detect question papers.'), 'error');
       }
@@ -1266,61 +1296,72 @@ a) 48  b) 58  c) 79  d) 100
   const publishSingleBulkPaper = async (paper: BulkPaper) => {
     const valid = paper.questions.filter((q) => q.question.trim().length >= 2);
     if (!valid.length) return false;
-    const totalMarks = parseTotalMarks(paper.marksDistribution, valid.length);
-    const passingMarks = Math.max(1, Math.min(totalMarks, Math.round(totalMarks * 0.4)));
-    const nowIso = new Date().toISOString();
+    setPublishingPaperId(paper.id);
+    try {
+      const validSegId = segments.some((s) => s.id === paper.segmentId)
+        ? paper.segmentId
+        : segments[0]?.id || 'seg-other';
+      const totalMarks = parseTotalMarks(paper.marksDistribution, valid.length);
+      const passingMarks = Math.max(1, Math.min(totalMarks, Math.round(totalMarks * 0.4)));
+      const nowIso = new Date().toISOString();
 
-    const qs: Question[] = valid.map((d) => {
-      const exp = (d.explanation || '').trim() || (paper.includeExp ? d.autoExplanation || buildAutoExplanation(d, paper.examName) : '');
-      return {
-        id: d.id,
-        segmentId: paper.segmentId,
-        question: d.question.trim(),
-        options: {
-          A: d.options.A.trim() || '-',
-          B: d.options.B.trim() || '-',
-          C: d.options.C.trim() || '-',
-          D: d.options.D.trim() || '-',
-        },
-        correctAnswer: d.correctAnswer,
-        explanation: exp,
-        hideExplanation: !exp,
+      const qs: Question[] = valid.map((d) => {
+        const cleanQuestionText = stripLeadingQuestionNumber(d.question.trim()) || d.question.trim();
+        const exp =
+          (d.explanation || '').trim() ||
+          (paper.includeExp ? d.autoExplanation || buildAutoExplanation(d, paper.examName) : '');
+        return {
+          id: d.id,
+          segmentId: validSegId,
+          question: cleanQuestionText,
+          options: {
+            A: d.options.A.trim() || '-',
+            B: d.options.B.trim() || '-',
+            C: d.options.C.trim() || '-',
+            D: d.options.D.trim() || '-',
+          },
+          correctAnswer: d.correctAnswer,
+          explanation: exp,
+          hideExplanation: !exp,
+          marksDistribution: paper.marksDistribution,
+          sourceName: paper.examName,
+          sourceUrl: d.googleSearchUrl,
+          googleSearchUrl: d.googleSearchUrl,
+          createdAt: nowIso,
+          publicationStatus: 'published',
+          isPreviousYear: validSegId === 'seg-previous',
+        };
+      });
+
+      const exam: Exam = {
+        id: `exam-bulk-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        titleBn: paper.examName,
+        titleEn: paper.examName,
+        segmentId: validSegId,
+        questionIds: qs.map((q) => q.id),
+        totalQuestions: qs.length,
+        totalMarks,
         marksDistribution: paper.marksDistribution,
-        sourceName: paper.examName,
-        sourceUrl: d.googleSearchUrl,
-        googleSearchUrl: d.googleSearchUrl,
-        createdAt: nowIso,
-        publicationStatus: 'published',
-        isPreviousYear: paper.segmentId === 'seg-previous',
+        durationMinutes: Math.max(1, Number(paper.durationMinutes) || 60),
+        negativeMarkPerWrong: Math.max(0, Number(paper.negativeMark) || 0),
+        passingMarks,
+        randomQuestionOrder: false,
+        randomOptionOrder: false,
+        maxAttempts: 10,
+        instructionsBn: `মোট প্রশ্ন: ${qs.length}টি। সময়: ${paper.durationMinutes} মিনিট।`,
+        instructionsEn: `Total questions: ${qs.length}. Duration: ${paper.durationMinutes} min.`,
+        status: paper.publishStatus || 'live',
+        featured: true,
       };
-    });
 
-    const exam: Exam = {
-      id: `exam-bulk-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      titleBn: paper.examName,
-      titleEn: paper.examName,
-      segmentId: paper.segmentId,
-      questionIds: qs.map((q) => q.id),
-      totalQuestions: qs.length,
-      totalMarks,
-      marksDistribution: paper.marksDistribution,
-      durationMinutes: Math.max(1, Number(paper.durationMinutes) || 60),
-      negativeMarkPerWrong: Math.max(0, Number(paper.negativeMark) || 0),
-      passingMarks,
-      randomQuestionOrder: false,
-      randomOptionOrder: false,
-      maxAttempts: 10,
-      instructionsBn: `মোট প্রশ্ন: ${qs.length}টি। সময়: ${paper.durationMinutes} মিনিট।`,
-      instructionsEn: `Total questions: ${qs.length}. Duration: ${paper.durationMinutes} min.`,
-      status: 'live',
-      featured: true,
-    };
-
-    const ok = await publishQuestionsAndExam(qs, exam);
-    if (ok) {
-      setBulkPapers((prev) => prev.map((p) => (p.id === paper.id ? { ...p, published: true } : p)));
+      const ok = await publishQuestionsAndExam(qs, exam);
+      if (ok) {
+        setBulkPapers((prev) => prev.map((p) => (p.id === paper.id ? { ...p, segmentId: validSegId, published: true } : p)));
+      }
+      return ok;
+    } finally {
+      setPublishingPaperId((prev) => (prev === paper.id ? null : prev));
     }
-    return ok;
   };
 
   const handlePublishAllBulk = async () => {
@@ -2163,134 +2204,324 @@ a) 48  b) 58  c) 79  d) 100
                 </div>
               </div>
 
-              {bulkPapers.map((paper, pIdx) => (
-                <div
-                  key={paper.id}
-                  className="bg-[#0f1b33] border border-slate-800/80 rounded-2xl p-4 space-y-3"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="px-2.5 py-1 rounded-lg bg-indigo-500/20 text-indigo-200 text-xs font-bold">
-                        #{pIdx + 1} · {paper.questions.length} MCQ
-                      </span>
-                      <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 text-xs font-semibold">
-                        {bn(
-                          `ব্যাখ্যা: ${paper.questions.filter((q) => Boolean((q.explanation || '').trim())).length}/${paper.questions.length}`,
-                          `Exp: ${paper.questions.filter((q) => Boolean((q.explanation || '').trim())).length}/${paper.questions.length}`
-                        )}
-                      </span>
-                      {paper.published && (
-                        <span className="px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-xs font-bold">
-                          {bn('প্রকাশিত ✓', 'Published ✓')}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setBulkPapers((prev) =>
-                            prev.map((p) => (p.id === paper.id ? { ...p, expanded: !p.expanded } : p))
-                          )
-                        }
-                        className="px-3 py-1.5 rounded-lg bg-[#132240] border border-slate-700/70 text-xs text-slate-200 flex items-center gap-1"
-                      >
-                        <span>{bn('প্রশ্ন দেখুন', 'View Questions')}</span>
-                        {paper.expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                      </button>
+              {bulkPapers.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                  <p className="text-sm font-bold text-white">
+                    {bn(
+                      `আলাদা করা প্রশ্নপত্র (${bulkPapers.length}টি সেট · মোট ${bulkPapers.reduce((acc, p) => acc + p.questions.length, 0)}টি প্রশ্ন)`,
+                      `Separated Question Papers (${bulkPapers.length} sets · ${bulkPapers.reduce((acc, p) => acc + p.questions.length, 0)} MCQs)`
+                    )}
+                  </p>
+                  <p className="text-xs text-slate-400">
+                    {bn(
+                      'প্রতিটি প্রশ্নপত্রের নিচে সেগমেন্ট বাছাই করে আলাদাভাবে প্রকাশ করুন।',
+                      'Choose the segment and publish each question paper from its bottom bar.'
+                    )}
+                  </p>
+                </div>
+              )}
 
-                      {!paper.published && (
+              {bulkPapers.map((paper, pIdx) => {
+                const expCount = paper.questions.filter((q) => Boolean((q.explanation || '').trim())).length;
+                const isPublishingThis = publishingPaperId === paper.id;
+                const selectedSegObj = segments.find((s) => s.id === paper.segmentId);
+
+                return (
+                  <div
+                    key={paper.id}
+                    className="bg-[#0f1b33] border border-slate-800/80 rounded-2xl p-4 sm:p-5 space-y-4"
+                  >
+                    {/* Card Header */}
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-sm sm:text-base font-extrabold text-white">
+                            {bn(`প্রশ্নপত্র #${pIdx + 1}`, `Paper #${pIdx + 1}`)}
+                          </h3>
+                          <span className="text-xs font-semibold text-slate-300">
+                            {bn(
+                              `${paper.questions.length}টি প্রশ্ন · ব্যাখ্যা ${expCount}/${paper.questions.length}`,
+                              `${paper.questions.length} MCQs · Exp ${expCount}/${paper.questions.length}`
+                            )}
+                          </span>
+                          {paper.published && (
+                            <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-300">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              {bn('প্রকাশিত ✓', 'Published ✓')}
+                            </span>
+                          )}
+                        </div>
+                        {selectedSegObj && (
+                          <p className="text-xs text-indigo-300 font-medium">
+                            {bn(`সেগমেন্ট: ${selectedSegObj.nameBn}`, `Segment: ${selectedSegObj.nameEn}`)}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={async () => {
-                            const ok = await publishSingleBulkPaper(paper);
-                            if (ok) showToast(bn(`${paper.examName} প্রকাশিত হয়েছে!`, 'Published!'), 'success');
-                          }}
-                          className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+                          onClick={() =>
+                            setBulkPapers((prev) =>
+                              prev.map((p) => (p.id === paper.id ? { ...p, expanded: !p.expanded } : p))
+                            )
+                          }
+                          className="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#132240] hover:bg-[#192c52] border border-slate-700/70 text-xs font-semibold text-slate-200 flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                         >
-                          {bn('প্রকাশ করুন', 'Publish')}
+                          <span>
+                            {paper.expanded
+                              ? bn(`প্রশ্ন লুকান (${paper.questions.length})`, `Hide Questions (${paper.questions.length})`)
+                              : bn(`প্রশ্ন দেখুন (${paper.questions.length})`, `View Questions (${paper.questions.length})`)}
+                          </span>
+                          {paper.expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                         </button>
-                      )}
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setBulkPapers((prev) => prev.filter((p) => p.id !== paper.id))
+                          }
+                          title={bn('প্রশ্নপত্রটি তালিকা থেকে সরান', 'Remove paper')}
+                          aria-label={bn('প্রশ্নপত্রটি তালিকা থেকে সরান', 'Remove paper')}
+                          className="min-h-[38px] px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-xs font-semibold text-rose-300 flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                    <input
-                      type="text"
-                      value={paper.examName}
-                      onChange={(e) =>
-                        setBulkPapers((prev) =>
-                          prev.map((p) => (p.id === paper.id ? { ...p, examName: e.target.value } : p))
-                        )
-                      }
-                      className="px-3 py-2 rounded-xl bg-[#091122] border border-slate-700/70 text-xs text-white"
-                      placeholder={bn('পরীক্ষার নাম', 'Exam Title')}
-                    />
-                    <select
-                      value={paper.segmentId}
-                      onChange={(e) =>
-                        setBulkPapers((prev) =>
-                          prev.map((p) => (p.id === paper.id ? { ...p, segmentId: e.target.value } : p))
-                        )
-                      }
-                      className="px-3 py-2 rounded-xl bg-[#091122] border border-slate-700/70 text-xs text-white"
-                    >
-                      {segments.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {bn(s.nameBn, s.nameEn)}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="number"
-                      min={1}
-                      value={paper.durationMinutes}
-                      onChange={(e) =>
-                        setBulkPapers((prev) =>
-                          prev.map((p) =>
-                            p.id === paper.id ? { ...p, durationMinutes: Number(e.target.value) || 60 } : p
-                          )
-                        )
-                      }
-                      className="px-3 py-2 rounded-xl bg-[#091122] border border-slate-700/70 text-xs text-white"
-                      placeholder={bn('সময় (মিনিট)', 'Minutes')}
-                    />
-                    <input
-                      type="number"
-                      step="0.05"
-                      min={0}
-                      value={paper.negativeMark}
-                      onChange={(e) =>
-                        setBulkPapers((prev) =>
-                          prev.map((p) =>
-                            p.id === paper.id ? { ...p, negativeMark: Number(e.target.value) || 0 } : p
-                          )
-                        )
-                      }
-                      className="px-3 py-2 rounded-xl bg-[#091122] border border-slate-700/70 text-xs text-white"
-                      placeholder={bn('নেগেটিভ মার্ক', 'Negative Mark')}
-                    />
-                  </div>
+                    {/* Editable Exam Metadata Row */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                          {bn('প্রশ্নপত্রের নাম / শিরোনাম', 'Question Paper Title')}
+                        </label>
+                        <input
+                          type="text"
+                          value={paper.examName}
+                          onChange={(e) =>
+                            setBulkPapers((prev) =>
+                              prev.map((p) => (p.id === paper.id ? { ...p, examName: e.target.value } : p))
+                            )
+                          }
+                          className="w-full px-3 py-2 rounded-xl bg-[#091122] border border-slate-700/70 text-xs text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                          placeholder={bn('পরীক্ষার নাম', 'Exam Title')}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                          {bn('সময় (মিনিট)', 'Duration (Minutes)')}
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={paper.durationMinutes}
+                          onChange={(e) =>
+                            setBulkPapers((prev) =>
+                              prev.map((p) =>
+                                p.id === paper.id ? { ...p, durationMinutes: Number(e.target.value) || 60 } : p
+                              )
+                            )
+                          }
+                          className="w-full px-3 py-2 rounded-xl bg-[#091122] border border-slate-700/70 text-xs text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                          placeholder={bn('সময় (মিনিট)', 'Minutes')}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                          {bn('নেগেটিভ মার্ক (প্রতি ভুল)', 'Negative Mark')}
+                        </label>
+                        <input
+                          type="number"
+                          step="0.05"
+                          min={0}
+                          value={paper.negativeMark}
+                          onChange={(e) =>
+                            setBulkPapers((prev) =>
+                              prev.map((p) =>
+                                p.id === paper.id ? { ...p, negativeMark: Number(e.target.value) || 0 } : p
+                              )
+                            )
+                          }
+                          className="w-full px-3 py-2 rounded-xl bg-[#091122] border border-slate-700/70 text-xs text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                          placeholder={bn('নেগেটিভ মার্ক', 'Negative Mark')}
+                        />
+                      </div>
+                    </div>
 
-                  {paper.expanded && (
-                    <div className="pt-2 border-t border-slate-800 space-y-2 max-h-80 overflow-y-auto">
-                      {paper.questions.map((q, qi) => (
-                        <div key={q.id} className="p-3 rounded-xl bg-[#091122] border border-slate-800 text-xs space-y-1">
-                          <div className="font-bold text-white whitespace-pre-line">
-                            {qi + 1}. {q.question}
+                    {/* Separated Questions List (No Double Numbering) */}
+                    {paper.expanded && (
+                      <div className="pt-3 border-t border-slate-800 space-y-2.5 max-h-96 overflow-y-auto pr-1">
+                        {paper.questions.map((q, qi) => {
+                          const displayStem = stripLeadingQuestionNumber(q.question) || q.question;
+                          return (
+                            <div
+                              key={q.id}
+                              className="p-3 rounded-xl bg-[#091122] border border-slate-800/90 text-xs space-y-1.5"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="font-bold text-white whitespace-pre-line leading-relaxed">
+                                  {qi + 1}. {displayStem}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setBulkPapers((prev) =>
+                                      prev.map((p) =>
+                                        p.id === paper.id
+                                          ? { ...p, questions: p.questions.filter((item) => item.id !== q.id) }
+                                          : p
+                                      )
+                                    )
+                                  }
+                                  title={bn('প্রশ্নটি বাদ দিন', 'Remove question')}
+                                  className="text-slate-500 hover:text-rose-400 shrink-0 p-0.5"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                              <div className="text-slate-300 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-0.5">
+                                <span>A) {q.options.A}</span>
+                                <span>B) {q.options.B}</span>
+                                <span>C) {q.options.C}</span>
+                                <span>D) {q.options.D}</span>
+                              </div>
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                                <div className="text-emerald-400 font-semibold whitespace-pre-line">
+                                  {bn('সঠিক উত্তর:', 'Ans:')} {q.correctAnswer}
+                                  {q.explanation ? ` — ${q.explanation}` : ''}
+                                </div>
+                                <select
+                                  aria-label={bn('সঠিক উত্তর পরিবর্তন করুন', 'Change correct answer')}
+                                  value={q.correctAnswer}
+                                  onChange={(e) => {
+                                    const nextAns = e.target.value as OptionKey;
+                                    setBulkPapers((prev) =>
+                                      prev.map((p) =>
+                                        p.id === paper.id
+                                          ? {
+                                              ...p,
+                                              questions: p.questions.map((item) =>
+                                                item.id === q.id ? { ...item, correctAnswer: nextAns } : item
+                                              ),
+                                            }
+                                          : p
+                                      )
+                                    );
+                                  }}
+                                  className="px-2 py-1 rounded-lg bg-[#132240] border border-slate-700 text-[11px] text-white"
+                                >
+                                  <option value="A">উত্তর: A</option>
+                                  <option value="B">উত্তর: B</option>
+                                  <option value="C">উত্তর: C</option>
+                                  <option value="D">উত্তর: D</option>
+                                </select>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Dedicated Bottom Footer: Segment Selection + Publish Button for THIS Paper */}
+                    <div className="pt-3.5 border-t border-slate-800/90">
+                      <div className="bg-[#091122] border border-slate-800 rounded-xl p-3 sm:p-3.5 flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1">
+                          <div>
+                            <label
+                              htmlFor={`bulk-seg-${paper.id}`}
+                              className="block text-xs font-bold text-indigo-300 mb-1.5"
+                            >
+                              {bn('সেগমেন্ট / বিভাগ বাছাই করুন', 'Select Segment Before Publishing')}
+                            </label>
+                            <select
+                              id={`bulk-seg-${paper.id}`}
+                              value={paper.segmentId}
+                              onChange={(e) =>
+                                setBulkPapers((prev) =>
+                                  prev.map((p) => (p.id === paper.id ? { ...p, segmentId: e.target.value } : p))
+                                )
+                              }
+                              className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#0f1b33] border border-indigo-500/40 text-xs sm:text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                            >
+                              {segments.map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {bn(s.nameBn, s.nameEn)}
+                                </option>
+                              ))}
+                            </select>
                           </div>
-                          <div className="text-slate-400">
-                            A) {q.options.A} · B) {q.options.B} · C) {q.options.C} · D) {q.options.D}
-                          </div>
-                          <div className="text-emerald-400 font-semibold whitespace-pre-line">
-                            {bn('উত্তর:', 'Ans:')} {q.correctAnswer} {q.explanation ? `— ${q.explanation}` : ''}
+
+                          <div>
+                            <label
+                              htmlFor={`bulk-status-${paper.id}`}
+                              className="block text-xs font-bold text-slate-300 mb-1.5"
+                            >
+                              {bn('প্রকাশের ধরন', 'Exam Status')}
+                            </label>
+                            <select
+                              id={`bulk-status-${paper.id}`}
+                              value={paper.publishStatus || 'live'}
+                              onChange={(e) =>
+                                setBulkPapers((prev) =>
+                                  prev.map((p) =>
+                                    p.id === paper.id
+                                      ? { ...p, publishStatus: e.target.value as 'live' | 'practice' | 'upcoming' }
+                                      : p
+                                  )
+                                )
+                              }
+                              className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#0f1b33] border border-slate-700/80 text-xs sm:text-sm text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                            >
+                              <option value="live">{bn('লাইভ পরীক্ষা (Live)', 'Live Exam')}</option>
+                              <option value="practice">{bn('প্র্যাকটিস সেট (Practice)', 'Practice Mode')}</option>
+                              <option value="upcoming">{bn('আপকামিং (Upcoming)', 'Upcoming')}</option>
+                            </select>
                           </div>
                         </div>
-                      ))}
+
+                        <button
+                          type="button"
+                          disabled={isPublishingThis || publishingBulk || paper.questions.length === 0}
+                          onClick={async () => {
+                            const ok = await publishSingleBulkPaper(paper);
+                            if (ok) {
+                              const segName =
+                                segments.find((s) => s.id === paper.segmentId)?.nameBn || paper.segmentId;
+                              showToast(
+                                bn(
+                                  `"${paper.examName}" (${segName}) সফলভাবে প্রকাশিত হয়েছে!`,
+                                  `"${paper.examName}" published!`
+                                ),
+                                'success'
+                              );
+                            }
+                          }}
+                          className={`min-h-[44px] px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 disabled:opacity-60 ${
+                            paper.published
+                              ? 'bg-emerald-950/60 hover:bg-emerald-900/70 border border-emerald-500/50 text-emerald-200'
+                              : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                          }`}
+                        >
+                          {isPublishingThis ? (
+                            <>
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                              <span>{bn('প্রকাশ হচ্ছে...', 'Publishing...')}</span>
+                            </>
+                          ) : paper.published ? (
+                            <>
+                              <CheckCircle2 className="w-4 h-4 text-emerald-300" />
+                              <span>{bn('প্রকাশিত ✓ (পুনরায় প্রকাশ করুন)', 'Published ✓ (Republish)')}</span>
+                            </>
+                          ) : (
+                            <span>{bn('এই প্রশ্নপত্রটি প্রকাশ করুন', 'Publish This Question Paper')}</span>
+                          )}
+                        </button>
+                      </div>
                     </div>
-                  )}
-                </div>
-              ))}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

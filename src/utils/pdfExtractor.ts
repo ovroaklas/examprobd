@@ -15,9 +15,9 @@ import type {
   ProcessedChunkDiagnostic,
   TextPreprocessingStats,
 } from '../types';
-import { preprocessPdfTextForAi } from './textPreprocessor';
+import { preprocessPdfTextForAi, stripLeadingQuestionNumber } from './textPreprocessor';
 
-export { preprocessPdfTextForAi };
+export { preprocessPdfTextForAi, stripLeadingQuestionNumber };
 
 if (typeof window !== 'undefined' && pdfjsLib.GlobalWorkerOptions && typeof pdfWorkerUrl === 'string') {
   pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -112,7 +112,7 @@ export function parseTotalMarks(marksStr: string, fallbackCount: number): number
 export function detectSegmentFromText(text: string): string {
   const t = String(text || '');
   if (/বিসিএস|\bbcs\b|প্রিলিমিনারি\s*টেস্ট/i.test(t)) return 'seg-bcs';
-  if (/প্রাথমিক\s*শিক্ষক|প্রাইমারি|primary\s*(teacher|assistant)|\bdpe\b/i.test(t)) return 'seg-primary';
+  if (/প্রাথমিক(?:\s*সহকারী)?\s*শিক্ষক|প্রাইমারি|primary\s*(?:assistant\s*)?teacher|\bdpe\b/i.test(t)) return 'seg-primary';
   if (/এনটিআরসিএ|\bntrca\b|শিক্ষক\s*নিবন্ধন|নিবন্ধন/i.test(t)) return 'seg-ntrca';
   if (/ব্যাংক|\bbank\b|সোনালী|জনতা|অগ্রণী|রূপালী|বাংলাদেশ\s*ব্যাংক|senior\s*officer/i.test(t)) return 'seg-bank';
   if (/রেলওয়ে|railway|স্টেশন\s*মাস্টার|পয়েন্টসম্যান/i.test(t)) return 'seg-railway';
@@ -2047,7 +2047,8 @@ export function parseMcqsLocallyWithDiagnostics(
       }
 
       const needsVerify = !(['A', 'B', 'C', 'D'].includes(explicitAns) || resolvedTextAns || fromTable);
-      const qClean = normalizeUnicodeBengali(qQuestion).replace(/[ \t]{2,}/g, ' ').trim();
+      const rawQClean = normalizeUnicodeBengali(qQuestion).replace(/[ \t]{2,}/g, ' ').trim();
+      const qClean = stripLeadingQuestionNumber(rawQClean) || rawQClean;
       const optsClean = {
         A: normalizeUnicodeBengali(options.A).replace(/[ \t]{2,}/g, ' ').trim() || '-',
         B: normalizeUnicodeBengali(options.B).replace(/[ \t]{2,}/g, ' ').trim() || '-',
@@ -2103,7 +2104,8 @@ export function parseMcqsLocallyWithDiagnostics(
       (cleanLines.length >= 5 && (blk.hasNumber || /[?।:_=…]$|___/.test(cleanLines[0]))) ||
       (spacedOpts.length >= 3 && spacedOpts.length <= 4 && cleanLines[0].length >= 5)
     ) {
-      const qClean = normalizeUnicodeBengali(cleanLines[0]).replace(/[ \t]{2,}/g, ' ').trim();
+      const rawFirstQ = normalizeUnicodeBengali(cleanLines[0]).replace(/[ \t]{2,}/g, ' ').trim();
+      const qClean = stripLeadingQuestionNumber(rawFirstQ) || rawFirstQ;
       const rawOptArr = cleanLines.length >= 5 ? cleanLines.slice(cleanLines.length - 4) : spacedOpts;
       const numOptPrefixRe = /^[(\[]?[1-4১-৪][.)\]\u0964]\s*/;
       const allNumberedOpts = rawOptArr.length === 4 && rawOptArr.every((o) => numOptPrefixRe.test(o));
@@ -2194,8 +2196,11 @@ export function parseMcqsLocallyWithDiagnostics(
 }
 
 export function splitBulkPapers(rawText: string, fallbackName: string, segments: ExamSegment[]): BulkPaper[] {
-  const cleanBulk = normalizeBengaliPdfText(String(rawText || ''), { isPasted: true });
-  const lines = cleanBulk
+  const preNorm = preprocessPdfTextForAi(
+    normalizeBengaliPdfText(String(rawText || ''), { isPasted: true }),
+    { separateQuestions: false }
+  ).normalizedText;
+  const lines = preNorm
     .replace(/\r\n/g, '\n')
     .split('\n')
     .map((l) => cleanPasteLine(l))
@@ -2206,6 +2211,8 @@ export function splitBulkPapers(rawText: string, fallbackName: string, segments:
   let currentLines: string[] = [];
   let lastQNum = 0;
   let sawAnswerKey = false;
+  let linesSinceSplit = 0;
+  let recentHeaderBeforeQ = false;
 
   const qNumRe = /^(?:(?:প্রশ্ন|Question|Q)\s*[-:#.]?\s*)?[(\[]?([0-9০-৯]{1,4})[.)\]\u0964]+(?:\s+.+|\s*)$/i;
   const optLineRe =
@@ -2215,51 +2222,129 @@ export function splitBulkPapers(rawText: string, fallbackName: string, segments:
     'i'
   );
   const ansTableHeaderRe = /^(?:উত্তরমালা|সঠিক\s*উত্তরমালা|উত্তরপত্র|Answer\s*Keys?|Answers)\s*[:ঃ\-]?(?:\s*$|\s+[0-9০-৯])/i;
-  const dividerRe = /^[-=_*]{4,}$|^(?:প্রশ্নপত্র|মডেল\s*টেস্ট|Question\s*Paper|Model\s*Test|Paper|Set)\s*[-:#–]?\s*[0-9০-৯A-Za-z]+/i;
+  const hardDividerRe = /^[-=_*]{4,}$/;
+  const explicitPaperStartRe =
+    /^(?:প্রশ্নপত্র|মডেল\s*টেস্ট|Question\s*Paper|Model\s*Test|Paper|Set|সেট)\s*[-:#–]?\s*[0-9০-৯A-Za-zকখগঘ]+/i;
+  const subjectSectionOnlyRe =
+    /^(?:[-=*\s]*)(?:বাংলা|ইংরেজি|গণিত|সাধারণ\s*জ্ঞান|সাধারণ\s*বিজ্ঞান|কম্পিউটার|মানসিক\s*দক্ষতা|আন্তর্জাতিক\s*বিষয়াবলি|বাংলাদেশ\s*বিষয়াবলি|Section|Part)\s*(?:অংশ|বিভাগ|Subject|Module)?(?:\s*\([^)]{1,30}\))?(?:\s*[:\-–—]?\s*[0-9০-৯A-Za-z]{0,5})?[-=*\s]*$/i;
+  const examHeadingRe =
+    /(?:বিসিএস|\bbcs\b|প্রাথমিক\s*শিক্ষক|প্রাইমারি|primary\s*(?:teacher|assistant)|নিবন্ধন|\bntrca\b|মডেল\s*টেস্ট|model\s*test|প্রশ্নপত্র|question\s*paper|সেট\s*[-:#–]?\s*[কখগঘA-D0-9০-৯]|ব্যাংক|bank\s*exam|পুলিশ|সাব[- ]?ইন্সপেক্টর|অডিটর|মন্ত্রণালয়|অধিদপ্তর|পিএসসি|\bpsc\b|প্রিলিমিনারি|preliminary|নিয়োগ\s*পরীক্ষা|চাকরি\s*পরীক্ষা)/i;
+  const metaHeaderRe =
+    /^(?:সময়|সময়|পূর্ণমান|মানব[ন্টণ্ট]ন|Time|Duration|Total\s*Marks|Full\s*Marks)\s*[:ঃ\-=]/i;
 
   const optDetectBulkRe =
     /(?:^|\s)[(\[]?(?:[কখগঘ]\s*[)\]]|[A-Da-d]\s*[)\]])\s*|(?:^|\s)[(\[]?(?:[কখগঘ](?:[.\u0964:ঃ]\s*|-\s+)|[A-Da-d][.:]\s+|[A-D]\.(?![A-Za-z]{1,3}\.)\s*)/g;
 
+  const hasUpcomingMcqQuestion = (startIdx: number): boolean => {
+    for (let k = startIdx; k < Math.min(lines.length, startIdx + 10); k++) {
+      const cand = lines[k];
+      if (!optLineRe.test(cand) && qNumRe.test(cand)) {
+        return hasUpcomingOptionsBeforeBreak(lines, k + 1, qNumRe, optLineRe, optDetectBulkRe, true);
+      }
+      if (Array.from(cand.matchAll(optDetectBulkRe)).length >= 2) return true;
+    }
+    return false;
+  };
+
+  const pullHeaderCarry = (): string[] => {
+    const headerCarry: string[] = [];
+    while (currentLines.length > 0 && headerCarry.length < 6) {
+      const tail = currentLines[currentLines.length - 1];
+      const tailIsKeyRow = /^[(\[]?[0-9০-৯]{1,4}\s*[.):\-\u0964]+\s*[(\[]?[কখগঘA-Da-d][)\]]?/.test(tail);
+      if (
+        optLineRe.test(tail) ||
+        qNumRe.test(tail) ||
+        ansOrExpRe.test(tail) ||
+        ansTableHeaderRe.test(tail) ||
+        tailIsKeyRow ||
+        hardDividerRe.test(tail)
+      ) {
+        break;
+      }
+      const popped = currentLines.pop();
+      if (popped) headerCarry.unshift(popped);
+    }
+    return headerCarry;
+  };
+
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+    linesSinceSplit++;
+
     if (ansTableHeaderRe.test(line)) {
       sawAnswerKey = true;
       currentLines.push(line);
       continue;
     }
-    const isOpt = optLineRe.test(line);
-    const qm = !isOpt ? line.match(qNumRe) : null;
 
-    if (dividerRe.test(line) && lastQNum >= 2 && currentLines.length >= 4) {
+    const isOpt = optLineRe.test(line);
+    const isAnsExp = ansOrExpRe.test(line);
+    const qm = !isOpt && !isAnsExp ? line.match(qNumRe) : null;
+
+    if (hardDividerRe.test(line) && currentLines.length >= 3 && (lastQNum >= 1 || sawAnswerKey)) {
       chunks.push(currentLines);
-      currentLines = /^[-=_*]{4,}$/.test(line) ? [] : [line];
+      currentLines = [];
       lastQNum = 0;
       sawAnswerKey = false;
+      linesSinceSplit = 0;
+      recentHeaderBeforeQ = false;
       continue;
+    }
+
+    const isNamedHeading =
+      !isOpt &&
+      !isAnsExp &&
+      !qm &&
+      !subjectSectionOnlyRe.test(line) &&
+      line.length >= 4 &&
+      line.length <= 120 &&
+      (explicitPaperStartRe.test(line) || examHeadingRe.test(line));
+
+    if (isNamedHeading && currentLines.length >= 3 && lastQNum >= 1 && linesSinceSplit >= 3 && hasUpcomingMcqQuestion(i + 1)) {
+      chunks.push(currentLines);
+      currentLines = [line];
+      lastQNum = 0;
+      sawAnswerKey = false;
+      linesSinceSplit = 0;
+      recentHeaderBeforeQ = true;
+      continue;
+    }
+
+    if (metaHeaderRe.test(line) && currentLines.length >= 6 && lastQNum >= 5 && linesSinceSplit >= 6 && hasUpcomingMcqQuestion(i + 1)) {
+      const carry = pullHeaderCarry();
+      if (currentLines.length > 0) chunks.push(currentLines);
+      currentLines = carry.concat([line]);
+      lastQNum = 0;
+      sawAnswerKey = false;
+      linesSinceSplit = 0;
+      recentHeaderBeforeQ = true;
+      continue;
+    }
+
+    if (isNamedHeading) {
+      recentHeaderBeforeQ = true;
     }
 
     if (qm) {
       const qNum = parseInt(toEnglishDigits(qm[1]), 10);
       const upcomingLooksLikeMcq = hasUpcomingOptionsBeforeBreak(lines, i + 1, qNumRe, optLineRe, optDetectBulkRe, true);
-      if (qNum === 1 && (lastQNum >= 2 || sawAnswerKey) && currentLines.length >= 3 && upcomingLooksLikeMcq) {
-        const headerCarry: string[] = [];
-        while (currentLines.length > 0 && headerCarry.length < 6) {
-          const tail = currentLines[currentLines.length - 1];
-          const tailIsKeyRow = /^[(\[]?[0-9০-৯]{1,4}\s*[.):\-\u0964]+\s*[(\[]?[কখগঘA-Da-d][)\]]?/.test(tail);
-          if (optLineRe.test(tail) || qNumRe.test(tail) || ansOrExpRe.test(tail) || ansTableHeaderRe.test(tail) || tailIsKeyRow) {
-            break;
-          }
-          const popped = currentLines.pop();
-          if (popped) headerCarry.unshift(popped);
-        }
+      const currentHasOptions = currentLines.some((l) => optLineRe.test(l) || Array.from(l.matchAll(optDetectBulkRe)).length >= 2);
+      const isNumberReset = qNum === 1 && ((lastQNum >= 1 && currentHasOptions) || sawAnswerKey);
+      const isSharpBackwardJump = lastQNum >= 8 && qNum <= 3 && (sawAnswerKey || recentHeaderBeforeQ);
+
+      if ((isNumberReset || isSharpBackwardJump) && currentLines.length >= 3 && upcomingLooksLikeMcq) {
+        const headerCarry = pullHeaderCarry();
         if (currentLines.length > 0) chunks.push(currentLines);
         currentLines = headerCarry.concat([line]);
-        lastQNum = 1;
+        lastQNum = qNum;
         sawAnswerKey = false;
+        linesSinceSplit = 0;
+        recentHeaderBeforeQ = false;
         continue;
       }
       if (upcomingLooksLikeMcq || qNum === lastQNum + 1) {
         lastQNum = qNum;
+        recentHeaderBeforeQ = false;
       }
     }
 
@@ -2268,24 +2353,107 @@ export function splitBulkPapers(rawText: string, fallbackName: string, segments:
   if (currentLines.length > 0) chunks.push(currentLines);
 
   const papers: BulkPaper[] = [];
+  const usedTitles = new Map<string, number>();
+
   chunks.forEach((chunkLines, idx) => {
     const chunkText = chunkLines.join('\n');
-    const suffix = chunks.length > 1 ? ` - ${idx + 1}` : '';
-    const metaPre = detectExamMetadata(chunkText, `${fallbackName || 'প্রশ্নপত্র'}${suffix}`, 0, segments);
-    const qs = parseMcqsLocally(chunkText, metaPre.examName);
+    const baseFallback = `${fallbackName || 'প্রশ্নপত্র'}${chunks.length > 1 ? ` - ${idx + 1}` : ''}`;
+    const metaPre = detectExamMetadata(chunkText, baseFallback, 0, segments);
+    const qs = parseMcqsLocally(chunkText, metaPre.examName).map((q) => ({
+      ...q,
+      question: stripLeadingQuestionNumber(q.question) || q.question,
+    }));
     if (qs.length > 0) {
       const meta = detectExamMetadata(chunkText, metaPre.examName, qs.length, segments);
+      const seenCount = usedTitles.get(meta.examName) || 0;
+      usedTitles.set(meta.examName, seenCount + 1);
+      const uniqueTitle = seenCount > 0 ? `${meta.examName} (${seenCount + 1})` : meta.examName;
+      const cleanQs = qs.map((q) => ({ ...q, sourceName: uniqueTitle }));
       papers.push({
         id: `bp-${Date.now()}-${idx}-${Math.floor(Math.random() * 1000)}`,
         ...meta,
-        questions: qs,
-        includeExp: qs.some((q) => Boolean(q.explanation)),
+        examName: uniqueTitle,
+        questions: cleanQs,
+        includeExp: cleanQs.some((q) => Boolean((q.explanation || '').trim())),
         published: false,
-        expanded: false,
+        expanded: chunks.length <= 8 || idx === 0,
+        publishStatus: 'live',
       });
     }
   });
   return papers;
+}
+
+export function groupDraftsIntoBulkPapers(
+  drafts: DraftQuestion[],
+  fallbackName: string,
+  segments: ExamSegment[],
+  synthesizedText = ''
+): BulkPaper[] {
+  const cleanDrafts = drafts.map((d) => ({
+    ...d,
+    question: stripLeadingQuestionNumber(d.question) || d.question,
+  }));
+  if (!cleanDrafts.length) return [];
+
+  const groups: Array<{ title: string; items: DraftQuestion[] }> = [];
+  const normKey = (s: string) =>
+    normalizeUnicodeBengali(String(s || ''))
+      .toLowerCase()
+      .replace(/[\s\-_.:]+/g, ' ')
+      .trim();
+
+  cleanDrafts.forEach((d) => {
+    const t = normalizeUnicodeBengali(String(d.sourceName || fallbackName || 'প্রশ্নপত্র')).trim() || 'প্রশ্নপত্র';
+    const k = normKey(t);
+    const prev = groups[groups.length - 1];
+    if (!prev || (k && normKey(prev.title) !== k)) {
+      groups.push({ title: t, items: [d] });
+    } else {
+      prev.items.push(d);
+    }
+  });
+
+  // If AI tagged everything under 1 flat title despite synthesizedText clearly containing multiple papers,
+  // use splitBulkPapers ONLY when it preserves at least 85% of extracted questions.
+  if (groups.length <= 1 && synthesizedText.trim()) {
+    const splitAlt = splitBulkPapers(synthesizedText, fallbackName, segments);
+    const splitTotal = splitAlt.reduce((acc, p) => acc + p.questions.length, 0);
+    if (splitAlt.length >= 2 && splitTotal >= Math.floor(cleanDrafts.length * 0.85)) {
+      return splitAlt;
+    }
+  }
+
+  const usedTitles = new Map<string, number>();
+  return groups.map((g, idx) => {
+    const sampleText = [
+      g.title,
+      ...g.items.slice(0, 10).map((q) => `${q.question} ${q.options.A} ${q.options.B}`),
+    ].join('\n');
+    const meta = detectExamMetadata(sampleText, g.title || fallbackName || `প্রশ্নপত্র - ${idx + 1}`, g.items.length, segments);
+    const finalBaseTitle = g.title || meta.examName;
+    const seenCount = usedTitles.get(finalBaseTitle) || 0;
+    usedTitles.set(finalBaseTitle, seenCount + 1);
+    const uniqueTitle = seenCount > 0 ? `${finalBaseTitle} (${seenCount + 1})` : finalBaseTitle;
+    const itemsClean = g.items.map((q) => ({
+      ...q,
+      question: stripLeadingQuestionNumber(q.question) || q.question,
+      sourceName: uniqueTitle,
+      segmentId: meta.segmentId,
+    }));
+    return {
+      id: `bp-ai-${Date.now()}-${idx}-${Math.floor(Math.random() * 1000)}`,
+      ...meta,
+      examName: uniqueTitle,
+      totalMarks: itemsClean.length || meta.totalMarks,
+      marksDistribution: `মোট নম্বর: ${itemsClean.length || meta.totalMarks}`,
+      questions: itemsClean,
+      includeExp: itemsClean.some((q) => Boolean((q.explanation || '').trim())),
+      published: false,
+      expanded: groups.length <= 8 || idx === 0,
+      publishStatus: 'live',
+    };
+  });
 }
 
 export async function requestAiExplanationsBatch(
@@ -2365,11 +2533,12 @@ function splitRawTextForAiChunks(text: string, maxChunkChars = 4200): string[] {
   return chunks;
 }
 
-function deduplicateDraftQuestions(drafts: DraftQuestion[]): DraftQuestion[] {
+function deduplicateDraftQuestions(drafts: DraftQuestion[], perPaper = false): DraftQuestion[] {
   const seen = new Set<string>();
   const unique: DraftQuestion[] = [];
   for (const d of drafts) {
-    const sig = `${d.question.replace(/\s+/g, ' ').trim().toLowerCase()}||${d.options.A.trim().toLowerCase()}`;
+    const paperScope = perPaper ? `${(d.sourceName || '').trim().toLowerCase()}||` : '';
+    const sig = `${paperScope}${d.question.replace(/\s+/g, ' ').trim().toLowerCase()}||${d.options.A.trim().toLowerCase()}`;
     if (!seen.has(sig)) {
       seen.add(sig);
       unique.push(d);
@@ -2383,31 +2552,39 @@ async function extractPdfViaPageImagesAi(
   examNameHint: string,
   segments: ExamSegment[],
   onProgress?: (msg: string) => void,
-  onDiagnostic?: (batch: AiBatchDiagnostic) => void
+  onDiagnostic?: (batch: AiBatchDiagnostic) => void,
+  bulkMode = false
 ): Promise<{
   drafts: DraftQuestion[];
   meta: PaperMeta;
   rawText: string;
+  papers?: BulkPaper[];
 }> {
   const buf = await file.arrayBuffer();
   const pdf = await openPdfDocument(buf);
   const allDrafts: DraftQuestion[] = [];
   const rawTranscripts: string[] = [];
   let detectedTitle = '';
+  let currentPaperTitle = '';
   let detectedDuration = 0;
   let detectedNegative: number | undefined;
-  const pagesPerBatch = 3;
+  const pagesPerBatch = bulkMode ? 1 : 3;
 
   for (let startPage = 1; startPage <= pdf.numPages; startPage += pagesPerBatch) {
     const endPage = Math.min(pdf.numPages, startPage + pagesPerBatch - 1);
-    const batchLabel = `পৃষ্ঠা ${startPage}–${endPage} (JPEG ব্যাচ)`;
-    onProgress?.(`AI PDF রিডিং: পৃষ্ঠা ${startPage}–${endPage} / ${pdf.numPages}...`);
+    const batchLabel =
+      pagesPerBatch === 1 ? `পৃষ্ঠা ${startPage} (JPEG)` : `পৃষ্ঠা ${startPage}–${endPage} (JPEG ব্যাচ)`;
+    onProgress?.(
+      bulkMode
+        ? `বাল্ক AI PDF রিডিং: পৃষ্ঠা ${startPage}/${pdf.numPages} (${allDrafts.length}টি প্রশ্ন)...`
+        : `AI PDF রিডিং: পৃষ্ঠা ${startPage}–${endPage} / ${pdf.numPages}...`
+    );
 
     const images: Array<{ mimeType: string; data: string }> = [];
     for (let p = startPage; p <= endPage; p++) {
       const page = await pdf.getPage(p);
       const vp1 = page.getViewport({ scale: 1.0 });
-      const scale = Math.min(2.2, Math.max(1.25, 1380 / Math.max(400, vp1.width)));
+      const scale = Math.min(2.2, Math.max(1.35, 1450 / Math.max(400, vp1.width)));
       const viewport = page.getViewport({ scale });
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(viewport.width);
@@ -2418,7 +2595,7 @@ async function extractPdfViaPageImagesAi(
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         await page.render({ canvasContext: ctx, viewport, canvas } as never).promise;
       }
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
       const b64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : '';
       if (b64) images.push({ mimeType: 'image/jpeg', data: b64 });
       canvas.width = 0;
@@ -2432,7 +2609,9 @@ async function extractPdfViaPageImagesAi(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        examName: examNameHint || detectedTitle || '',
+        examName: examNameHint || currentPaperTitle || detectedTitle || '',
+        mode: bulkMode ? 'bulk' : 'single',
+        previousPaperTitle: currentPaperTitle || undefined,
         images,
       }),
     });
@@ -2460,11 +2639,12 @@ async function extractPdfViaPageImagesAi(
       detectedNegative = Number(data.negativeMark);
     }
     const rawQuestions = Array.isArray(data.questions) ? data.questions : [];
-    const batchDrafts = mapAiQuestionsToDrafts(
-      rawQuestions,
-      examNameHint || detectedTitle || 'চাকরি পরীক্ষার প্রশ্নপত্র',
-      allDrafts.length
-    );
+    const fallbackBatchTitle = currentPaperTitle || examNameHint || detectedTitle || 'চাকরি পরীক্ষার প্রশ্নপত্র';
+    const batchDrafts = mapAiQuestionsToDrafts(rawQuestions, fallbackBatchTitle, allDrafts.length);
+    if (batchDrafts.length > 0) {
+      const lastBatchTitle = batchDrafts[batchDrafts.length - 1].sourceName;
+      if (lastBatchTitle) currentPaperTitle = lastBatchTitle;
+    }
     onDiagnostic?.({
       batchLabel,
       mode: 'page_images',
@@ -2474,17 +2654,20 @@ async function extractPdfViaPageImagesAi(
       questionsReturned: batchDrafts.length,
     });
     allDrafts.push(...batchDrafts);
-    if (data.rawText) rawTranscripts.push(String(data.rawText));
+    const transcriptPart = String(data.synthesizedAiText || data.rawText || '').trim();
+    if (transcriptPart) rawTranscripts.push(transcriptPart);
   }
 
-  const deduped = deduplicateDraftQuestions(allDrafts);
+  const deduped = deduplicateDraftQuestions(allDrafts, bulkMode);
   const cleanExamTitle = normalizeUnicodeBengali(String(examNameHint || detectedTitle || 'চাকরি পরীক্ষার প্রশ্নপত্র')).trim();
   const rawText = normalizeBengaliPdfText(rawTranscripts.join('\n\n'), { isPasted: true }).trim();
   const detectedMeta = detectExamMetadata(rawText || cleanExamTitle, cleanExamTitle, deduped.length, segments);
+  const papers = bulkMode ? groupDraftsIntoBulkPapers(deduped, cleanExamTitle, segments, rawText) : undefined;
 
   return {
     drafts: deduped,
     rawText,
+    papers,
     meta: {
       ...detectedMeta,
       examName: cleanExamTitle,
@@ -2502,6 +2685,7 @@ export async function requestAiExtractMcqs(
     text?: string;
     examName?: string;
     segments: ExamSegment[];
+    bulkMode?: boolean;
     onProgress?: (msg: string) => void;
     onDiagnostic?: (batch: AiBatchDiagnostic) => void;
   }
@@ -2509,7 +2693,9 @@ export async function requestAiExtractMcqs(
   drafts: DraftQuestion[];
   meta: PaperMeta;
   rawText: string;
+  papers?: BulkPaper[];
 }> {
+  const isBulk = Boolean(opts.bulkMode);
   if (opts.file) {
     const isPdf = /\.pdf$/i.test(opts.file.name) || opts.file.type === 'application/pdf';
     if (isPdf) {
@@ -2521,14 +2707,17 @@ export async function requestAiExtractMcqs(
         pageCount = 0;
       }
 
-      // Large or multi-page PDFs (>3.5MB or >4 pages) are reliably extracted via 3-page compressed JPEG batches
-      if (pageCount > 4 || opts.file.size > 3.5 * 1024 * 1024) {
+      // In bulk mode with >= 2 pages, always extract page-by-page so multi-paper PDFs aren't sampled or truncated.
+      // In single mode, > 4 pages or > 3.5MB uses 3-page image batches.
+      const usePageImages = isBulk ? pageCount >= 2 || opts.file.size > 2.5 * 1024 * 1024 : pageCount > 4 || opts.file.size > 3.5 * 1024 * 1024;
+      if (usePageImages) {
         return extractPdfViaPageImagesAi(
           opts.file,
           opts.examName || '',
           opts.segments,
           opts.onProgress,
-          opts.onDiagnostic
+          opts.onDiagnostic,
+          isBulk
         );
       }
     } else if (opts.file.size > 10 * 1024 * 1024) {
@@ -2540,6 +2729,7 @@ export async function requestAiExtractMcqs(
       const buf = await opts.file.arrayBuffer();
       const payload = {
         examName: opts.examName || '',
+        mode: isBulk ? 'bulk' : 'single',
         fileBase64: arrayBufferToBase64(buf),
         mimeType: opts.file.type || (isPdf ? 'application/pdf' : 'image/png'),
       };
@@ -2569,14 +2759,17 @@ export async function requestAiExtractMcqs(
           opts.examName || '',
           opts.segments,
           opts.onProgress,
-          opts.onDiagnostic
+          opts.onDiagnostic,
+          isBulk
         );
       }
-      const rawText = normalizeBengaliPdfText(String(data.rawText || ''), { isPasted: true }).trim();
+      const rawText = normalizeBengaliPdfText(String(data.synthesizedAiText || data.rawText || ''), { isPasted: true }).trim();
       const detectedMeta = detectExamMetadata(rawText || cleanExamTitle, cleanExamTitle, drafts.length, opts.segments);
+      const papers = isBulk ? groupDraftsIntoBulkPapers(drafts, cleanExamTitle, opts.segments, rawText) : undefined;
       return {
         drafts,
         rawText,
+        papers,
         meta: {
           ...detectedMeta,
           examName: cleanExamTitle,
@@ -2601,7 +2794,8 @@ export async function requestAiExtractMcqs(
           opts.examName || '',
           opts.segments,
           opts.onProgress,
-          opts.onDiagnostic
+          opts.onDiagnostic,
+          isBulk
         );
       }
       throw directErr;
@@ -2611,9 +2805,11 @@ export async function requestAiExtractMcqs(
   const preprocessedForAi = preprocessPdfTextForAi(
     normalizeBengaliPdfText(String(opts.text || ''), { isPasted: true })
   );
-  const textChunks = splitRawTextForAiChunks(preprocessedForAi.normalizedText);
+  const textChunks = splitRawTextForAiChunks(preprocessedForAi.normalizedText, isBulk ? 3200 : 4200);
   const allDrafts: DraftQuestion[] = [];
+  const synthParts: string[] = [];
   let detectedTitle = '';
+  let currentPaperTitle = '';
   let detectedDuration = 0;
   let detectedNegative: number | undefined;
 
@@ -2627,7 +2823,9 @@ export async function requestAiExtractMcqs(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        examName: opts.examName || detectedTitle || '',
+        examName: opts.examName || currentPaperTitle || detectedTitle || '',
+        mode: isBulk ? 'bulk' : 'single',
+        previousPaperTitle: currentPaperTitle || undefined,
         text: textChunks[c],
       }),
     });
@@ -2654,7 +2852,18 @@ export async function requestAiExtractMcqs(
       detectedNegative = Number(data.negativeMark);
     }
     const rawQuestions = Array.isArray(data.questions) ? data.questions : [];
-    const batchDrafts = mapAiQuestionsToDrafts(rawQuestions, detectedTitle || opts.examName || 'চাকরি পরীক্ষার প্রশ্নপত্র', allDrafts.length);
+    const batchDrafts = mapAiQuestionsToDrafts(
+      rawQuestions,
+      currentPaperTitle || detectedTitle || opts.examName || 'চাকরি পরীক্ষার প্রশ্নপত্র',
+      allDrafts.length
+    );
+    if (batchDrafts.length > 0) {
+      const lastBatchTitle = batchDrafts[batchDrafts.length - 1].sourceName;
+      if (lastBatchTitle) currentPaperTitle = lastBatchTitle;
+    }
+    if (data.synthesizedAiText) {
+      synthParts.push(String(data.synthesizedAiText));
+    }
     opts.onDiagnostic?.({
       batchLabel,
       mode: 'text',
@@ -2666,26 +2875,33 @@ export async function requestAiExtractMcqs(
     allDrafts.push(...batchDrafts);
   }
 
+  const dedupedDrafts = isBulk ? deduplicateDraftQuestions(allDrafts, true) : allDrafts;
   const cleanExamTitle = normalizeUnicodeBengali(String(opts.examName || detectedTitle || 'চাকরি পরীক্ষার প্রশ্নপত্র')).trim();
   const rawText = preprocessedForAi.normalizedText.trim();
-  const detectedMeta = detectExamMetadata(rawText || cleanExamTitle, cleanExamTitle, allDrafts.length, opts.segments);
+  const aiStructuredText = synthParts.join('\n\n').trim() || rawText;
+  const detectedMeta = detectExamMetadata(rawText || cleanExamTitle, cleanExamTitle, dedupedDrafts.length, opts.segments);
+  const papers = isBulk
+    ? groupDraftsIntoBulkPapers(dedupedDrafts, cleanExamTitle, opts.segments, aiStructuredText)
+    : undefined;
 
   return {
-    drafts: allDrafts,
+    drafts: dedupedDrafts,
     rawText,
+    papers,
     meta: {
       ...detectedMeta,
       examName: cleanExamTitle,
-      durationMinutes: detectedDuration || detectedMeta.durationMinutes || Math.max(5, allDrafts.length),
+      durationMinutes: detectedDuration || detectedMeta.durationMinutes || Math.max(5, dedupedDrafts.length),
       negativeMark: detectedNegative !== undefined ? detectedNegative : detectedMeta.negativeMark,
-      totalMarks: allDrafts.length || detectedMeta.totalMarks,
-      marksDistribution: `মোট নম্বর: ${allDrafts.length || detectedMeta.totalMarks}`,
+      totalMarks: dedupedDrafts.length || detectedMeta.totalMarks,
+      marksDistribution: `মোট নম্বর: ${dedupedDrafts.length || detectedMeta.totalMarks}`,
     },
   };
 }
 
 function mapAiQuestionsToDrafts(
   rawQuestions: Array<{
+    paperTitle?: string;
     question?: string;
     A?: string;
     B?: string;
@@ -2700,7 +2916,9 @@ function mapAiQuestionsToDrafts(
   return rawQuestions
     .filter((q) => q?.question && String(q.question).trim().length >= 2)
     .map((q, idx) => {
-      const qText = normalizeUnicodeBengali(String(q.question || '')).trim();
+      const rawQText = normalizeUnicodeBengali(String(q.question || '')).trim();
+      const qText = stripLeadingQuestionNumber(rawQText) || rawQText;
+      const qPaperTitle = normalizeUnicodeBengali(String(q.paperTitle || '')).trim() || cleanExamTitle;
       const options = {
         A: normalizeUnicodeBengali(String(q.A || '-')).trim() || '-',
         B: normalizeUnicodeBengali(String(q.B || '-')).trim() || '-',
@@ -2710,7 +2928,7 @@ function mapAiQuestionsToDrafts(
       const rawAns = String(q.correctAnswer || 'A').trim().toUpperCase();
       const correctAnswer: OptionKey = (['A', 'B', 'C', 'D'].includes(rawAns) ? rawAns : 'A') as OptionKey;
       const exp = normalizeUnicodeBengali(String(q.explanation || '')).trim();
-      const autoExp = exp || buildAutoExplanation({ question: qText, options, correctAnswer }, cleanExamTitle);
+      const autoExp = exp || buildAutoExplanation({ question: qText, options, correctAnswer }, qPaperTitle);
       return {
         id: `q-ai-${Date.now()}-${offset + idx}-${Math.floor(Math.random() * 1000)}`,
         segmentId: '',
@@ -2720,7 +2938,7 @@ function mapAiQuestionsToDrafts(
         explanation: exp,
         autoExplanation: autoExp,
         showExp: Boolean(exp),
-        sourceName: cleanExamTitle,
+        sourceName: qPaperTitle,
         googleSearchUrl: makeGoogleVerifyUrl(qText, options),
         sourceUrl: makeGoogleVerifyUrl(qText, options),
         needsVerify: false,

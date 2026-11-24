@@ -3,7 +3,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
-import { preprocessPdfTextForAi } from './src/utils/textPreprocessor.ts';
+import { preprocessPdfTextForAi, stripLeadingQuestionNumber } from './src/utils/textPreprocessor.ts';
 
 dotenv.config();
 
@@ -104,14 +104,14 @@ async function startServer() {
             timeoutMs: 28000,
           },
           {
-            model: 'gemini-3.1-flash-lite',
-            thinking: ThinkingLevel.MINIMAL,
-            timeoutMs: 28000,
-          },
-          {
             model: 'gemini-4-hydrogen',
             thinking: ThinkingLevel.LOW,
             timeoutMs: 25000,
+          },
+          {
+            model: 'gemini-3.1-flash-lite',
+            thinking: ThinkingLevel.MINIMAL,
+            timeoutMs: 28000,
           },
         ]
       : [
@@ -334,6 +334,9 @@ ${JSON.stringify(batch)}`;
           )
         : [];
       const examNameHint = typeof req.body?.examName === 'string' ? req.body.examName.trim() : '';
+      const mode = req.body?.mode === 'bulk' ? 'bulk' : 'single';
+      const previousPaperTitle =
+        typeof req.body?.previousPaperTitle === 'string' ? req.body.previousPaperTitle.trim() : '';
 
       if (!rawTextInput && !fileBase64 && imagesInput.length === 0) {
         res.status(400).json({ error: 'PDF ফাইল, ছবি বা টেক্সট প্রদান করা হয়নি।' });
@@ -343,7 +346,7 @@ ${JSON.stringify(batch)}`;
       const ai = new GoogleGenAI({
         apiKey,
         httpOptions: {
-          timeout: 35000,
+          timeout: 40000,
           headers: {
             'User-Agent': 'aistudio-build',
           },
@@ -351,13 +354,18 @@ ${JSON.stringify(batch)}`;
       });
 
       const hasMedia = Boolean(fileBase64) || imagesInput.length > 0;
-      const instructionPrompt = `Extract ALL Multiple Choice Questions (MCQs) from the provided ${hasMedia ? 'document/page images' : 'text'}.
+      const bulkRule =
+        mode === 'bulk'
+          ? `\n6. BULK MULTI-PAPER MODE: This input may contain MULTIPLE separate exam question papers, model tests, or sets. For EVERY question, set "paperTitle" to the exact exam/model-test/set title heading it belongs to (e.g. "৪৫তম বিসিএস প্রিলিমিনারি", "মডেল টেস্ট - ১", "প্রাথমিক শিক্ষক নিয়োগ ২০২৩"). Treat subject subheadings like "বাংলা অংশ", "ইংরেজি", "গণিত", or "সাধারণ জ্ঞান" as sections of the SAME exam (do NOT switch paperTitle for subject sections). Switch "paperTitle" ONLY when a new exam/paper/set heading appears or question numbering restarts from 1 for a new paper. If the input starts mid-paper without a new exam heading, set "paperTitle" to "${previousPaperTitle || examNameHint || 'প্রশ্নপত্র - ১'}".`
+          : '';
+      const instructionPrompt = `Extract EVERY SINGLE Multiple Choice Question (MCQ) from the provided ${hasMedia ? 'document/page images' : 'text'} in exact sequential order.
 Rules:
-1. Preserve exact Unicode Bengali, English questions/options, mathematical equations, numbers, and symbols (e.g. √, ∑, π, θ, °, ×, ÷, ±, ≤, ≥, ≠, ², ³, ½, α, β, Δ, %, $, =) WORD-FOR-WORD VERBATIM without rewording, summarizing, correcting grammar, or translating (only fix broken Bijoy/spaced Bengali characters into proper Unicode Bengali). Read multi-column layouts top-to-bottom per column (left column completely before right column).
-2. Map Bengali options ক/খ/গ/ঘ or English A/B/C/D (or a/b/c/d) or 1/2/3/4 into fields A, B, C, D verbatim.
-3. Determine correctAnswer as strictly one of "A", "B", "C", or "D" (from answer key/markers/ticks if present, or your expert knowledge).
-4. If an explanation/solution/note (e.g. ব্যাখ্যা, সমাধান, বিস্তারিত, Explanation, Solution, Sol, Details, Hint, Note) is present for a question, copy it WORD-FOR-WORD VERBATIM into "explanation". Otherwise provide a brief, accurate 1 sentence explanation.
-5. Also detect examName (fallback: "${examNameHint || 'চাকরি পরীক্ষার প্রশ্নপত্র'}"), durationMinutes (number, default 60), and negativeMark (number, default 0.25).`;
+1. COMPLETENESS IS MANDATORY: Extract ALL MCQs present across ALL columns, rows, and pages from top to bottom without skipping, sampling, summarizing, or omitting ANY question (even if there are 50+ or 100+ questions). Preserve exact Unicode Bengali, English questions/options, mathematical equations, numbers, and symbols (e.g. √, ∑, π, θ, °, ×, ÷, ±, ≤, ≥, ≠, ², ³, ½, α, β, Δ, %, $, =) WORD-FOR-WORD VERBATIM without rewording or translating (only fix broken Bijoy/spaced Bengali characters into proper Unicode Bengali). Read multi-column layouts top-to-bottom per column (left column completely before right column).
+2. NO QUESTION NUMBER PREFIX: Do NOT include the question serial number (e.g. "1.", "১২.", "(5)", "Q.1:", "প্রশ্ন নং ১।") inside the "question" string. Put ONLY the clean question text in "question".
+3. Map Bengali options ক/খ/গ/ঘ or English A/B/C/D (or a/b/c/d) or 1/2/3/4 into fields A, B, C, D verbatim (strip only the leading bullet like "ক)" or "A.").
+4. Determine correctAnswer as strictly one of "A", "B", "C", or "D" (from answer key/tables/markers/ticks if present, or your expert knowledge).
+5. If an explanation/solution/note (e.g. ব্যাখ্যা, সমাধান, বিস্তারিত, Explanation, Solution, Sol, Details, Hint, Note) is present for a question, copy it WORD-FOR-WORD VERBATIM into "explanation". Otherwise provide a brief, accurate 1 sentence explanation.
+6. Also detect examName (fallback: "${previousPaperTitle || examNameHint || 'চাকরি পরীক্ষার প্রশ্নপত্র'}"), durationMinutes (number, default 60), and negativeMark (number, default 0.25).${bulkRule}`;
 
       const parts: Array<{ inlineData?: { mimeType: string; data: string }; text?: string }> = [];
       if (imagesInput.length > 0) {
@@ -404,6 +412,7 @@ Rules:
                 items: {
                   type: Type.OBJECT,
                   properties: {
+                    paperTitle: { type: Type.STRING },
                     question: { type: Type.STRING },
                     A: { type: Type.STRING },
                     B: { type: Type.STRING },
@@ -425,23 +434,55 @@ Rules:
 
       const outText = (response.text ?? '{}').trim();
       const parsed = parseAiMcqJsonSafe(outText);
-      const questionsList = Array.isArray(parsed?.questions) ? parsed.questions : [];
-      const synthesizedText =
-        preprocessedTextInput ||
-        questionsList
-          .map((q, idx) => {
-            const ans = String(q.correctAnswer || 'A').trim();
-            const exp = String(q.explanation || '').trim();
-            return `${idx + 1}. ${String(q.question || '').trim()}\nক) ${String(q.A || '-').trim()}\nখ) ${String(q.B || '-').trim()}\nগ) ${String(q.C || '-').trim()}\nঘ) ${String(q.D || '-').trim()}\nউত্তর: ${ans}${exp ? `\nব্যাখ্যা: ${exp}` : ''}`;
-          })
-          .join('\n\n');
+      const rawQuestionsList = Array.isArray(parsed?.questions)
+        ? (parsed.questions as Array<Record<string, unknown>>)
+        : [];
+      const fallbackPaperTitle =
+        String(parsed?.examName || previousPaperTitle || examNameHint || 'চাকরি পরীক্ষার প্রশ্নপত্র').trim();
+      const cleanedQuestionsList = rawQuestionsList.map((q) => {
+        const cleanStem = stripLeadingQuestionNumber(String(q.question || '').trim());
+        const qPaperTitle = String(q.paperTitle || '').trim() || fallbackPaperTitle;
+        return {
+          paperTitle: qPaperTitle,
+          question: cleanStem,
+          A: String(q.A || '-').trim(),
+          B: String(q.B || '-').trim(),
+          C: String(q.C || '-').trim(),
+          D: String(q.D || '-').trim(),
+          correctAnswer: String(q.correctAnswer || 'A').trim(),
+          explanation: String(q.explanation || '').trim(),
+        };
+      });
+
+      const synthLines: string[] = [];
+      let lastTitle = '';
+      let paperQIdx = 0;
+      cleanedQuestionsList.forEach((q) => {
+        const curTitle = q.paperTitle || fallbackPaperTitle;
+        if (curTitle && curTitle !== lastTitle) {
+          if (synthLines.length > 0) synthLines.push('----');
+          synthLines.push(curTitle);
+          lastTitle = curTitle;
+          paperQIdx = 0;
+        }
+        paperQIdx++;
+        const ans = q.correctAnswer || 'A';
+        const exp = q.explanation;
+        synthLines.push(
+          `${paperQIdx}. ${q.question}\nক) ${q.A || '-'}\nখ) ${q.B || '-'}\nগ) ${q.C || '-'}\nঘ) ${q.D || '-'}\nউত্তর: ${ans}${exp ? `\nব্যাখ্যা: ${exp}` : ''}`
+        );
+      });
+
+      const synthesizedAiText = synthLines.join('\n\n');
+      const synthesizedText = preprocessedTextInput || synthesizedAiText;
 
       res.json({
-        examName: String(parsed?.examName || examNameHint || 'চাকরি পরীক্ষার প্রশ্নপত্র'),
+        examName: fallbackPaperTitle,
         durationMinutes: Number(parsed?.durationMinutes) || 60,
         negativeMark: Number(parsed?.negativeMark ?? 0.25),
         rawText: synthesizedText,
-        questions: questionsList,
+        synthesizedAiText,
+        questions: cleanedQuestionsList,
         preprocessingStats: preResult?.stats,
         modelUsed,
         durationMs,

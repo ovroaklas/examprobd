@@ -533,3 +533,36 @@ export function preprocessPdfTextForAi(
 
   return { normalizedText, stats };
 }
+
+/**
+ * Strips leading question numbering markers (including stacked double-numbering
+ * such as `1. ৫. ...`, `(12) ...`, `Q. 5: ...`, `প্রশ্ন নং ৪। ...`) from a question stem,
+ * while preserving real numbers/years/decimals like `1971 সালে...` or `3.5%...`.
+ */
+export function stripLeadingQuestionNumber(text: string): string {
+  let out = String(text || '').trim();
+  if (!out) return '';
+
+  const prefixedQRe =
+    /^(?:#\s*)?(?:প্রশ্ন(?:\s*(?:নং|নম্বর))?|Questions?|Ques\.?|Q\.?)\s*[-:#.]?\s*[0-9০-৯]{1,4}\s*(?:[.)\]।\u0964:-]\s*|\s+)/i;
+  const bracketedQRe = /^[\(\[]\s*[0-9০-৯]{1,3}\s*[\)\]]\s*[.:।\u0964-]?\s*/;
+  const numericDotQRe = /^([0-9০-৯]{1,3})\s*([.)\]।\u0964:])(?:\s+|(?=[\u0980-\u09FFA-Za-z"'‘“(\[]))/;
+
+  for (let pass = 0; pass < 3; pass++) {
+    const trimmed = out.trimStart();
+    let candidate = '';
+    if (prefixedQRe.test(trimmed)) {
+      candidate = trimmed.replace(prefixedQRe, '').trimStart();
+    } else if (bracketedQRe.test(trimmed)) {
+      candidate = trimmed.replace(bracketedQRe, '').trimStart();
+    } else if (numericDotQRe.test(trimmed)) {
+      candidate = trimmed.replace(numericDotQRe, '').trimStart();
+    } else {
+      break;
+    }
+    if (!candidate || candidate === out) break;
+    out = candidate;
+  }
+
+  return out.trim();
+}
