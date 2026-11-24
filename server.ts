@@ -22,7 +22,12 @@ interface BatchQuestionInput {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '4mb' }));
+  app.use(express.json({ limit: '25mb' }));
+
+  // Serve local pdfjs-dist CMaps, standard fonts, and WASM decoders (no external CDN dependency)
+  app.use('/pdfjs/cmaps', express.static(path.resolve(__dirname, 'node_modules/pdfjs-dist/cmaps')));
+  app.use('/pdfjs/standard_fonts', express.static(path.resolve(__dirname, 'node_modules/pdfjs-dist/standard_fonts')));
+  app.use('/pdfjs/wasm', express.static(path.resolve(__dirname, 'node_modules/pdfjs-dist/wasm')));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'job-exam-pro', hasGeminiKey: Boolean(process.env.GEMINI_API_KEY) });
@@ -111,6 +116,114 @@ ${JSON.stringify(batch)}`;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'AI explanation generation failed.';
       console.error('Gemini API Error:', msg);
+      res.status(502).json({ error: msg });
+    }
+  });
+
+  app.post('/api/ai/extract-mcqs', async (req, res) => {
+    try {
+      const apiKey = process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        res.status(500).json({
+          error: 'GEMINI_API_KEY কনফিগার করা নেই।',
+        });
+        return;
+      }
+
+      const rawTextInput = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+      const fileBase64 = typeof req.body?.fileBase64 === 'string' ? req.body.fileBase64.trim() : '';
+      const mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType.trim() : 'application/pdf';
+      const examNameHint = typeof req.body?.examName === 'string' ? req.body.examName.trim() : '';
+
+      if (!rawTextInput && !fileBase64) {
+        res.status(400).json({ error: 'PDF ফাইল বা টেক্সট প্রদান করা হয়নি।' });
+        return;
+      }
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+
+      const instructionPrompt = `Extract ALL Multiple Choice Questions (MCQs) from the provided ${fileBase64 ? 'document/image' : 'text'}.
+Rules:
+1. Preserve exact Unicode Bengali, English questions/options, mathematical equations, numbers, and symbols (e.g. √, ∑, π, θ, °, ×, ÷, ±, ≤, ≥, ≠, ², ³, ½, α, β, Δ, %, $, =) WORD-FOR-WORD VERBATIM without rewording, summarizing, correcting grammar, or translating (only fix broken Bijoy/spaced Bengali characters into proper Unicode Bengali). Keep multi-line statements cleanly separated with line breaks.
+2. Map Bengali options ক/খ/গ/ঘ or English A/B/C/D (or a/b/c/d) into fields A, B, C, D verbatim.
+3. Determine correctAnswer as strictly one of "A", "B", "C", or "D" (from answer key/markers if present, or your expert knowledge).
+4. If an explanation/solution/note (e.g. ব্যাখ্যা, সমাধান, বিস্তারিত, Explanation, Solution, Sol, Details, Hint, Note) is present for a question in the input, copy that solution/explanation WORD-FOR-WORD VERBATIM and completely (including all steps, formulas, and English/math wording) into the "explanation" field. Otherwise provide a brief, accurate 1-2 sentence explanation in the same language as the question.
+5. Also detect examName (fallback: "${examNameHint || 'চাকরি পরীক্ষার প্রশ্নপত্র'}"), durationMinutes (number, default 60), and negativeMark (number, default 0.25).${
+        fileBase64 ? '\n6. In rawText, output a clean plain-text transcript of the extracted MCQs.' : ''
+      }`;
+
+      const contents: unknown = fileBase64
+        ? [
+            {
+              inlineData: {
+                mimeType: mimeType || 'application/pdf',
+                data: fileBase64,
+              },
+            },
+            instructionPrompt,
+          ]
+        : `${instructionPrompt}\n\nTEXT:\n${rawTextInput.slice(0, 60000)}`;
+
+      const schemaProps: Record<string, unknown> = {
+        examName: { type: Type.STRING },
+        durationMinutes: { type: Type.NUMBER },
+        negativeMark: { type: Type.NUMBER },
+        questions: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              question: { type: Type.STRING },
+              A: { type: Type.STRING },
+              B: { type: Type.STRING },
+              C: { type: Type.STRING },
+              D: { type: Type.STRING },
+              correctAnswer: { type: Type.STRING },
+              explanation: { type: Type.STRING },
+            },
+            required: ['question', 'A', 'B', 'C', 'D', 'correctAnswer'],
+          },
+        },
+      };
+      if (fileBase64) {
+        schemaProps.rawText = { type: Type.STRING };
+      }
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: contents as string,
+        config: {
+          maxOutputTokens: 65536,
+          systemInstruction:
+            'You are an expert OCR and MCQ parser for Bangladeshi job exam question papers (BCS, Primary, NTRCA, Bank, Govt) supporting Bengali, English, and Mathematics. Return strictly valid JSON matching the schema.',
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: schemaProps,
+            required: ['questions'],
+          },
+        },
+      });
+
+      const outText = (response.text ?? '{}').trim();
+      const parsed = JSON.parse(outText);
+      res.json({
+        examName: String(parsed?.examName || examNameHint || 'চাকরি পরীক্ষার প্রশ্নপত্র'),
+        durationMinutes: Number(parsed?.durationMinutes) || 60,
+        negativeMark: Number(parsed?.negativeMark ?? 0.25),
+        rawText: String(parsed?.rawText || rawTextInput || ''),
+        questions: Array.isArray(parsed?.questions) ? parsed.questions : [],
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'AI PDF extraction failed.';
+      console.error('Gemini PDF Extract Error:', msg);
       res.status(502).json({ error: msg });
     }
   });

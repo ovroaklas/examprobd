@@ -2,12 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Flag, Lightbulb } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import type { Exam, ExamAttempt, OptionKey, Question } from '../types';
-
-function formatTimer(sec: number) {
-  const m = Math.floor(Math.max(0, sec) / 60);
-  const s = Math.max(0, sec) % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
+import { ExamCountdownTimer } from './ExamCountdownTimer';
 
 export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false }) => {
   const {
@@ -35,7 +30,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
   const [examQuestions, setExamQuestions] = useState<Question[]>([]);
   const [answers, setAnswers] = useState<Record<string, OptionKey | null>>({});
   const [flags, setFlags] = useState<Record<string, boolean>>({});
-  const [secondsLeft, setSecondsLeft] = useState(0);
+  const [examSessionKey, setExamSessionKey] = useState('');
   const [confirmExit, setConfirmExit] = useState(false);
   const [lastAttempt, setLastAttempt] = useState<ExamAttempt | null>(null);
   const [resultExp, setResultExp] = useState<Record<string, boolean>>({});
@@ -49,7 +44,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
     }
   }, [selectedExamForStart, setSelectedExamForStart]);
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (autoExpired = false) => {
     if (!activeExam || phase !== 'active') return;
     let c = 0,
       w = 0,
@@ -87,30 +82,14 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
 
     setLastAttempt(att);
     setPhase('result');
-    showToast(`${bn('পরীক্ষা জমা হয়েছে! প্রাপ্ত নম্বর:', 'Submitted! Score:')} ${marks}/${activeExam.totalMarks}`, 'success');
+    showToast(
+      autoExpired
+        ? `${bn('সময় শেষ! পরীক্ষা স্বয়ংক্রিয়ভাবে জমা হয়েছে। প্রাপ্ত নম্বর:', "Time's up! Auto-submitted. Score:")} ${marks}/${activeExam.totalMarks}`
+        : `${bn('পরীক্ষা জমা হয়েছে! প্রাপ্ত নম্বর:', 'Submitted! Score:')} ${marks}/${activeExam.totalMarks}`,
+      autoExpired ? 'info' : 'success'
+    );
     await recordExamAttempt(att);
   };
-
-  useEffect(() => {
-    if (phase !== 'active') return;
-    const handle = setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          clearInterval(handle);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(handle);
-  }, [phase]);
-
-  useEffect(() => {
-    if (phase === 'active' && secondsLeft === 0) {
-      handleSubmit();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [secondsLeft, phase]);
 
   const startActiveExam = () => {
     if (!activeExam) return;
@@ -150,7 +129,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
     setFlags({});
     setResultExp({});
     setConfirmExit(false);
-    setSecondsLeft(activeExam.durationMinutes * 60);
+    setExamSessionKey(`${activeExam.id}-${Date.now()}`);
     setPhase('active');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -248,18 +227,16 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
             </div>
 
             <div className="flex items-center gap-2.5">
-              <span
-                className={`px-3 py-1.5 rounded-xl font-mono text-sm font-extrabold border tabular-nums ${
-                  secondsLeft < 60
-                    ? 'bg-rose-500/20 border-rose-500/50 text-rose-300'
-                    : 'bg-[#091122] border-slate-700 text-amber-300'
-                }`}
-              >
-                {formatTimer(secondsLeft)}
-              </span>
+              <ExamCountdownTimer
+                durationSeconds={Math.max(60, activeExam.durationMinutes * 60)}
+                sessionKey={examSessionKey}
+                active={phase === 'active'}
+                onExpire={() => handleSubmit(true)}
+                bn={bn}
+              />
               <button
                 type="button"
-                onClick={handleSubmit}
+                onClick={() => handleSubmit(false)}
                 className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold transition-colors"
               >
                 {bn('জমা দিন', 'Submit')}
@@ -318,7 +295,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
                   </button>
                 </div>
 
-                <h3 className="text-base font-bold text-white leading-relaxed">
+                <h3 className="text-base font-bold text-white leading-relaxed whitespace-pre-line">
                   {idx + 1}. {q.question}
                 </h3>
 
@@ -350,7 +327,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
           </span>
           <button
             type="button"
-            onClick={handleSubmit}
+            onClick={() => handleSubmit(false)}
             className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold transition-colors"
           >
             {bn('পরীক্ষা জমা দিন', 'Submit Exam')}
@@ -468,7 +445,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
                         : bn('ভুল', 'Wrong')}
                   </span>
                 </div>
-                <h3 className="text-base font-bold text-white">{q.question}</h3>
+                <h3 className="text-base font-bold text-white whitespace-pre-line">{q.question}</h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {optKeys.map((opt) => (
                     <div
@@ -497,7 +474,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
                       <span>{bn('ব্যাখ্যা', 'Explanation')}</span>
                     </button>
                     {isOpen && (
-                      <div className="mt-2.5 p-3.5 rounded-xl bg-emerald-950/35 border border-emerald-500/30 text-sm text-emerald-100 leading-relaxed">
+                      <div className="mt-2.5 p-3.5 rounded-xl bg-emerald-950/35 border border-emerald-500/30 text-sm text-emerald-100 leading-relaxed whitespace-pre-line">
                         <strong className="text-emerald-300">
                           {bn('সঠিক উত্তর:', 'Correct:')} {q.correctAnswer}
                         </strong>{' '}

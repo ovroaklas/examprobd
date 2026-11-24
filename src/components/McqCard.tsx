@@ -58,7 +58,7 @@ export const McqCard: React.FC<McqCardProps> = ({
         )}
       </div>
 
-      <h3 className="text-base font-bold text-white leading-relaxed">
+      <h3 className="text-base font-bold text-white leading-relaxed whitespace-pre-line">
         <span className="text-indigo-400 mr-1.5 tabular-nums">{index + 1}.</span>
         {question.question}
       </h3>

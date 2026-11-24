@@ -4,9 +4,11 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ClipboardPaste,
   Database,
   Download,
   Edit3,
+  Eraser,
   ExternalLink,
   FileText,
   Lightbulb,
@@ -42,6 +44,7 @@ import {
   parseNumericValue,
   parseTotalMarks,
   requestAiExplanationsBatch,
+  requestAiExtractMcqs,
   splitBulkPapers,
 } from '../utils/pdfExtractor';
 
@@ -89,6 +92,7 @@ export const AdminPanelView: React.FC = () => {
     negativeMark: 0.25,
   });
   const [singleIncludeExp, setSingleIncludeExp] = useState(false);
+  const [appendPasteDrafts, setAppendPasteDrafts] = useState(false);
   const [singleAiLoading, setSingleAiLoading] = useState(false);
   const [verifyModalOpen, setVerifyModalOpen] = useState(false);
   const [verifyStatus, setVerifyStatus] = useState<'live' | 'practice' | 'upcoming'>('live');
@@ -119,6 +123,11 @@ export const AdminPanelView: React.FC = () => {
     marksDistribution: string;
     negativeMarkPerWrong: number;
   } | null>(null);
+
+  const singleWithExpCount = useMemo(
+    () => singleDrafts.filter((d) => Boolean((d.explanation || '').trim())).length,
+    [singleDrafts]
+  );
 
   const uniqueSourceNames = useMemo(() => {
     const set = new Set<string>();
@@ -232,45 +241,192 @@ export const AdminPanelView: React.FC = () => {
   const handleSingleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const baseName = file.name.replace(/\.[^.]+$/, '');
-    if (!singleSourceName) setSingleSourceName(baseName);
-    setExtractProgress(bn('ফাইল প্রসেস হচ্ছে...', 'Processing file...'));
+    const cleanTitle = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+    const targetTitle = singleSourceName.trim() || cleanTitle;
+    if (!singleSourceName) setSingleSourceName(cleanTitle);
+    setExtractProgress(bn('PDF/ফাইল বিশ্লেষণ ও কনভার্ট হচ্ছে...', 'Reading & converting file...'));
+
+    let txt = '';
     try {
-      const txt = await extractTextFromUploadedFile(file, {
+      txt = await extractTextFromUploadedFile(file, {
         pdfEngineMode,
         pdfOcrLang,
         pdfColMode,
         onProgress: setExtractProgress,
       });
+    } catch (readErr) {
+      console.warn('Local PDF extractor warning, trying AI rescue:', readErr);
+    }
+
+    if (txt) {
       setSingleRawText(txt);
+    }
+
+    const localMetaPre = detectExamMetadata(txt, targetTitle, 0, segments);
+    const localParsed = txt ? parseMcqsLocally(txt, localMetaPre.examName) : [];
+
+    if (localParsed.length > 0) {
+      const finalMeta = detectExamMetadata(txt, localMetaPre.examName, localParsed.length, segments);
+      const withExpCount = localParsed.filter((d) => Boolean((d.explanation || '').trim())).length;
+      setSingleMeta(finalMeta);
+      setSingleDrafts(localParsed);
+      if (withExpCount > 0) setSingleIncludeExp(true);
       setExtractProgress('');
-      showToast(bn('ফাইল থেকে টেক্সট সফলভাবে এক্সট্র্যাক্ট হয়েছে!', 'Text extracted from file!'), 'success');
-    } catch (err) {
+      showToast(
+        withExpCount > 0
+          ? bn(
+              `${localParsed.length} টি প্রশ্ন PDF থেকে কনভার্ট হয়েছে (${withExpCount} টিতে ব্যাখ্যা যুক্ত)!`,
+              `${localParsed.length} MCQs converted (${withExpCount} with explanations)!`
+            )
+          : bn(`${localParsed.length} টি প্রশ্ন PDF থেকে স্বয়ংক্রিয়ভাবে কনভার্ট হয়েছে!`, `${localParsed.length} MCQs converted automatically!`),
+        'success'
+      );
+      e.target.value = '';
+      return;
+    }
+
+    // Automatic AI fallback if PDF is scanned / image-based / complex layout / custom Bengali encoding
+    try {
+      setExtractProgress(bn('AI দিয়ে স্মার্ট PDF কনভার্সন চলছে...', 'Running Gemini AI PDF extraction...'));
+      const canSendBinaryToAi =
+        (/\.pdf$/i.test(file.name) || file.type === 'application/pdf' || file.type?.startsWith('image/')) &&
+        file.size <= 16 * 1024 * 1024;
+      const aiRes = await requestAiExtractMcqs({
+        file: canSendBinaryToAi ? file : undefined,
+        text: !canSendBinaryToAi && txt.trim().length >= 20 ? txt : undefined,
+        examName: targetTitle,
+        segments,
+        onProgress: setExtractProgress,
+      });
+      if (aiRes.rawText) setSingleRawText(aiRes.rawText);
+      if (aiRes.drafts.length > 0) {
+        setSingleDrafts(aiRes.drafts);
+        setSingleMeta(aiRes.meta);
+        if (!singleSourceName) setSingleSourceName(aiRes.meta.examName);
+        setExtractProgress('');
+        showToast(
+          bn(`AI দিয়ে ${aiRes.drafts.length} টি প্রশ্ন কনভার্ট হয়েছে!`, `AI converted ${aiRes.drafts.length} MCQs!`),
+          'success'
+        );
+      } else {
+        setExtractProgress('');
+        showToast(
+          bn('ফাইলটি পড়া হয়েছে, কিন্তু কোনো MCQ ফরম্যাট পাওয়া যায়নি। টেক্সট বক্স যাচাই করুন।', 'File read, but no MCQs detected.'),
+          'error'
+        );
+      }
+    } catch (aiErr) {
       setExtractProgress('');
-      showToast(err instanceof Error ? err.message : bn('ফাইল পড়তে সমস্যা হয়েছে।', 'Failed to read file.'), 'error');
+      showToast(
+        aiErr instanceof Error ? aiErr.message : bn('PDF কনভার্ট করতে সমস্যা হয়েছে।', 'Failed to convert PDF.'),
+        'error'
+      );
     } finally {
       e.target.value = '';
     }
   };
 
-  const handleExtractSingleMcqs = () => {
+  const handleInsertSamplePaste = () => {
+    const sample = `১. বাংলাদেশের সংবিধান কবে কার্যকর হয়?
+ক) ৪ নভেম্বর ১৯৭২
+খ) ১৬ ডিসেম্বর ১৯৭২
+গ) ২৬ মার্চ ১৯৭১
+ঘ) ১০ জানুয়ারি ১৯৭২
+উত্তর: খ
+ব্যাখ্যা: ১৯৭২ সালের ৪ নভেম্বর গণপরিষদে বাংলাদেশের সংবিধান গৃহীত হয় এবং ১৬ ডিসেম্বর ১৯৭২ (প্রথম বিজয় দিবস) থেকে কার্যকর হয়।
+
+2. Choose the correct passive form of "Who taught you English?"
+A) By whom you were taught English?
+B) By whom were you taught English?
+C) Who was taught you English?
+D) Whom were you taught English?
+Ans: B
+Explanation: Interrogative 'Who' changes to 'By whom', followed by auxiliary 'were' before the subject 'you' and past participle 'taught'.
+
+3. If x + y = 10 and xy = 21, what is the value of x² + y²? (∠A = 90°, √16 = 4)
+a) 48  b) 58  c) 79  d) 100
+উত্তর: b। ব্যাখ্যা: x² + y² = (x + y)² - 2xy = 10² - 2 × 21 = 100 - 42 = 58।`;
+    setSingleRawText(sample);
+    if (!singleSourceName.trim()) {
+      setSingleSourceName('বিসিএস ও জব প্রস্তুতি নমুনা সেট (বাংলা + English + Math)');
+    }
+    showToast(bn('নমুনা বাংলা, ইংরেজি ও গণিত MCQ বসানো হয়েছে — এখন "প্রশ্ন ও ব্যাখ্যা এক্সট্র্যাক্ট করুন" চাপুন।', 'Sample MCQs inserted.'), 'info');
+  };
+
+  const applyExtractedDrafts = (incoming: DraftQuestion[], meta: PaperMeta, viaAi = false) => {
+    const incomingWithExp = incoming.filter((d) => Boolean((d.explanation || '').trim())).length;
+    if (appendPasteDrafts && singleDrafts.length > 0) {
+      const mergedCount = singleDrafts.length + incoming.length;
+      setSingleDrafts((prev) => [...prev, ...incoming]);
+      setSingleMeta((prev) => ({
+        ...prev,
+        totalMarks: mergedCount,
+        marksDistribution: `মোট নম্বর: ${mergedCount}`,
+      }));
+    } else {
+      setSingleMeta(meta);
+      if (!singleSourceName) setSingleSourceName(meta.examName);
+      setSingleDrafts(incoming);
+    }
+    if (incomingWithExp > 0) {
+      setSingleIncludeExp(true);
+    }
+    const modePrefix = viaAi ? 'AI দিয়ে ' : '';
+    if (incomingWithExp > 0) {
+      showToast(
+        bn(
+          `${modePrefix}${incoming.length} টি প্রশ্ন এক্সট্র্যাক্ট হয়েছে (${incomingWithExp} টিতে ব্যাখ্যা সরাসরি যুক্ত হয়েছে)!`,
+          `${incoming.length} MCQs extracted (${incomingWithExp} with explanations linked)!`
+        ),
+        'success'
+      );
+    } else {
+      showToast(
+        bn(`${modePrefix}${incoming.length} টি প্রশ্ন এক্সট্র্যাক্ট হয়েছে!`, `${incoming.length} questions extracted!`),
+        'success'
+      );
+    }
+  };
+
+  const handleExtractSingleMcqs = async () => {
     if (!singleRawText.trim()) {
       showToast(bn('আগে টেক্সট পেস্ট করুন অথবা PDF আপলোড করুন।', 'Paste text or upload a PDF first.'), 'error');
       return;
     }
-    const parsed = parseMcqsLocally(singleRawText, singleSourceName);
-    if (!parsed.length) {
-      showToast(
-        bn('কোনো MCQ পাওয়া যায়নি। দয়া করে প্রশ্ন ও ক/খ/গ/ঘ বা A/B/C/D ফরম্যাট পরীক্ষা করুন।', 'No MCQs detected. Check numbering & option format.'),
-        'error'
-      );
+    const metaPre = detectExamMetadata(singleRawText, singleSourceName, 0, segments);
+    const parsed = parseMcqsLocally(singleRawText, metaPre.examName);
+    if (parsed.length > 0) {
+      const meta = detectExamMetadata(singleRawText, metaPre.examName, parsed.length, segments);
+      applyExtractedDrafts(parsed, meta, false);
       return;
     }
-    const meta = detectExamMetadata(singleRawText, singleSourceName, parsed.length, segments);
-    setSingleMeta(meta);
-    if (!singleSourceName) setSingleSourceName(meta.examName);
-    setSingleDrafts(parsed);
-    showToast(bn(`${parsed.length} টি প্রশ্ন এক্সট্র্যাক্ট হয়েছে!`, `${parsed.length} questions extracted!`), 'success');
+    // Fallback to Gemini AI text extraction if local parser found 0
+    await handleAiSmartExtractSingle();
+  };
+
+  const handleAiSmartExtractSingle = async () => {
+    if (!singleRawText.trim()) {
+      showToast(bn('আগে টেক্সট পেস্ট করুন অথবা PDF আপলোড করুন।', 'Paste text or upload a PDF first.'), 'error');
+      return;
+    }
+    setExtractProgress(bn('AI দিয়ে স্মার্ট প্রশ্ন এক্সট্র্যাক্ট হচ্ছে...', 'Extracting MCQs with Gemini AI...'));
+    try {
+      const aiRes = await requestAiExtractMcqs({
+        text: singleRawText,
+        examName: singleSourceName,
+        segments,
+        onProgress: setExtractProgress,
+      });
+      if (aiRes.drafts.length > 0) {
+        applyExtractedDrafts(aiRes.drafts, aiRes.meta, true);
+      } else {
+        showToast(bn('কোনো MCQ পাওয়া যায়নি।', 'No MCQs found.'), 'error');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'AI extraction failed', 'error');
+    } finally {
+      setExtractProgress('');
+    }
   };
 
   const handleAddEmptyDraft = () => {
@@ -293,14 +449,15 @@ export const AdminPanelView: React.FC = () => {
   };
 
   const handleToggleAllDraftExp = () => {
-    const nextState = !singleIncludeExp;
+    const allOpen = singleDrafts.length > 0 && singleDrafts.every((d) => d.showExp);
+    const nextState = !allOpen;
     setSingleIncludeExp(nextState);
     setSingleDrafts((prev) =>
       prev.map((d) => ({
         ...d,
         showExp: nextState,
         explanation:
-          nextState && !d.explanation
+          nextState && !(d.explanation || '').trim()
             ? d.autoExplanation || buildAutoExplanation(d, singleMeta.examName || singleSourceName)
             : d.explanation,
       }))
@@ -309,10 +466,24 @@ export const AdminPanelView: React.FC = () => {
 
   const handleGenerateSingleAiExplanations = async () => {
     if (!singleDrafts.length) return;
+    const targets = singleDrafts.filter(
+      (d) => !(d.explanation || '').trim() || isPlaceholderExplanation(d.explanation)
+    );
+    if (!targets.length) {
+      setSingleDrafts((prev) => prev.map((d) => ({ ...d, showExp: true })));
+      showToast(
+        bn(
+          'সব প্রশ্নেই আপনার পেস্ট করা/লিখিত ব্যাখ্যা আগে থেকেই যুক্ত আছে!',
+          'All questions already have pasted/custom explanations!'
+        ),
+        'info'
+      );
+      return;
+    }
     setSingleAiLoading(true);
     try {
       const results = await requestAiExplanationsBatch(
-        singleDrafts.map((d) => ({
+        targets.map((d) => ({
           id: d.id,
           question: d.question,
           options: d.options,
@@ -328,7 +499,13 @@ export const AdminPanelView: React.FC = () => {
         })
       );
       setSingleIncludeExp(true);
-      showToast(bn(`${results.length} টি প্রশ্নের AI ব্যাখ্যা তৈরি হয়েছে!`, `Generated ${results.length} AI explanations!`), 'success');
+      showToast(
+        bn(
+          `${results.length} টি ফাঁকা প্রশ্নের AI ব্যাখ্যা তৈরি হয়েছে (পেস্ট করা ব্যাখ্যা সুরক্ষিত আছে)!`,
+          `Generated ${results.length} AI explanations!`
+        ),
+        'success'
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'AI explanation failed', 'error');
     } finally {
@@ -366,7 +543,7 @@ export const AdminPanelView: React.FC = () => {
           },
           correctAnswer: d.correctAnswer,
           explanation: expText,
-          hideExplanation: !d.showExp && !expText,
+          hideExplanation: !expText,
           marksDistribution: singleMeta.marksDistribution,
           sourceName: examTitle,
           sourceUrl: d.googleSearchUrl || makeGoogleVerifyUrl(d.question, d.options),
@@ -414,19 +591,64 @@ export const AdminPanelView: React.FC = () => {
   const handleBulkFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const baseName = file.name.replace(/\.[^.]+$/, '');
-    if (!bulkFallbackTitle) setBulkFallbackTitle(baseName);
-    setExtractProgress(bn('বাল্ক ফাইল প্রসেস হচ্ছে...', 'Processing bulk file...'));
+    const cleanTitle = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+    const targetTitle = bulkFallbackTitle.trim() || cleanTitle;
+    if (!bulkFallbackTitle) setBulkFallbackTitle(cleanTitle);
+    setExtractProgress(bn('বাল্ক PDF প্রসেস ও কনভার্ট হচ্ছে...', 'Reading & splitting bulk PDF...'));
+
+    let txt = '';
     try {
-      const txt = await extractTextFromUploadedFile(file, {
+      txt = await extractTextFromUploadedFile(file, {
         pdfEngineMode,
         pdfOcrLang,
         pdfColMode,
         onProgress: setExtractProgress,
       });
-      setBulkRawText(txt);
+    } catch (err) {
+      console.warn('Bulk local PDF warning, trying AI rescue:', err);
+    }
+
+    if (txt) setBulkRawText(txt);
+
+    const papers = txt ? splitBulkPapers(txt, targetTitle, segments) : [];
+    if (papers.length > 0) {
+      setBulkPapers(papers);
       setExtractProgress('');
-      showToast(bn('ফাইল থেকে টেক্সট পাওয়া গেছে! এখন প্রশ্নপত্র আলাদা করুন।', 'Text extracted! Now split question papers.'), 'success');
+      showToast(bn(`${papers.length} টি প্রশ্নপত্র স্বয়ংক্রিয়ভাবে কনভার্ট হয়েছে!`, `${papers.length} papers converted!`), 'success');
+      e.target.value = '';
+      return;
+    }
+
+    try {
+      setExtractProgress(bn('AI দিয়ে বাল্ক PDF কনভার্সন চলছে...', 'Running AI PDF extraction...'));
+      const canSendBinaryToAi =
+        (/\.pdf$/i.test(file.name) || file.type === 'application/pdf' || file.type?.startsWith('image/')) &&
+        file.size <= 16 * 1024 * 1024;
+      const aiRes = await requestAiExtractMcqs({
+        file: canSendBinaryToAi ? file : undefined,
+        text: !canSendBinaryToAi && txt.trim().length >= 20 ? txt : undefined,
+        examName: targetTitle,
+        segments,
+        onProgress: setExtractProgress,
+      });
+      if (aiRes.rawText) setBulkRawText(aiRes.rawText);
+      if (aiRes.drafts.length > 0) {
+        setBulkPapers([
+          {
+            id: `bp-ai-${Date.now()}`,
+            ...aiRes.meta,
+            questions: aiRes.drafts,
+            includeExp: true,
+            published: false,
+            expanded: false,
+          },
+        ]);
+        setExtractProgress('');
+        showToast(bn(`AI দিয়ে ${aiRes.drafts.length} টি প্রশ্নসহ প্রশ্নপত্র তৈরি হয়েছে!`, `AI converted ${aiRes.drafts.length} MCQs!`), 'success');
+      } else {
+        setExtractProgress('');
+        showToast(bn('কোনো প্রশ্নপত্র আলাদা করা যায়নি।', 'Could not detect question papers.'), 'error');
+      }
     } catch (err) {
       setExtractProgress('');
       showToast(err instanceof Error ? err.message : 'Bulk extraction error', 'error');
@@ -451,15 +673,20 @@ export const AdminPanelView: React.FC = () => {
 
   const handleBulkAiAll = async () => {
     const allItems = bulkPapers.flatMap((p) =>
-      p.questions.map((q) => ({
-        id: q.id,
-        question: q.question,
-        options: q.options,
-        correctAnswer: q.correctAnswer,
-        examName: p.examName,
-      }))
+      p.questions
+        .filter((q) => !(q.explanation || '').trim() || isPlaceholderExplanation(q.explanation))
+        .map((q) => ({
+          id: q.id,
+          question: q.question,
+          options: q.options,
+          correctAnswer: q.correctAnswer,
+          examName: p.examName,
+        }))
     );
-    if (!allItems.length) return;
+    if (!allItems.length) {
+      showToast(bn('বাল্ক প্রশ্নপত্রের সব প্রশ্নেই আগে থেকে ব্যাখ্যা যুক্ত আছে!', 'All bulk questions already have explanations!'), 'info');
+      return;
+    }
     setBulkAiLoading(true);
     try {
       const res = await requestAiExplanationsBatch(allItems);
@@ -503,7 +730,7 @@ export const AdminPanelView: React.FC = () => {
         },
         correctAnswer: d.correctAnswer,
         explanation: exp,
-        hideExplanation: !paper.includeExp && !exp,
+        hideExplanation: !exp,
         marksDistribution: paper.marksDistribution,
         sourceName: paper.examName,
         sourceUrl: d.googleSearchUrl,
@@ -857,7 +1084,7 @@ export const AdminPanelView: React.FC = () => {
                       <span>{bn('ফাইল নির্বাচন করুন (.pdf, .png, .jpg, .txt)', 'Choose File (.pdf, image, .txt)')}</span>
                       <input
                         type="file"
-                        accept=".pdf,.txt,image/*"
+                        accept="application/pdf,.pdf,.txt,text/plain,image/*"
                         onChange={handleSingleFileUpload}
                         className="hidden"
                       />
@@ -865,40 +1092,93 @@ export const AdminPanelView: React.FC = () => {
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                    {bn('প্রশ্ন ও অপশন টেক্সট (সরাসরি পেস্ট করুন বা আপলোড থেকে অটো আসবে)', 'Raw MCQ Text')}
-                  </label>
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                      <ClipboardPaste className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>{bn('স্মার্ট MCQ পেস্ট বক্স (ব্যাখ্যাসহ সরাসরি পেস্ট করুন)', 'Smart MCQ Paste Box (Supports Explanations)')}</span>
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleInsertSamplePaste}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-200 text-[11px] font-bold transition-colors"
+                      >
+                        {bn('নমুনা ফরম্যাট বসান', 'Insert Sample')}
+                      </button>
+                      {singleRawText.trim().length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSingleRawText('')}
+                          className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-[11px] font-semibold flex items-center gap-1 transition-colors"
+                        >
+                          <Eraser className="w-3 h-3" />
+                          <span>{bn('মুছুন', 'Clear')}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="p-2.5 rounded-xl bg-emerald-950/30 border border-emerald-500/25 text-[11px] text-emerald-200/90 leading-relaxed">
+                    {bn(
+                      'টিপস: বাংলা, English ও গাণিতিক চিহ্নসহ (², ³, √, ×, ÷, ±, °, π, ∠, %) আনলিমিটেড প্রশ্ন পেস্ট করুন। প্রতিটি প্রশ্নের নিচে "ব্যাখ্যা:", "সমাধান:", "বিস্তারিত:", "Explanation:", "Note:" বা সরাসরি "উত্তর:"-এর নিচের লাইনটি এক্সট্র্যাক্ট করার সাথে সাথেই "ব্যাখ্যা যুক্ত করুন / এডিট করুন" বক্সে সরাসরি যুক্ত হয়ে যাবে।',
+                      'Tip: Paste unlimited Bengali, English, and Math MCQs (including ², ³, √, ×, ÷, ±, °, π). Explanations (ব্যাখ্যা:, সমাধান:, Explanation:, Note:, or lines right under Ans:) attach directly into each question explanation box.'
+                    )}
+                  </div>
+
                   <textarea
-                    rows={8}
+                    rows={9}
                     value={singleRawText}
                     onChange={(e) => setSingleRawText(e.target.value)}
                     placeholder={bn(
-                      '১. বাংলাদেশের সংবিধান কবে কার্যকর হয়?\nক) ১৬ ডিসেম্বর ১৯৭২  খ) ৪ নভেম্বর ১৯৭২  গ) ২৬ মার্চ ১৯৭১  ঘ) ৭ মার্চ ১৯৭১\nউত্তর: ক\nব্যাখ্যা: ...',
-                      '1. Question text...\nA) Opt 1  B) Opt 2  C) Opt 3  D) Opt 4\nAns: A'
+                      '১. বাংলাদেশের সংবিধান কবে কার্যকর হয়?\nক) ৪ নভেম্বর ১৯৭২  খ) ১৬ ডিসেম্বর ১৯৭২  গ) ২৬ মার্চ ১৯৭১  ঘ) ৭ মার্চ ১৯৭১\nউত্তর: খ\nব্যাখ্যা: ৪ নভেম্বর ১৯৭২ গৃহীত হয় এবং ১৬ ডিসেম্বর ১৯৭২ থেকে কার্যকর হয়।\n\n২. এক লাইনেও উত্তর ও ব্যাখ্যা দিতে পারেন:\nক) ... খ) ... গ) ... ঘ) ...\nউত্তর: ক। ব্যাখ্যা: এখানে বিস্তারিত ব্যাখ্যা লিখুন...',
+                      '1. Question text...\nA) Opt 1  B) Opt 2  C) Opt 3  D) Opt 4\nAns: A\nExplanation: Write multi-line explanation here...'
                     )}
-                    className="w-full px-3.5 py-3 rounded-xl bg-[#091122] border border-slate-700/70 text-sm text-white font-mono focus:outline-none focus:border-indigo-500"
+                    className="w-full px-3.5 py-3 rounded-xl bg-[#091122] border border-slate-700/70 text-sm text-white font-mono focus:outline-none focus:border-emerald-500"
                   />
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={handleExtractSingleMcqs}
-                    className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-2 transition-colors"
-                  >
-                    <FileText className="w-4 h-4" />
-                    <span>{bn('প্রশ্ন এক্সট্র্যাক্ট করুন', 'Extract Questions')}</span>
-                  </button>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={handleExtractSingleMcqs}
+                      className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-2 transition-colors"
+                    >
+                      <FileText className="w-4 h-4" />
+                      <span>{bn('প্রশ্ন ও ব্যাখ্যা এক্সট্র্যাক্ট করুন', 'Extract Questions & Explanations')}</span>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={handleAddEmptyDraft}
-                    className="px-4 py-2.5 rounded-xl bg-[#132240] hover:bg-[#192b52] border border-slate-700/70 text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>{bn('নতুন প্রশ্ন যোগ করুন', 'Add Manual Question')}</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={handleAiSmartExtractSingle}
+                      className="px-4 py-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/45 text-amber-200 text-xs font-bold flex items-center gap-1.5 transition-colors"
+                    >
+                      <Sparkles className="w-4 h-4" />
+                      <span>{bn('AI স্মার্ট কনভার্ট', 'AI Smart Extract')}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleAddEmptyDraft}
+                      className="px-4 py-2.5 rounded-xl bg-[#132240] hover:bg-[#192b52] border border-slate-700/70 text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>{bn('নতুন প্রশ্ন যোগ করুন', 'Add Manual Question')}</span>
+                    </button>
+                  </div>
+
+                  {singleDrafts.length > 0 && (
+                    <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={appendPasteDrafts}
+                        onChange={(e) => setAppendPasteDrafts(e.target.checked)}
+                        className="rounded border-slate-600 text-emerald-500 focus:ring-emerald-500"
+                      />
+                      <span>{bn('আগের ড্রাফটের সাথে যোগ করুন (Append)', 'Append to existing drafts')}</span>
+                    </label>
+                  )}
                 </div>
               </div>
 
@@ -906,8 +1186,19 @@ export const AdminPanelView: React.FC = () => {
               {singleDrafts.length > 0 && (
                 <div className="space-y-4">
                   <div className="bg-[#0f1b33] border border-indigo-500/35 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-                    <div className="text-sm font-extrabold text-white">
-                      {bn(`এক্সট্র্যাক্টকৃত প্রশ্ন: ${singleDrafts.length} টি`, `Extracted Drafts: ${singleDrafts.length}`)}
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <div className="text-sm font-extrabold text-white">
+                        {bn(`এক্সট্র্যাক্টকৃত প্রশ্ন: ${singleDrafts.length} টি`, `Extracted Drafts: ${singleDrafts.length}`)}
+                      </div>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                          singleWithExpCount > 0
+                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                            : 'bg-slate-800 text-slate-400 border-slate-700'
+                        }`}
+                      >
+                        {bn(`ব্যাখ্যা সংযুক্ত: ${singleWithExpCount}/${singleDrafts.length} টি`, `Explanations: ${singleWithExpCount}/${singleDrafts.length}`)}
+                      </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <button
@@ -916,7 +1207,11 @@ export const AdminPanelView: React.FC = () => {
                         className="px-3 py-2 rounded-xl bg-[#132240] border border-slate-700/70 text-slate-200 text-xs font-semibold flex items-center gap-1.5"
                       >
                         <Lightbulb className="w-3.5 h-3.5 text-amber-300" />
-                        <span>{singleIncludeExp ? bn('সব ব্যাখ্যা লুকান', 'Hide Explanations') : bn('ব্যাখ্যা যুক্ত করুন', 'Include Explanations')}</span>
+                        <span>
+                          {singleDrafts.every((d) => d.showExp)
+                            ? bn('সব ব্যাখ্যা বক্স লুকান', 'Hide Explanations')
+                            : bn('ব্যাখ্যা যুক্ত করুন / দেখুন', 'Include & View Explanations')}
+                        </span>
                       </button>
 
                       <button
@@ -929,7 +1224,7 @@ export const AdminPanelView: React.FC = () => {
                         <span>
                           {singleAiLoading
                             ? bn('Gemini AI লিখছে...', 'Generating AI...')
-                            : bn('1-Click AI ব্যাখ্যা তৈরি করুন', '1-Click AI Explanations')}
+                            : bn('বাকিগুলোতে AI ব্যাখ্যা তৈরি করুন', 'AI Fill Missing Explanations')}
                         </span>
                       </button>
 
@@ -944,16 +1239,24 @@ export const AdminPanelView: React.FC = () => {
                     </div>
                   </div>
 
-                  {singleDrafts.map((draft, idx) => (
+                  {singleDrafts.map((draft, idx) => {
+                    const hasExp = Boolean((draft.explanation || '').trim());
+                    return (
                     <div
                       key={draft.id}
                       className="bg-[#0f1b33] border border-slate-800/80 rounded-2xl p-4 space-y-3"
                     >
                       <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-xs font-extrabold text-indigo-300 tabular-nums">
                             {bn(`প্রশ্ন #${idx + 1}`, `Question #${idx + 1}`)}
                           </span>
+                          {hasExp && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                              <CheckCircle2 className="w-3 h-3" />
+                              {bn('ব্যাখ্যা সংযুক্ত', 'Explanation Linked')}
+                            </span>
+                          )}
                           {draft.needsVerify && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
                               <AlertTriangle className="w-3 h-3" />
@@ -1039,14 +1342,20 @@ export const AdminPanelView: React.FC = () => {
                               prev.map((d) => (d.id === draft.id ? { ...d, showExp: !d.showExp } : d))
                             )
                           }
-                          className="text-xs font-semibold text-indigo-300 hover:text-indigo-200 flex items-center gap-1"
+                          className="text-xs font-semibold text-indigo-300 hover:text-indigo-200 flex items-center gap-1.5"
                         >
-                          <Lightbulb className="w-3.5 h-3.5 text-amber-300" />
-                          <span>{draft.showExp ? bn('ব্যাখ্যা লুকান', 'Hide Explanation') : bn('ব্যাখ্যা লিখুন / দেখুন', 'Edit Explanation')}</span>
+                          <Lightbulb className={`w-3.5 h-3.5 ${hasExp ? 'text-emerald-400' : 'text-amber-300'}`} />
+                          <span>
+                            {draft.showExp
+                              ? bn('ব্যাখ্যা লুকান', 'Hide Explanation')
+                              : hasExp
+                                ? bn('ব্যাখ্যা দেখুন / এডিট করুন', 'View / Edit Explanation')
+                                : bn('ব্যাখ্যা যুক্ত করুন', 'Add Explanation')}
+                          </span>
                         </button>
                         {draft.showExp && (
                           <textarea
-                            rows={2}
+                            rows={draft.explanation.includes('\n') || draft.explanation.length > 110 ? 3 : 2}
                             value={draft.explanation}
                             onChange={(e) =>
                               setSingleDrafts((prev) =>
@@ -1054,12 +1363,12 @@ export const AdminPanelView: React.FC = () => {
                               )
                             }
                             placeholder={bn('সংক্ষিপ্ত ও নির্ভুল ব্যাখ্যা লিখুন...', 'Enter concise explanation...')}
-                            className="w-full px-3 py-2 rounded-xl bg-[#091122] border border-emerald-500/35 text-xs text-emerald-100"
+                            className="w-full px-3 py-2 rounded-xl bg-[#091122] border border-emerald-500/35 text-xs text-emerald-100 leading-relaxed"
                           />
                         )}
                       </div>
                     </div>
-                  ))}
+                  )})}
                 </div>
               )}
             </div>
@@ -1089,7 +1398,7 @@ export const AdminPanelView: React.FC = () => {
                     <label className="flex items-center justify-center gap-2 w-full px-3.5 py-2.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 border border-dashed border-indigo-400/50 text-indigo-200 text-xs font-bold cursor-pointer transition-colors">
                       <Upload className="w-4 h-4" />
                       <span>{bn('ফাইল আপলোড করুন', 'Choose File')}</span>
-                      <input type="file" accept=".pdf,.txt,image/*" onChange={handleBulkFileUpload} className="hidden" />
+                      <input type="file" accept="application/pdf,.pdf,.txt,text/plain,image/*" onChange={handleBulkFileUpload} className="hidden" />
                     </label>
                   </div>
                 </div>
@@ -1145,9 +1454,15 @@ export const AdminPanelView: React.FC = () => {
                   className="bg-[#0f1b33] border border-slate-800/80 rounded-2xl p-4 space-y-3"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="px-2.5 py-1 rounded-lg bg-indigo-500/20 text-indigo-200 text-xs font-bold">
                         #{pIdx + 1} · {paper.questions.length} MCQ
+                      </span>
+                      <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 text-xs font-semibold">
+                        {bn(
+                          `ব্যাখ্যা: ${paper.questions.filter((q) => Boolean((q.explanation || '').trim())).length}/${paper.questions.length}`,
+                          `Exp: ${paper.questions.filter((q) => Boolean((q.explanation || '').trim())).length}/${paper.questions.length}`
+                        )}
                       </span>
                       {paper.published && (
                         <span className="px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-xs font-bold">
@@ -1246,13 +1561,13 @@ export const AdminPanelView: React.FC = () => {
                     <div className="pt-2 border-t border-slate-800 space-y-2 max-h-80 overflow-y-auto">
                       {paper.questions.map((q, qi) => (
                         <div key={q.id} className="p-3 rounded-xl bg-[#091122] border border-slate-800 text-xs space-y-1">
-                          <div className="font-bold text-white">
+                          <div className="font-bold text-white whitespace-pre-line">
                             {qi + 1}. {q.question}
                           </div>
                           <div className="text-slate-400">
                             A) {q.options.A} · B) {q.options.B} · C) {q.options.C} · D) {q.options.D}
                           </div>
-                          <div className="text-emerald-400 font-semibold">
+                          <div className="text-emerald-400 font-semibold whitespace-pre-line">
                             {bn('উত্তর:', 'Ans:')} {q.correctAnswer} {q.explanation ? `— ${q.explanation}` : ''}
                           </div>
                         </div>
@@ -1486,9 +1801,9 @@ export const AdminPanelView: React.FC = () => {
                             ({bn('সঠিক:', 'Ans:')} {q.correctAnswer})
                           </span>
                         </div>
-                        <div className="text-sm font-bold text-white">{q.question}</div>
+                        <div className="text-sm font-bold text-white whitespace-pre-line">{q.question}</div>
                         {q.explanation && (
-                          <div className="text-xs text-slate-400 line-clamp-2">{q.explanation}</div>
+                          <div className="text-xs text-slate-400 line-clamp-2 whitespace-pre-line">{q.explanation}</div>
                         )}
                       </div>
 

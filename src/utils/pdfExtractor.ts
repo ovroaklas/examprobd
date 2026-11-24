@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { createWorker, recognize } from 'tesseract.js';
+import { createWorker } from 'tesseract.js';
 import type {
   BulkPaper,
   DraftQuestion,
@@ -12,8 +12,34 @@ import type {
   PdfOcrLang,
 } from '../types';
 
-if (pdfjsLib.GlobalWorkerOptions) {
+if (typeof window !== 'undefined' && pdfjsLib.GlobalWorkerOptions && typeof pdfWorkerUrl === 'string') {
   pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+}
+
+async function openPdfDocument(buf: ArrayBuffer) {
+  const baseCfg = {
+    data: new Uint8Array(buf.slice(0)),
+    cMapUrl: '/pdfjs/cmaps/',
+    cMapPacked: true,
+    standardFontDataUrl: '/pdfjs/standard_fonts/',
+    wasmUrl: '/pdfjs/wasm/',
+    useSystemFonts: true,
+  };
+  try {
+    return await pdfjsLib.getDocument(baseCfg).promise;
+  } catch (err) {
+    // Fallback: load worker handler into globalThis.pdfjsWorker so PDF.js uses main-thread LoopbackPort
+    try {
+      const workerMod = await import('pdfjs-dist/build/pdf.worker.min.mjs');
+      (globalThis as Record<string, unknown>).pdfjsWorker = workerMod;
+      return await pdfjsLib.getDocument({
+        ...baseCfg,
+        data: new Uint8Array(buf.slice(0)),
+      }).promise;
+    } catch {
+      throw err;
+    }
+  }
 }
 
 export function toEnglishDigits(str: string): string {
@@ -369,7 +395,7 @@ export function normalizeUnicodeBengali(txt: string): string {
 
   s = s
     .replace(/\u09B0\u200D\u09CD\u09AF/g, '\uFFF2')
-    .replace(/[\u200B\u200C\u200D\u200E\u200F\uFEFF\u00AD]/g, '')
+    .replace(/[\u200B\u200E\u200F\uFEFF\u00AD]/g, '')
     .replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ')
     .replace(/\uFFF2/g, '\u09B0\u200D\u09CD\u09AF');
 
@@ -388,7 +414,8 @@ export function normalizeUnicodeBengali(txt: string): string {
   s = s
     .replace(/([\u0985-\u09B9\u09DC-\u09DF\u09BE-\u09CC\u09D7])\s+([\u0981-\u0983])/g, '$1$2')
     .replace(/([\u0995-\u09B9\u09DC-\u09DF])\s+([\u09BC\u09BE-\u09CD\u09D7])/g, '$1$2')
-    .replace(/(\u09CD)\s+([\u0995-\u09B9\u09DC-\u09DF])/g, '$1$2');
+    .replace(/(\u09CD)\s+([\u0995-\u09B9\u09DC-\u09DF])/g, '$1$2')
+    .replace(/(^|[\s(\["'])([\u09BF\u09C7\u09C8])\s+([\u0995-\u09B9\u09DC-\u09DF])/g, '$1$2$3');
 
   for (let pass = 0; pass < 2; pass++) {
     s = s.replace(RE_VISUAL_KAR, (_, pfx, kar, cons, post) => {
@@ -407,25 +434,71 @@ export function normalizeUnicodeBengali(txt: string): string {
     .replace(/([কখগঘ])\s+([).।\u0964:])/g, '$1$2');
 }
 
+const ENGLISH_STOPWORD_RE =
+  /\b(?:the|is|are|was|were|be|been|being|have|has|had|do|does|did|will|would|shall|should|can|could|may|might|must|which|what|who|whom|whose|when|where|why|how|that|this|these|those|from|with|into|for|and|but|or|not|of|in|on|at|to|by|an|as|if|then|else|find|value|solve|choose|correct|following|sentence|meaning|synonym|antonym|idiom|phrase|preposition|verb|noun|adjective|adverb|plural|singular|opposite|true|false|none|both|all|equal|area|angle|speed|train|time|work|number|ratio|percent|percentage|interest|profit|loss|ans|answer|explanation|solution|sol|details|hint|note|question|means|because|therefore|hence|since|thus)\b/i;
+
+const MATH_UNICODE_RE =
+  /[√∑∏∫∂∇≈≠≤≥≡∝∞∠△⊥∥∈∉∪∩⊂⊃⊆⊇⊄∀∃∄∅∧∨¬⊕⊗⋅∗∘→←↑↓↔↦⇒⇔πθφαβγδΔεζηικλμνξρστψωΓΘΛΞΠΣΦΨΩ°±×÷²³¹⁰⁴⁵⁶⁷⁸⁹⁺⁻⁼₀₁₂₃₄₅₆₇₈₉₊₋₌¼½¾⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞‰′″℃℉Åℓℕℤℚℝℂ₹৳€£¥¢]/;
+
+const STRONG_BIJOY_MARKERS_RE =
+  /[‡†¶¯]|evsjv|cÖkœ|AvBb|msweavb|†Kvb|‡Kvb|mvaviY|weÁvb|ZvwiL|XvKv|PÆMÖvg|[A-Za-z~vwxyz]©/;
+
+function isPlainEnglishOrMathLine(line: string, pageIsBijoy = false): boolean {
+  const s = String(line || '').trim();
+  if (!s) return false;
+  if (STRONG_BIJOY_MARKERS_RE.test(s)) return false;
+  const engMatches = s.match(new RegExp(ENGLISH_STOPWORD_RE.source, 'gi')) || [];
+  if (pageIsBijoy && engMatches.length === 0 && (/(?:^|\s)[KLMN]\)/.test(s) || /[a-z][A-Z]/.test(s))) {
+    return false;
+  }
+  if (MATH_UNICODE_RE.test(s)) return true;
+  if (/[=<>^]/.test(s) && /\d/.test(s)) return true;
+  if (engMatches.length >= 1) return true;
+  const asciiWords = s.match(/\b[A-Za-z]{3,}\b/g) || [];
+  if (asciiWords.length >= 2) return true;
+  return false;
+}
+
 function countBijoySignals(str: string): number {
   const s = normalizeWin1252ControlBytes(String(str || ''));
   return (
     s.match(
-      /[‡†¨¶¡¢¤¥§ª¬¯°±²³´µ·¸¹º»¼½¾¿ÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßðñòóôö÷øùúûüþÿïæƒ„…‰Š‹›œžŸ]|[A-Za-z~vwxyz]©|evsjv|cÖkœ|AvBb|KvR|msweavb|†Kvb|mvaviY|weÁvb|ZvwiL|XvKv|PÆMÖvg/g
+      /[‡†¶¡¢¤¥ª¬¯ÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝÞßðñòóôöøùúûüþÿïæƒ„‰Š‹›œžŸ]|[A-Za-z~vwxyz]©|evsjv|cÖkœ|AvBb|KvR|msweavb|†Kvb|mvaviY|weÁvb|ZvwiL|XvKv|PÆMÖvg/g
     ) || []
   ).length;
 }
 
-export function normalizeBengaliPdfText(txt: string, opts?: { fontFamily?: string; forceBijoy?: boolean }): string {
+export function normalizeBengaliPdfText(
+  txt: string,
+  opts?: { fontFamily?: string; forceBijoy?: boolean; isPasted?: boolean }
+): string {
   const raw = normalizeWin1252ControlBytes(fixUtf8Mojibake(String(txt || '')));
   if (!raw) return '';
   const forceByFont = Boolean(opts?.fontFamily && LEGACY_BENGALI_FONT_RE.test(opts.fontFamily)) || Boolean(opts?.forceBijoy);
   const totalBnLetters = (raw.match(/[\u0985-\u09B9\u09DC-\u09DF]/g) || []).length;
+  const strongSignals = (raw.match(new RegExp(STRONG_BIJOY_MARKERS_RE.source, 'g')) || []).length;
   const pageSignals = countBijoySignals(raw);
-  const pageIsBijoy = forceByFont || (pageSignals >= 3 && totalBnLetters < raw.length * 0.35);
+  const pageIsBijoy =
+    forceByFont ||
+    (opts?.isPasted
+      ? totalBnLetters === 0 && strongSignals >= 3
+      : pageSignals >= 3 && totalBnLetters < raw.length * 0.35);
 
   const lines = raw.split(/\r?\n/).map((line) => {
+    if (!forceByFont && isPlainEnglishOrMathLine(line, pageIsBijoy)) {
+      return line;
+    }
     const bnLetters = (line.match(/[\u0985-\u09B9\u09DC-\u09DF]/g) || []).length;
+    const lineStrongSignals = (line.match(new RegExp(STRONG_BIJOY_MARKERS_RE.source, 'g')) || []).length;
+    if (opts?.isPasted && !forceByFont) {
+      if (bnLetters > 0) return line;
+      const looksLikeBijoyContinuation =
+        pageIsBijoy &&
+        !ENGLISH_STOPWORD_RE.test(line) &&
+        (/(?:^|\s)[KLMN]\)/.test(line) || /[a-z][A-Z]/.test(line) || countBijoySignals(line) >= 1);
+      if (lineStrongSignals === 0 && !looksLikeBijoyContinuation) return line;
+      return convertBijoyLineToUnicode(line);
+    }
     const sigs = countBijoySignals(line);
     const hasBijoyChars = /[vwxyz~©¨‡†¶ÿ]/.test(line) && /[A-Z]/.test(line);
     if (
@@ -480,7 +553,35 @@ interface TextPoint {
   h: number;
 }
 
-function reconstructPageLines(
+function detectPdfTextGutterX(pts: TextPoint[], pageWidth: number, medianH: number): number {
+  const minBound = pageWidth * 0.36;
+  const maxBound = pageWidth * 0.64;
+  let bestX = pageWidth * 0.5;
+  let bestScore = Infinity;
+
+  for (let gx = minBound; gx <= maxBound; gx += 4) {
+    let crossShort = 0;
+    let leftCnt = 0;
+    let rightCnt = 0;
+    pts.forEach((p) => {
+      const xEnd = p.x + Math.max(0, p.w);
+      if (p.w > pageWidth * 0.48) return; // ignore full-width titles/headers when finding column gutter
+      if (xEnd <= gx + 2) leftCnt++;
+      else if (p.x >= gx - 2) rightCnt++;
+      else crossShort++;
+    });
+    if (leftCnt < 5 || rightCnt < 5) continue;
+    const balancePenalty = Math.abs(leftCnt - rightCnt) * 0.15 + Math.abs(gx - pageWidth * 0.5) * 0.05;
+    const score = crossShort * 12 + balancePenalty;
+    if (score < bestScore) {
+      bestScore = score;
+      bestX = gx;
+    }
+  }
+  return Math.abs(bestX - pageWidth * 0.5) < medianH * 0.5 ? pageWidth * 0.5 : bestX;
+}
+
+export function reconstructPageLines(
   items: Array<{ str?: string; transform?: number[]; width?: number; height?: number; fontName?: string }>,
   pageWidth: number,
   stylesObj: Record<string, { fontFamily?: string }>,
@@ -497,6 +598,9 @@ function reconstructPageLines(
       } else {
         s = fixUtf8Mojibake(s);
       }
+      s = s
+        .replace(/[\u200B\u200E\u200F\uFEFF\u00AD]/g, '')
+        .replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000\t]+/g, ' ');
       const h = it.height || (it.transform ? Math.abs(it.transform[3] || it.transform[0]) : 11) || 11;
       return {
         str: s,
@@ -509,31 +613,60 @@ function reconstructPageLines(
     .filter((it) => it.str.trim().length > 0);
   if (!pts.length) return '';
 
-  const midX = (pageWidth || 600) * 0.5;
+  const heights = pts.map((p) => p.h || 11).sort((a, b) => a - b);
+  const medianH = heights[Math.floor(heights.length / 2)] || 11;
+  const effWidth = pageWidth || Math.max(...pts.map((p) => p.x + Math.max(0, p.w)), 600);
+  const midX = detectPdfTextGutterX(pts, effWidth, medianH);
+
   let leftCnt = 0,
     rightCnt = 0,
-    crossCnt = 0,
-    rightQStarts = 0;
-  const qStartItemRe = /^[(\[]?[0-9০-৯]{1,4}[.)\]:\-\u0964]/;
+    crossShortCnt = 0,
+    rightQStarts = 0,
+    rightOptBOrD = 0,
+    leftOptAOrC = 0;
+  const qStartItemRe = /^(?:প্রশ্ন\s*)?[(\[]?[0-9০-৯]{1,4}[.)\]:\-\u0964]/;
+  const optStartLeftRe = /^[(\[]?(?:ক|গ|A|C|a|c)[.)\]]/;
+  const optStartRightRe = /^[(\[]?(?:খ|ঘ|B|D|b|d)[.)\]]/;
+
   pts.forEach((p) => {
-    const xEnd = p.x + p.w;
-    if (xEnd < midX - 8) leftCnt++;
-    else if (p.x > midX + 8) {
+    const trimmed = p.str.trim();
+    const xEnd = p.x + Math.max(0, p.w);
+    const center = p.x + Math.max(0, p.w) * 0.5;
+    if (p.w > effWidth * 0.45 && p.x < midX - 20 && xEnd > midX + 20) {
+      return; // spanning header/stem
+    }
+    if (xEnd <= midX + 4 || center < midX - 6) {
+      leftCnt++;
+      if (optStartLeftRe.test(trimmed)) leftOptAOrC++;
+    } else if (p.x >= midX - 4 || center >= midX + 6) {
       rightCnt++;
-      if (qStartItemRe.test(p.str.trim())) rightQStarts++;
-    } else if (p.x < midX - 25 && xEnd > midX + 25) crossCnt++;
+      if (qStartItemRe.test(trimmed)) rightQStarts++;
+      if (optStartRightRe.test(trimmed)) rightOptBOrD++;
+    } else {
+      crossShortCnt++;
+    }
   });
+
+  // Distinguish a true 2-column document from a 1-column page containing side-by-side option rows (ক/খ on row 1, গ/ঘ on row 2)
+  const looksLikeSingleColOptionGrid = rightQStarts === 0 && leftOptAOrC >= 2 && rightOptBOrD >= 2;
+  const bodyTotal = Math.max(1, leftCnt + rightCnt + crossShortCnt);
   const isTwoCol =
-    pdfColMode === '2col' || (pdfColMode === 'auto' && leftCnt >= 8 && rightCnt >= 8 && rightQStarts >= 2 && crossCnt <= 3);
+    pdfColMode === '2col' ||
+    (pdfColMode === 'auto' &&
+      !looksLikeSingleColOptionGrid &&
+      leftCnt >= 6 &&
+      rightCnt >= 6 &&
+      crossShortCnt / bodyTotal <= 0.16 &&
+      (rightQStarts >= 1 || (leftCnt >= 10 && rightCnt >= 10)));
 
   function sortBucketToLines(bucket: TextPoint[]): string {
     if (!bucket.length) return '';
-    const avgH = bucket.reduce((a, b) => a + (b.h || 11), 0) / bucket.length;
-    const yTol = Math.max(4, Math.min(8, avgH * 0.45));
-    const spaceGap = Math.max(3.2, avgH * 0.24);
-    bucket.sort((a, b) => (Math.abs(b.y - a.y) > yTol ? b.y - a.y : a.x - b.x));
+    const yTol = Math.max(3.5, Math.min(8.5, medianH * 0.48));
+    const spaceGap = Math.max(1.8, medianH * 0.16);
+    const wideColGap = Math.max(10, medianH * 1.25);
+    const sorted = [...bucket].sort((a, b) => (Math.abs(b.y - a.y) > yTol ? b.y - a.y : a.x - b.x));
     const rows: { y: number; items: TextPoint[] }[] = [];
-    bucket.forEach((it) => {
+    sorted.forEach((it) => {
       const lastRow = rows[rows.length - 1];
       if (lastRow && Math.abs(lastRow.y - it.y) <= yTol) lastRow.items.push(it);
       else rows.push({ y: it.y, items: [it] });
@@ -546,30 +679,104 @@ function reconstructPageLines(
         let prevStr = '';
         r.items.forEach((it) => {
           const curStr = it.str;
+          const curTrimStart = curStr.replace(/^ +/, '');
+          const curHadLeadSpace = curTrimStart.length < curStr.length;
           if (prevEnd !== null) {
             const gap = it.x - prevEnd;
-            const startsCombining = /^[\u0981-\u0983\u09BC\u09BE-\u09CD\u09D7.,;?!\)\]\u0964]/.test(curStr);
-            const endsJoiner = /[\u09CD\(\[]$/.test(prevStr);
-            if (!startsCombining && !endsJoiner) {
-              out += gap > avgH * 1.4 ? '   ' : gap > spaceGap ? ' ' : '';
+            const prevEndsSpace = / $/.test(prevStr);
+            const startsCombining = /^[\u0981-\u0983\u09BC\u09BE-\u09CD\u09D7.,;?!\)\]\u0964]/.test(curTrimStart);
+            const endsJoiner = /[\u09CD\(\[]$/.test(prevStr.trimEnd());
+            if (gap > wideColGap) {
+              out = out.replace(/ +$/, '') + '   ' + curTrimStart;
+            } else if (!startsCombining && !endsJoiner) {
+              const needSpace = prevEndsSpace || curHadLeadSpace || gap > spaceGap;
+              if (needSpace && !out.endsWith(' ')) out += ' ';
+              out += curTrimStart;
+            } else {
+              out += curTrimStart;
             }
+          } else {
+            out += curTrimStart;
           }
-          out += curStr;
-          prevEnd = it.x + it.w;
+          prevEnd = it.x + Math.max(0, it.w);
           prevStr = curStr;
         });
-        return out.trim();
+        return out.replace(/ {4,}/g, '   ').trim();
       })
       .filter(Boolean)
       .join('\n');
   }
 
   if (isTwoCol) {
-    const topSpan = pts.filter((p) => p.x < midX - 25 && p.x + p.w > midX + 25);
-    const leftCol = pts.filter((p) => p.x + p.w <= midX + 8 && !topSpan.includes(p));
-    const rightCol = pts.filter((p) => p.x > midX - 8 && !topSpan.includes(p));
-    return [sortBucketToLines(topSpan), sortBucketToLines(leftCol), sortBucketToLines(rightCol)].filter(Boolean).join('\n');
+    // Group spanning header/divider rows by vertical bands so top headers, mid-page banners, left col, right col, and footers stay in reading order
+    const yTolBand = Math.max(4, Math.min(9, medianH * 0.55));
+    const spanPts: TextPoint[] = [];
+    const leftPts: TextPoint[] = [];
+    const rightPts: TextPoint[] = [];
+
+    pts.forEach((p) => {
+      const xEnd = p.x + Math.max(0, p.w);
+      const center = p.x + Math.max(0, p.w) * 0.5;
+      const crossesWide = p.x < midX - 18 && xEnd > midX + 18 && p.w > effWidth * 0.34;
+      if (crossesWide) {
+        spanPts.push(p);
+      } else if (center < midX) {
+        leftPts.push(p);
+      } else {
+        rightPts.push(p);
+      }
+    });
+
+    if (spanPts.length === 0) {
+      return [sortBucketToLines(leftPts), sortBucketToLines(rightPts)].filter(Boolean).join('\n');
+    }
+
+    // Cluster spanPts into horizontal divider Y bands (ignore spans that overlap same row as column items)
+    spanPts.sort((a, b) => b.y - a.y);
+    const spanRowYs: number[] = [];
+    spanPts.forEach((sp) => {
+      const hasColOverlap =
+        leftPts.some((lp) => Math.abs(lp.y - sp.y) <= yTolBand) ||
+        rightPts.some((rp) => Math.abs(rp.y - sp.y) <= yTolBand);
+      if (hasColOverlap) {
+        // Assign overlapping item to left or right based on start x instead of breaking columns
+        if (sp.x < midX) leftPts.push(sp);
+        else rightPts.push(sp);
+        return;
+      }
+      if (!spanRowYs.some((ry) => Math.abs(ry - sp.y) <= yTolBand)) {
+        spanRowYs.push(sp.y);
+      }
+    });
+
+    if (spanRowYs.length === 0) {
+      return [sortBucketToLines(leftPts), sortBucketToLines(rightPts)].filter(Boolean).join('\n');
+    }
+
+    spanRowYs.sort((a, b) => b - a);
+    const sections: string[] = [];
+    let upperBound = Infinity;
+
+    spanRowYs.forEach((ry) => {
+      const bandLeft = leftPts.filter((p) => p.y <= upperBound && p.y > ry + yTolBand);
+      const bandRight = rightPts.filter((p) => p.y <= upperBound && p.y > ry + yTolBand);
+      const bandSpan = spanPts.filter(
+        (p) => Math.abs(p.y - ry) <= yTolBand && !leftPts.includes(p) && !rightPts.includes(p)
+      );
+      if (bandLeft.length) sections.push(sortBucketToLines(bandLeft));
+      if (bandRight.length) sections.push(sortBucketToLines(bandRight));
+      if (bandSpan.length) sections.push(sortBucketToLines(bandSpan));
+      upperBound = ry - yTolBand;
+    });
+
+    const tailLeft = leftPts.filter((p) => p.y <= upperBound);
+    const tailRight = rightPts.filter((p) => p.y <= upperBound);
+    if (tailLeft.length) sections.push(sortBucketToLines(tailLeft));
+    if (tailRight.length) sections.push(sortBucketToLines(tailRight));
+
+    return sections.filter(Boolean).join('\n');
   }
+
   return sortBucketToLines(pts);
 }
 
@@ -598,9 +805,9 @@ function detectCanvasSplitX(canvas: HTMLCanvasElement, pdfColMode: PdfColMode): 
   try {
     const ctx = canvas.getContext('2d');
     if (!ctx) return 0;
-    const xStart = Math.round(w * 0.4);
-    const xEnd = Math.round(w * 0.6);
-    const yStart = Math.round(h * 0.12);
+    const xStart = Math.round(w * 0.36);
+    const xEnd = Math.round(w * 0.64);
+    const yStart = Math.round(h * 0.1);
     const yEnd = Math.round(h * 0.9);
     const strip = ctx.getImageData(xStart, yStart, xEnd - xStart, yEnd - yStart).data;
     const sw = xEnd - xStart;
@@ -619,7 +826,7 @@ function detectCanvasSplitX(canvas: HTMLCanvasElement, pdfColMode: PdfColMode): 
       curStart = -1,
       curLen = 0;
     for (let x = 0; x < sw; x++) {
-      if (colInk[x] < 0.015) {
+      if (colInk[x] < 0.02) {
         if (curStart === -1) {
           curStart = x;
           curLen = 1;
@@ -633,7 +840,7 @@ function detectCanvasSplitX(canvas: HTMLCanvasElement, pdfColMode: PdfColMode): 
         curLen = 0;
       }
     }
-    const minGutter = Math.max(12, Math.round(w * 0.012));
+    const minGutter = Math.max(10, Math.round(w * 0.01));
     if (bestRunLen >= minGutter && bestRunStart >= 0) {
       return xStart + bestRunStart + Math.round(bestRunLen / 2);
     }
@@ -656,6 +863,46 @@ function cropCanvasRegion(srcCanvas: HTMLCanvasElement, x: number, y: number, w:
   return c;
 }
 
+function stripRepeatedPageArtifacts(pages: string[]): string[] {
+  if (!pages.length) return [];
+  const pageMarkerRe = /^(?:(?:Page|পৃষ্ঠা)\s*[-:#.]?\s*[0-9০-৯]+(?:\s*(?:of|\/|এর)\s*[0-9০-৯]+)?|[-–—\[\(]?\s*[0-9০-৯]{1,3}\s*[-–—\]\)]?)$/i;
+  const protectedMcqRe =
+    /^(?:[0-9০-৯]{1,4}[.)\]\u0964]\s+\S|[(\[]?[কখগঘA-Da-d][.)\]]\s*|উত্তর|সঠিক|উঃ|Ans|Answer|ব্যাখ্যা|সমাধান|Explanation|Solution)/i;
+  const edgeFreq = new Map<string, number>();
+
+  const pageLinesArr = pages.map((pg) => pg.split(/\r?\n/).map((l) => l.trim()).filter(Boolean));
+  if (pageLinesArr.length >= 2) {
+    pageLinesArr.forEach((lines) => {
+      const seenOnPage = new Set<string>();
+      const edges = lines.slice(0, 2).concat(lines.slice(-2));
+      edges.forEach((line) => {
+        if (protectedMcqRe.test(line)) return;
+        const sig = toEnglishDigits(line).replace(/\d+/g, '#').replace(/\s+/g, ' ').trim();
+        if (sig.length >= 3 && sig.length <= 120 && !seenOnPage.has(sig)) {
+          seenOnPage.add(sig);
+          edgeFreq.set(sig, (edgeFreq.get(sig) || 0) + 1);
+        }
+      });
+    });
+  }
+
+  const minRepeat = pages.length >= 3 ? Math.max(2, Math.floor(pages.length * 0.4)) : 2;
+  return pageLinesArr
+    .map((lines) =>
+      lines
+        .filter((line, idx) => {
+          const isEdge = idx < 2 || idx >= lines.length - 2;
+          if (!isEdge) return true;
+          if (protectedMcqRe.test(line)) return true;
+          if (pageMarkerRe.test(line)) return false;
+          const sig = toEnglishDigits(line).replace(/\d+/g, '#').replace(/\s+/g, ' ').trim();
+          return (edgeFreq.get(sig) || 0) < minRepeat;
+        })
+        .join('\n')
+    )
+    .filter(Boolean);
+}
+
 export async function extractTextFromUploadedFile(
   file: File,
   opts: {
@@ -670,7 +917,7 @@ export async function extractTextFromUploadedFile(
 
   try {
     if (/\.txt$/i.test(file.name) || file.type === 'text/plain') {
-      return normalizeBengaliPdfText(await file.text());
+      return normalizeBengaliPdfText(await file.text(), { isPasted: true });
     }
 
     if (/\.(png|jpe?g|webp|bmp)$/i.test(file.name) || file.type?.startsWith('image/')) {
@@ -710,75 +957,82 @@ export async function extractTextFromUploadedFile(
     }
 
     const buf = await file.arrayBuffer();
-    const pdf = await pdfjsLib.getDocument({
-      data: new Uint8Array(buf),
-    }).promise;
+    const pdf = await openPdfDocument(buf);
 
     const forceOcr = pdfEngineMode === 'ocr';
     const textOnly = pdfEngineMode === 'text';
     const finalPages: string[] = [];
 
     for (let p = 1; p <= pdf.numPages; p++) {
+      onProgress?.(
+        `পৃষ্ঠা ${p}/${pdf.numPages} বিশ্লেষণ হচ্ছে...`
+      );
       const page = await pdf.getPage(p);
       let pageText = '';
       let needOcr = forceOcr;
 
       if (!forceOcr) {
-        const vp = page.getViewport({ scale: 1.0 });
-        const content = await page.getTextContent();
-        const styles = (content.styles || {}) as Record<string, { fontFamily?: string }>;
-        const pageFontList = Object.values(styles)
-          .map((st) => st?.fontFamily || '')
-          .join(' ');
-        const rawPageText = reconstructPageLines(
-          content.items as Array<{ str?: string; transform?: number[]; width?: number; height?: number; fontName?: string }>,
-          vp.width,
-          styles,
-          pdfColMode
-        );
-        pageText = normalizeBengaliPdfText(rawPageText, { fontFamily: pageFontList });
-        if (!textOnly && isPageTextUnreadable(pageText, styles)) {
-          needOcr = true;
+        try {
+          const vp = page.getViewport({ scale: 1.0 });
+          const content = await page.getTextContent();
+          const styles = (content.styles || {}) as Record<string, { fontFamily?: string }>;
+          const pageFontList = Object.values(styles)
+            .map((st) => st?.fontFamily || '')
+            .join(' ');
+          const rawPageText = reconstructPageLines(
+            content.items as Array<{ str?: string; transform?: number[]; width?: number; height?: number; fontName?: string }>,
+            vp.width,
+            styles,
+            pdfColMode
+          );
+          pageText = normalizeBengaliPdfText(rawPageText, { fontFamily: pageFontList });
+          if (!textOnly && isPageTextUnreadable(pageText, styles)) {
+            needOcr = true;
+          }
+        } catch {
+          if (!textOnly) needOcr = true;
         }
       }
 
-      if (needOcr && p <= 35) {
-        if (!ocrWorker) {
-          onProgress?.('বাংলা High-Accuracy OCR ইঞ্জিন লোড হচ্ছে...');
-          try {
+      if (needOcr) {
+        try {
+          if (!ocrWorker) {
+            onProgress?.('বাংলা High-Accuracy OCR ইঞ্জিন লোড হচ্ছে...');
             ocrWorker = await createWorker(pdfOcrLang);
-          } catch {
-            ocrWorker = null;
           }
-        }
-        onProgress?.(`Deep OCR (${pdfOcrLang}): পৃষ্ঠা ${p}/${pdf.numPages}`);
-        const vp1 = page.getViewport({ scale: 1.0 });
-        const targetScale = Math.min(3.0, Math.max(2.4, 2100 / Math.max(400, vp1.width)));
-        const viewport = page.getViewport({ scale: targetScale });
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(viewport.width);
-        canvas.height = Math.round(viewport.height);
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-          await page.render({ canvasContext: ctx, viewport, canvas } as never).promise;
-        }
-        preprocessCanvasForOcr(canvas);
-        const splitX = detectCanvasSplitX(canvas, pdfColMode);
-        let ocrText = '';
-        if (splitX > 0) {
-          const leftC = cropCanvasRegion(canvas, 0, 0, splitX, canvas.height);
-          const rightC = cropCanvasRegion(canvas, splitX, 0, canvas.width - splitX, canvas.height);
-          const lt = ocrWorker ? (await ocrWorker.recognize(leftC)).data.text : (await recognize(leftC, pdfOcrLang)).data.text;
-          const rt = ocrWorker ? (await ocrWorker.recognize(rightC)).data.text : (await recognize(rightC, pdfOcrLang)).data.text;
-          ocrText = [lt, rt].filter(Boolean).join('\n');
-        } else {
-          ocrText = ocrWorker ? (await ocrWorker.recognize(canvas)).data.text : (await recognize(canvas, pdfOcrLang)).data.text;
-        }
-        const cleanedOcr = normalizeUnicodeBengali(ocrText);
-        if (cleanedOcr.replace(/\s+/g, '').length >= 10) {
-          pageText = normalizeBengaliPdfText(cleanedOcr);
+          if (ocrWorker) {
+            onProgress?.(`Deep OCR (${pdfOcrLang}): পৃষ্ঠা ${p}/${pdf.numPages}`);
+            const vp1 = page.getViewport({ scale: 1.0 });
+            const targetScale = Math.min(3.0, Math.max(2.4, 2100 / Math.max(400, vp1.width)));
+            const viewport = page.getViewport({ scale: targetScale });
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(viewport.width);
+            canvas.height = Math.round(viewport.height);
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(0, 0, canvas.width, canvas.height);
+              await page.render({ canvasContext: ctx, viewport, canvas } as never).promise;
+            }
+            preprocessCanvasForOcr(canvas);
+            const splitX = detectCanvasSplitX(canvas, pdfColMode);
+            let ocrText = '';
+            if (splitX > 0) {
+              const leftC = cropCanvasRegion(canvas, 0, 0, splitX, canvas.height);
+              const rightC = cropCanvasRegion(canvas, splitX, 0, canvas.width - splitX, canvas.height);
+              const lt = (await ocrWorker.recognize(leftC)).data.text || '';
+              const rt = (await ocrWorker.recognize(rightC)).data.text || '';
+              ocrText = [lt, rt].filter(Boolean).join('\n');
+            } else {
+              ocrText = (await ocrWorker.recognize(canvas)).data.text || '';
+            }
+            const cleanedOcr = normalizeUnicodeBengali(ocrText);
+            if (cleanedOcr.replace(/\s+/g, '').length >= 10) {
+              pageText = normalizeBengaliPdfText(cleanedOcr);
+            }
+          }
+        } catch (ocrErr) {
+          console.warn(`OCR warning on page ${p}:`, ocrErr);
         }
       }
 
@@ -786,7 +1040,8 @@ export async function extractTextFromUploadedFile(
     }
 
     if (ocrWorker) await ocrWorker.terminate();
-    return normalizeBengaliPdfText(finalPages.join('\n'));
+    const cleanPages = stripRepeatedPageArtifacts(finalPages);
+    return normalizeBengaliPdfText(cleanPages.join('\n'));
   } catch (err) {
     if (ocrWorker) {
       try {
@@ -799,131 +1054,746 @@ export async function extractTextFromUploadedFile(
   }
 }
 
+const EXP_KEYWORDS_SRC =
+  '(?:সংক্ষিপ্ত\\s*ব্যাখ্যা|সঠিক\\s*ব্যাখ্যা|উত্তর\\s*ব্যাখ্যা|প্রশ্নের\\s*ব্যাখ্যা|বিস্তারিত\\s*তথ্য|বিস্তারিত\\s*ব্যাখ্যা|সহজ\\s*সমাধান|উত্তর\\s*বিশ্লেষণ|ব্যাখ্যা|ব্যাক্ষা|ব্যখ্যা|ব্যাখা|ব্যাখ্য|সমাধান|বিস্তারিত|তথ্যসূত্র|রেফারেন্স|অতিরিক্ত\\s*তথ্য|সহায়ক\\s*তথ্য|মূল\\s*তথ্য|মনে\\s*রাখুন|শর্টকাট|টেকনিক|নোট|যুক্তি|কারণ|বিশ্লেষণ|সূত্র|বিঃদ্রঃ|বি\\.দ্র\\.|Explanations?|Explain|Expl?|Exp|Solutions?|Soln?|Details?|Hints?|Notes?|Refs?|References?|Formula|Reasons?|Reasoning|Concept|Key\\s*Points?|Key\\s*Notes?|Clarification|Analysis|Descriptions?|Elaboration|Proof|Rationale|Summary|Trick|Technique|Shortcut)';
+const EXP_LINE_START_RE = new RegExp(
+  `^(?:${EXP_KEYWORDS_SRC}(?:\\s*\\([^)]{1,30}\\))?\\s*(?:[:ঃ\\-–—=.]|=>|->)\\s*(.*)|(?:বিঃদ্রঃ|বি\\.দ্র\\.)\\s+(.*)|(?:সংক্ষিপ্ত\\s*ব্যাখ্যা|সঠিক\\s*ব্যাখ্যা|উত্তর\\s*ব্যাখ্যা|বিস্তারিত\\s*ব্যাখ্যা|ব্যাখ্যা|ব্যাক্ষা|ব্যখ্যা|ব্যাখা|সমাধান|বিস্তারিত|বিশ্লেষণ|Explanations?|Solutions?|Soln?|Details?)\\s*)$`,
+  'i'
+);
+const EXP_INLINE_RE = new RegExp(
+  `(?:[।.|•,;(\\[\\-–—]|\\s)+${EXP_KEYWORDS_SRC}\\s*(?:[:ঃ\\-–—=]|=>|->)\\s*(.+)$`,
+  'i'
+);
+const EXP_INLINE_OPT_RE =
+  /(?:[।.|•,;(\[\-–—]|\s)+(?:সংক্ষিপ্ত\s*ব্যাখ্যা|সঠিক\s*ব্যাখ্যা|উত্তর\s*ব্যাখ্যা|বিস্তারিত\s*তথ্য|বিস্তারিত\s*ব্যাখ্যা|ব্যাখ্যা|ব্যাক্ষা|ব্যখ্যা|ব্যাখা|সমাধান|বিস্তারিত|Explanations?|Solutions?)\s*(?:[:ঃ\-–—=]|=>|->)\s*(.+)$/i;
+const ANS_AND_EXP_START_RE =
+  /^(?:সঠিক\s*)?(?:উত্তর|উঃ|Ans(?:wer)?\.?)\s*(?:ও|এবং|সহ|&|and|with)\s*(?:ব্যাখ্যা|ব্যাক্ষা|ব্যখ্যা|ব্যাখা|সমাধান|Exp(?:lanation)?s?|Sol(?:ution)?s?)\s*[:ঃ\-–—=.]?\s*(.*)$/i;
+const ANS_LINE_START_RE =
+  /^(?:সঠিক\s*উত্তর|উত্তর|উঃ|Right\s*Answer|Correct\s*(?:Ans(?:wer)?|Option)|Ans(?:wer)?|Key)(?:\s*[:ঃ\-–—=]+\s*|\.\s+|\s+(?=(?:Option\s*)?[([]?[কখগঘA-Da-d](?:[.)\]]|\s|$)))(.*)$/i;
+
+function trimInlineWrapperSuffix(rawMatchStr: string, extractedText: string): string {
+  const lead = rawMatchStr.trimStart();
+  let t = extractedText.trim();
+  if (lead.startsWith('(') && t.endsWith(')')) {
+    let depth = 0;
+    for (let i = 0; i < t.length; i++) {
+      if (t[i] === '(') depth++;
+      else if (t[i] === ')') depth--;
+    }
+    if (depth < 0) t = t.slice(0, -1).trim();
+  } else if (lead.startsWith('[') && t.endsWith(']')) {
+    t = t.slice(0, -1).trim();
+  }
+  return t;
+}
+
+function cleanPasteLine(rawLine: string): string {
+  let s = String(rawLine || '')
+    .replace(/\t+/g, '   ')
+    .replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ')
+    .trim();
+  if (!s) return '';
+  // Remove decorative bullets/emojis/blockquotes only at line start (never touch math symbols like △ or ©/®/™)
+  s = s
+    .replace(
+      /^(?:(?:[\p{Emoji_Presentation}\u2600-\u27BF]\uFE0F?|[📌📝💡✅✔✔️❌⭕🔹🔸👉➤➜★☆✦✧•▪▫▸►▶▷■□◆◇○●◉◈❖➢➣➔➞➡⇨☞☐☑🔘✍️ℹ️])\s*)+/u,
+      ''
+    )
+    .trim();
+  // Strip markdown blockquote `>` or list bullet `- ` / `* ` before MCQ labels
+  s = s.replace(
+    /^(?:>+\s*|[-*]\s+(?=(?:\*{1,2}|_{1,2})?(?:প্রশ্ন|Questions?|Q\.?|[0-9০-৯]{1,4}[.)\]:\u0964]|[([]?[কখগঘA-Da-d][.)\]]|উত্তর|সঠিক|উঃ|Right|Ans|Answer|Correct|Key|ব্যাখ্যা|ব্যাক্ষা|ব্যখ্যা|ব্যাখা|সংক্ষিপ্ত|সঠিক\s*ব্যাখ্যা|উত্তর\s*ব্যাখ্যা|সমাধান|বিস্তারিত|নোট|শর্টকাট|Explanation|Explain|Solution|Sol|Details|Hint|Note)))/i,
+    ''
+  );
+  // Unwrap outer markdown bold/italic on full label lines without touching math `*`
+  s = s.replace(/^\*{1,2}([^*]+)\*{1,2}$/, '$1').trim();
+  s = s.replace(/^_{1,2}([^_]+)_{1,2}$/, '$1').trim();
+  // Strip inline markdown bold directly wrapping option prefixes like `**ক)**` or `**A)**` or `**(B)**`
+  s = s.replace(/\*{1,2}([([]?[কখগঘA-Da-d][.)\]])\*{1,2}/g, '$1');
+  // Strip leading `**` / `__` before question numbers, options, answer or explanation labels
+  s = s.replace(
+    /^(?:\*{1,2}|_{1,2})(?=(?:প্রশ্ন|Questions?|Q\.?|[0-9০-৯]{1,4}[.)\]:\u0964]|[([]?[কখগঘA-Da-d][.)\]]|উত্তর|সঠিক|উঃ|Right|Ans|Answer|Correct|Key|ব্যাখ্যা|ব্যাক্ষা|ব্যখ্যা|ব্যাখা|সংক্ষিপ্ত|সঠিক\s*ব্যাখ্যা|উত্তর\s*ব্যাখ্যা|সমাধান|বিস্তারিত|নোট|শর্টকাট|Explanation|Explain|Solution|Sol|Details|Hint|Note))/i,
+    ''
+  );
+  // Remove trailing bold markers immediately after label colons or visarga (e.g. `**ব্যাখ্যা:** text`, `**উঃ** খ` -> `উঃ খ`)
+  s = s.replace(
+    new RegExp(
+      `^(${EXP_KEYWORDS_SRC}|সঠিক\\s*উত্তর|উত্তর|উঃ|Right\\s*Answer|Correct\\s*(?:Ans(?:wer)?|Option)|Ans(?:wer)?|Key|প্রশ্ন|Questions?)\\s*(?:\\*{1,2}|_{1,2})([:ঃ\\-–—=.]?)(?:\\*{0,2}|_{0,2})(?=\\s|$|[:ঃ\\-–—=.])`,
+      'i'
+    ),
+    '$1$2'
+  );
+  s = s.replace(
+    new RegExp(
+      `^(${EXP_KEYWORDS_SRC}|সঠিক\\s*উত্তর|উত্তর|উঃ|Right\\s*Answer|Correct\\s*(?:Ans(?:wer)?|Option)|Ans(?:wer)?|Key)\\s*([:ঃ\\-–—=.])(?:\\*{1,2}|_{1,2})`,
+      'i'
+    ),
+    '$1$2'
+  );
+  // Unwrap `[ব্যাখ্যা: ...]` / `(ব্যাখ্যা: ...)` / `[উত্তর: ...]` / `(Ans: ...)` without breaking balanced inner math parentheses
+  const labelPrefixSrc = `(?:${EXP_KEYWORDS_SRC}|সঠিক\\s*উত্তর|উত্তর|উঃ|Right\\s*Answer|Correct\\s*(?:Ans(?:wer)?|Option)|Ans(?:wer)?|Key)`;
+  const sqWrapM = s.match(new RegExp(`^\\[\\s*(${labelPrefixSrc}\\s*[:ঃ\\-–—=][^\\[\\]]+)\\]$`, 'i'));
+  if (sqWrapM) {
+    s = sqWrapM[1].trim();
+  } else if (s.startsWith('(') && s.endsWith(')') && new RegExp(`^\\(\\s*${labelPrefixSrc}\\s*[:ঃ\\-–—=]`, 'i').test(s)) {
+    const inner = s.slice(1, -1);
+    let depth = 0;
+    let balanced = true;
+    for (let k = 0; k < inner.length; k++) {
+      if (inner[k] === '(') depth++;
+      else if (inner[k] === ')') {
+        depth--;
+        if (depth < 0) {
+          balanced = false;
+          break;
+        }
+      }
+    }
+    if (balanced && depth === 0) {
+      s = inner.trim();
+    }
+  }
+  return s.trim();
+}
+
+function hasUpcomingOptionsBeforeBreak(
+  lines: string[],
+  startIdx: number,
+  qStartRe: RegExp,
+  optLineOnlyRe: RegExp,
+  optDetectRe: RegExp,
+  allowOneBlank = false
+): boolean {
+  let optHits = 0;
+  let seenBlank = false;
+  for (let i = startIdx; i < Math.min(lines.length, startIdx + 8); i++) {
+    const l = lines[i];
+    if (!l) {
+      if (allowOneBlank && !seenBlank && i === startIdx) {
+        seenBlank = true;
+        continue;
+      }
+      break;
+    }
+    if (qStartRe.test(l) && !optLineOnlyRe.test(l)) break;
+    if (optLineOnlyRe.test(l)) {
+      optHits++;
+      if (optHits >= 2) return true;
+    }
+    const inlineCount = Array.from(l.matchAll(optDetectRe)).length;
+    if (inlineCount >= 2) return true;
+    if (inlineCount === 1) optHits++;
+    if (optHits >= 2) return true;
+  }
+  return false;
+}
+
+function isImmediateUnnumberedQuestionStart(
+  lines: string[],
+  lineIdx: number,
+  qStartRe: RegExp,
+  optLineOnlyRe: RegExp,
+  optDetectRe: RegExp,
+  sawBlankBefore: boolean
+): boolean {
+  const line = lines[lineIdx];
+  if (!line) return false;
+  if (Array.from(line.matchAll(optDetectRe)).length >= 2) return true;
+  let nextIdx = lineIdx + 1;
+  while (nextIdx < lines.length && !lines[nextIdx]) {
+    if (!sawBlankBefore) return false;
+    nextIdx++;
+    break;
+  }
+  if (nextIdx >= lines.length || !lines[nextIdx]) return false;
+  const nextLine = lines[nextIdx];
+  const nextStartsOpt = optLineOnlyRe.test(nextLine) || Array.from(nextLine.matchAll(optDetectRe)).length >= 2;
+  if (nextStartsOpt) {
+    return hasUpcomingOptionsBeforeBreak(lines, nextIdx, qStartRe, optLineOnlyRe, optDetectRe, false);
+  }
+  // Allow 2-line question stem only if clearly preceded by a blank line and formatted like a prompt
+  if (sawBlankBefore && /[?।:_=…]$|___/.test(line) && !/[?।]$/.test(lines[lineIdx - 1] || '')) {
+    const afterNext = lines[nextIdx + 1];
+    if (afterNext && (optLineOnlyRe.test(afterNext) || Array.from(afterNext.matchAll(optDetectRe)).length >= 2)) {
+      return hasUpcomingOptionsBeforeBreak(lines, nextIdx + 1, qStartRe, optLineOnlyRe, optDetectRe, false);
+    }
+  }
+  return false;
+}
+
+function selectOrderedOptionMatches(
+  matches: RegExpMatchArray[],
+  blockText = ''
+): Array<{ match: RegExpMatchArray; letter: OptionKey }> {
+  type MappedMatch = {
+    match: RegExpMatchArray;
+    letter: OptionKey;
+    index: number;
+    endIndex: number;
+    isLineStart: boolean;
+    delimGroup: 'bn' | 'paren' | 'dot';
+  };
+
+  const mapped: MappedMatch[] = matches
+    .map((m) => {
+      const rawLetter = m[1] || m[2] || m[3] || m[4] || m[5];
+      const letter = mapOptionLetter(rawLetter);
+      if (!letter) return null;
+      const index = m.index ?? 0;
+      const endIndex = index + m[0].length;
+      const isLineStart = index === 0 || m[0].includes('\n') || (index > 0 && blockText[index - 1] === '\n');
+      const delimGroup: 'bn' | 'paren' | 'dot' = m[1] || m[3] ? 'bn' : m[2] ? 'paren' : 'dot';
+      return { match: m, letter, index, endIndex, isLineStart, delimGroup };
+    })
+    .filter((item): item is MappedMatch => Boolean(item));
+
+  if (mapped.length < 2) return [];
+
+  const order: OptionKey[] = ['A', 'B', 'C', 'D'];
+  let bestChain: MappedMatch[] = [];
+  let bestScore = -1;
+
+  for (let start = mapped.length - 1; start >= 0; start--) {
+    if (mapped[start].letter !== 'A') continue;
+    const startItem = mapped[start];
+    const chain: MappedMatch[] = [startItem];
+    let curCursor = start;
+    let nonEmptySlices = 0;
+    let sameDelimCount = 1;
+    let lineStartCount = startItem.isLineStart ? 1 : 0;
+
+    for (let wantIdx = 1; wantIdx < order.length; wantIdx++) {
+      const wantLetter = order[wantIdx];
+      const prev = chain[chain.length - 1];
+      let bestCand: MappedMatch | null = null;
+      let bestCandPos = -1;
+      let bestCandScore = -1;
+
+      for (let j = curCursor + 1; j < mapped.length; j++) {
+        const cand = mapped[j];
+        if (cand.letter !== wantLetter) continue;
+        const sliceTxt = blockText ? blockText.slice(prev.endIndex, cand.index).trim() : 'x';
+        let cScore = 0;
+        if (sliceTxt.length > 0) cScore += 20;
+        if (cand.delimGroup === startItem.delimGroup) cScore += 10;
+        if (cand.isLineStart) cScore += 6;
+        if (cScore > bestCandScore) {
+          bestCandScore = cScore;
+          bestCand = cand;
+          bestCandPos = j;
+        }
+        // Once we found a non-empty matching-delimiter candidate, don't jump over subsequent options unnecessarily
+        if (sliceTxt.length > 0 && cand.delimGroup === startItem.delimGroup) break;
+      }
+
+      if (!bestCand) break;
+      const between = blockText ? blockText.slice(prev.endIndex, bestCand.index).trim() : 'x';
+      if (between.length > 0) nonEmptySlices++;
+      if (bestCand.delimGroup === startItem.delimGroup) sameDelimCount++;
+      if (bestCand.isLineStart) lineStartCount++;
+      chain.push(bestCand);
+      curCursor = bestCandPos;
+    }
+
+    const totalScore = chain.length * 100 + nonEmptySlices * 25 + sameDelimCount * 10 + lineStartCount * 4;
+    if (totalScore > bestScore) {
+      bestScore = totalScore;
+      bestChain = chain;
+    }
+  }
+
+  if (bestChain.length >= 2) {
+    // Also detect 2x2 column-major option grids: `A) ... C) ...\nB) ... D) ...`
+    if (bestChain.length < 4 && mapped.length >= 4) {
+      for (let i = 0; i <= mapped.length - 4; i++) {
+        const a = mapped[i];
+        const c = mapped[i + 1];
+        const b = mapped[i + 2];
+        const d = mapped[i + 3];
+        if (
+          a.letter === 'A' &&
+          c.letter === 'C' &&
+          b.letter === 'B' &&
+          d.letter === 'D' &&
+          a.delimGroup === c.delimGroup &&
+          a.delimGroup === b.delimGroup &&
+          a.delimGroup === d.delimGroup &&
+          (!blockText ||
+            (blockText.slice(a.endIndex, c.index).trim().length > 0 &&
+              blockText.slice(c.endIndex, b.index).trim().length > 0 &&
+              blockText.slice(b.endIndex, d.index).trim().length > 0))
+        ) {
+          return [a, c, b, d].map(({ match, letter }) => ({ match, letter }));
+        }
+      }
+    }
+    return bestChain.map(({ match, letter }) => ({ match, letter }));
+  }
+
+  const seen = new Set<OptionKey>();
+  const fallback: Array<{ match: RegExpMatchArray; letter: OptionKey }> = [];
+  for (const item of mapped) {
+    if (!seen.has(item.letter)) {
+      seen.add(item.letter);
+      fallback.push({ match: item.match, letter: item.letter });
+    }
+  }
+  return fallback;
+}
+
 export function parseMcqsLocally(rawText: string, examName: string): DraftQuestion[] {
-  const cleanRaw = normalizeBengaliPdfText(String(rawText || ''));
-  const cleanExamTitle = normalizeBengaliPdfText(String(examName || ''));
-  const normalizedLines = cleanRaw
+  const cleanRaw = normalizeBengaliPdfText(String(rawText || ''), { isPasted: true });
+  const cleanExamTitle = normalizeUnicodeBengali(String(examName || '')).trim();
+  const rawLines = cleanRaw
     .replace(/\r\n/g, '\n')
     .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
+    .map((l) => cleanPasteLine(l));
 
   const answerKeyMap: Record<string, OptionKey> = {};
+  const answerKeyExpMap: Record<string, string> = {};
   let inAnswerKeySection = false;
+  let lastAnswerKeyNum = '';
   const bodyLines: string[] = [];
 
-  normalizedLines.forEach((line) => {
-    const headerM = line.match(/^(?:উত্তরমালা|সঠিক\s*উত্তরমালা|Answer\s*Key|Answers?)\s*[:ঃ\-]?\s*(.*)$/i);
+  const ansKeyPairRe =
+    /(?:^|\s)([0-9০-৯]{1,4})\s*(?:[.):\-\u0964=]+\s*|(?=[(\[]))[([]?([কখগঘA-Da-d])[)\]]?(?=\s|$|,|;)/g;
+  const ansKeyPairPlainRe =
+    /([0-9০-৯]{1,4})\s*(?:[.):\-\u0964=]+\s*|(?=[(\[]))[([]?([কখগঘA-Da-d])[)\]]?(?=\s|$|,|;)/g;
+
+  rawLines.forEach((line) => {
+    if (!line) {
+      bodyLines.push('');
+      return;
+    }
+    const headerM = line.match(
+      /^(?:উত্তরমালা(?:\s*ও\s*(?:ব্যাখ্যা|সমাধান))?|সঠিক\s*উত্তরমালা|উত্তরপত্র|উত্তর\s*(?:ও|এবং)\s*(?:ব্যাখ্যা|সমাধান)|Answer\s*Keys?(?:\s*(?:&|and|with)\s*(?:Explanations?|Solutions?))?|Answers\s*(?:&|and|with)\s*(?:Explanations?|Solutions?)|Answers)\s*[:ঃ\-]?\s*(.*)$/i
+    );
+    const shortAnsTableM =
+      !headerM && line.match(/^(?:সঠিক\s*উত্তর|উত্তর|Ans(?:wer)?)\s*[:ঃ\-]\s*(.+)$/i);
     if (headerM) {
-      inAnswerKeySection = true;
       const tail = (headerM[1] || '').trim();
-      if (tail) {
-        const tailMatches = Array.from(
-          tail.matchAll(/([0-9০-৯]{1,4})\s*[.):\-\u0964=]+\s*[([]?([কখগঘA-Da-d])[)\]]?(?=\s|$|,|;)/g)
-        );
+      const tailMatches = tail ? Array.from(tail.matchAll(ansKeyPairPlainRe)) : [];
+      if (!tail || tailMatches.length >= 1) {
+        inAnswerKeySection = true;
+        lastAnswerKeyNum = '';
         tailMatches.forEach((m) => {
           const num = toEnglishDigits(m[1]);
           const ans = mapOptionLetter(m[2]);
           if (num && ans) answerKeyMap[num] = ans;
         });
+        return;
       }
-      return;
+    } else if (shortAnsTableM) {
+      const tailMatches = Array.from((shortAnsTableM[1] || '').trim().matchAll(ansKeyPairPlainRe));
+      if (tailMatches.length >= 2) {
+        inAnswerKeySection = true;
+        lastAnswerKeyNum = '';
+        tailMatches.forEach((m) => {
+          const num = toEnglishDigits(m[1]);
+          const ans = mapOptionLetter(m[2]);
+          if (num && ans) answerKeyMap[num] = ans;
+        });
+        return;
+      }
     }
-    const startsWithOption = /^[(\[]?(?:[কখগঘ][)\]\u0964.:ঃ\-]\s*|[A-Da-d][)\]]\s*|[A-Da-d][.:\-]\s+)/.test(line);
-    const keyMatches = startsWithOption
-      ? []
-      : Array.from(line.matchAll(/(?:^|\s)([0-9০-৯]{1,4})\s*[.):\-\u0964=]+\s*[([]?([কখগঘA-Da-d])[)\]]?(?=\s|$|,|;)/g));
-    if (inAnswerKeySection || (keyMatches.length >= 3 && line.length < 180)) {
+    const startsWithOption = /^[(\[]?(?:[কখগঘ]\s*(?:[)\]\u0964.:ঃ]|-\s+)|[A-Da-d]\s*[)\]]|[A-Da-d][.:\-]\s+)/.test(line);
+    const singleKeyWithExpM =
+      inAnswerKeySection && !startsWithOption
+        ? line.match(
+            /^([0-9০-৯]{1,4})\s*(?:[.):\-\u0964=]+\s*|(?=[(\[]))[([]?([কখগঘA-Da-d])[)\]]?(?:[\s।.,;:\-–—]+(.+))?$/
+          )
+        : null;
+    const keyMatches = startsWithOption ? [] : Array.from(line.matchAll(ansKeyPairRe));
+    if (inAnswerKeySection) {
+      if (singleKeyWithExpM && keyMatches.length <= 1) {
+        const num = toEnglishDigits(singleKeyWithExpM[1]);
+        const ans = mapOptionLetter(singleKeyWithExpM[2]);
+        const expText = (singleKeyWithExpM[3] || '').replace(/^(?:ব্যাখ্যা|সমাধান|Explanations?|Solutions?)\s*[:ঃ\-–—=]?\s*/i, '').trim();
+        if (num && ans) {
+          answerKeyMap[num] = ans;
+          lastAnswerKeyNum = num;
+          if (expText) {
+            answerKeyExpMap[num] = answerKeyExpMap[num] ? `${answerKeyExpMap[num]}\n${expText}` : expText;
+          }
+          return;
+        }
+      }
+      if (keyMatches.length >= 1) {
+        keyMatches.forEach((m) => {
+          const num = toEnglishDigits(m[1]);
+          const ans = mapOptionLetter(m[2]);
+          if (num && ans) answerKeyMap[num] = ans;
+        });
+        lastAnswerKeyNum = '';
+        return;
+      }
+      if (lastAnswerKeyNum && (EXP_LINE_START_RE.test(line) || !/[?।:_]$/.test(line))) {
+        const expM = line.match(EXP_LINE_START_RE);
+        const txt = expM ? (expM[1] || expM[2] || '').trim() : line;
+        if (txt && !/^[-=_*.\s]{2,}$/.test(txt)) {
+          answerKeyExpMap[lastAnswerKeyNum] = answerKeyExpMap[lastAnswerKeyNum]
+            ? `${answerKeyExpMap[lastAnswerKeyNum]}\n${txt}`
+            : txt;
+        }
+        return;
+      }
+      if (/^[-=_*.\s]{2,}$/.test(line)) {
+        return;
+      }
+      inAnswerKeySection = false;
+      lastAnswerKeyNum = '';
+    } else if (keyMatches.length >= 3 && line.length < 180) {
       keyMatches.forEach((m) => {
         const num = toEnglishDigits(m[1]);
         const ans = mapOptionLetter(m[2]);
         if (num && ans) answerKeyMap[num] = ans;
       });
-      if (inAnswerKeySection || keyMatches.length >= 3) return;
+      return;
     }
     bodyLines.push(line);
   });
 
   const blocks: { num: string; hasNumber: boolean; lines: string[] }[] = [];
   let current: { num: string; hasNumber: boolean; lines: string[] } | null = null;
-  const qStartRe = /^(?:প্রশ্ন\s*[-:#]?\s*|Q\.?\s*)?[(\[]?([0-9০-৯]{1,4})[.)\]:\-\u0964]+(?:\s+(.+)|\s*([^\d০-৯\s)].*)|\s*)$/i;
-  const optLineOnlyRe = /^[(\[]?(?:[কখগঘ]\s*(?:[)\]]\s*|[.\u0964:ঃ\-]\s*)|[A-Da-d]\s*[)\]]\s*|[A-Da-d][.:\-]\s+)/;
-  const optDetectRe = /(?:^|\s)[(\[]?(?:[কখগঘ]\s*[)\]]|[A-Da-d]\s*[)\]])\s*|(?:^|\s)[(\[]?(?:[কখগঘ][.\u0964:ঃ\-]\s*|[A-Da-d][.:\-]\s+)/g;
+  let inExplanationBlock = false;
+  let sawBlankAfterComplete = false;
 
-  bodyLines.forEach((line) => {
-    if (/^(?:সময়|সময়|পূর্ণমান|মানব[ন্টণ্ট]ন|নেগেটিভ\s*মার্ক|Time|Duration|Total\s*Marks|Negative\s*Mark)\s*[:ঃ\-=]/i.test(line)) {
-      return;
+  const qStartRe =
+    /^(?:#\s*)?(?:(?:প্রশ্ন|Questions?|Q)(?:\s*(?:No\.?|নং))?\s*[-:#.]?\s*)?[(\[]?([0-9০-৯]{1,4})(?:[.)\]\u0964]+(?:\s*(.*))|(?:\s*[:\-]\s+)(.*))$/i;
+  const qUnnumberedLabelRe = /^(?:প্রশ্ন|Questions?|Q)\s*[:ঃ\-–—]\s*(.*)$/i;
+  const optLineOnlyRe =
+    /^[(\[]?(?:[কখগঘ]\s*(?:[)\]]\s*|[.\u0964:ঃ]\s*|-\s+)|[A-Da-d]\s*[)\]]\s*|[A-D]\.(?![A-Za-z]{1,3}\.)\s*|[a-d][.:]\s+|[A-D][.:]\s+|[A-D]\s*-\s+)/;
+  const optDetectRe =
+    /(?:^|\s|(?<=[।?!,;)\]])|(?<![A-Za-z])(?<=\.)|(?=[(\[]\s*[কখগঘA-Da-d]\s*[)\]]))(?:[•▪▸◆◇○●]\s*)?(?<![A-Za-z]\.)[(\[]?(?:([কখগঘ])\s*[)\]]\s*|([A-Da-d])\s*[)\]]\s*|([কখগঘ])(?:[.\u0964:ঃ]\s*|-\s+)|([A-Da-d])[.:]\s+|([A-D])\.(?![A-Za-z]{1,3}\.)\s*)/g;
+
+  for (let i = 0; i < bodyLines.length; i++) {
+    const line = bodyLines[i];
+    if (!line) {
+      if (current) {
+        const curJoined = current.lines.join(' ');
+        const curOpts = Array.from(curJoined.matchAll(optDetectRe)).length;
+        if (curOpts >= 2 || inExplanationBlock) {
+          sawBlankAfterComplete = true;
+        }
+      }
+      continue;
     }
+    if (
+      /^(?:সময়|সময়|পূর্ণমান|মানব[ন্টণ্ট]ন|নেগেটিভ\s*মার্ক|Time|Duration|Total\s*Marks|Negative\s*Mark)\s*[:ঃ\-=]/i.test(line) ||
+      /^[-=_*•·]{3,}.*[-=_*•·]{3,}$/.test(line) ||
+      /^(?:[-=*\s]*)(?:বাংলা|ইংরেজি|গণিত|সাধারণ\s*জ্ঞান|সাধারণ\s*বিজ্ঞান|কম্পিউটার|মানসিক\s*দক্ষতা|আন্তর্জাতিক\s*বিষয়াবলি|বাংলাদেশ\s*বিষয়াবলি|Section|Part)\s*(?:অংশ|বিভাগ|Subject|Module)?(?:\s*\([^)]{1,30}\))?(?:\s*[:\-–—]?\s*[0-9০-৯A-Za-z]{0,5})?[-=*\s]*$/i.test(
+        line
+      )
+    ) {
+      if (current && Array.from(current.lines.join(' ').matchAll(optDetectRe)).length >= 2) {
+        inExplanationBlock = false;
+        sawBlankAfterComplete = true;
+      }
+      continue;
+    }
+
     const qm = line.match(qStartRe);
+    const qBodyCheck = qm ? (qm[2] ?? qm[3] ?? '').trim() : '';
+    const hasExplicitQPrefix = /^(?:#\s*)?(?:প্রশ্ন|Questions?|Q)/i.test(line);
+    const qNumVal = qm ? parseInt(toEnglishDigits(qm[1]), 10) : 0;
+    const isLikelyYearColonOrDash = Boolean(
+      qm &&
+        !hasExplicitQPrefix &&
+        qm[3] !== undefined &&
+        qNumVal > 300 &&
+        !hasUpcomingOptionsBeforeBreak(bodyLines, i + 1, qStartRe, optLineOnlyRe, optDetectRe, false)
+    );
+    const isMathDecimalOrExpr = Boolean(
+      qm &&
+        /^[\d০-৯+\-*/=^%<>]/.test(qBodyCheck) &&
+        /^[0-9০-৯]+$/.test(qm[1]) &&
+        !/[.)\]\u0964]\s+/.test(line)
+    );
     const looksLikeOptionOnly = optLineOnlyRe.test(line);
+    const isExpStart = EXP_LINE_START_RE.test(line);
+    const isAnsAndExpStart = ANS_AND_EXP_START_RE.test(line);
+    const isAnsStart = ANS_LINE_START_RE.test(line);
+    const isMetaAnswerOrExp = isExpStart || isAnsAndExpStart || isAnsStart;
+
     const currentJoined = current ? current.lines.join(' ') : '';
     const currentOptCount = current ? Array.from(currentJoined.matchAll(optDetectRe)).length : 0;
-    const isMetaAnswerOrExp = /^(?:উত্তর|সঠিক\s*উত্তর|উঃ|Ans|Answer|Correct|ব্যাখ্যা|সমাধান|Explanation|Note)\s*[:ঃ\-]/i.test(line);
 
-    if (qm && !looksLikeOptionOnly) {
+    // Inside an active explanation/solution block, numbered steps like `1. Subtract 4...` or `2. Divide by 2...`
+    // must NOT split the block unless MCQ options actually follow that numbered line.
+    const isNumberedStepInsideExp = Boolean(
+      qm &&
+        current &&
+        inExplanationBlock &&
+        !sawBlankAfterComplete &&
+        !hasUpcomingOptionsBeforeBreak(bodyLines, i + 1, qStartRe, optLineOnlyRe, optDetectRe, true)
+    );
+
+    // Inside a question stem before options appear (e.g. `15. নিচের কোনটি সঠিক?\n1. ... \n2. ...`),
+    // numbered sub-statements must stay part of the stem rather than splitting into discarded empty blocks.
+    const bodyHasStemSubItem = Boolean(
+      current && current.lines.slice(1).some((prevL) => /^[(\[]?[0-9০-৯]{1,2}[.)\]]/.test(prevL))
+    );
+    const isNumberedStemSubStatement = Boolean(
+      qm &&
+        current &&
+        current.hasNumber &&
+        !inExplanationBlock &&
+        !sawBlankAfterComplete &&
+        currentOptCount < 2 &&
+        current.lines.length < 7 &&
+        (!hasUpcomingOptionsBeforeBreak(bodyLines, i + 1, qStartRe, optLineOnlyRe, optDetectRe, false) ||
+          (qNumVal === 1 && currentOptCount === 0) ||
+          (bodyHasStemSubItem && currentOptCount === 0 && qNumVal <= 8))
+    );
+
+    if (
+      qm &&
+      !isLikelyYearColonOrDash &&
+      !isMathDecimalOrExpr &&
+      !looksLikeOptionOnly &&
+      !isNumberedStepInsideExp &&
+      !isNumberedStemSubStatement
+    ) {
       if (current) blocks.push(current);
-      const firstLine = (qm[2] || qm[3] || '').trim();
+      const firstLine = qBodyCheck;
       current = { num: toEnglishDigits(qm[1]), hasNumber: true, lines: firstLine ? [firstLine] : [] };
-    } else if (current && currentOptCount >= 3 && !looksLikeOptionOnly && !isMetaAnswerOrExp && (/[?।]$/.test(line) || currentOptCount >= 4)) {
+      inExplanationBlock = false;
+      sawBlankAfterComplete = false;
+      continue;
+    }
+
+    const qUnnumM = !qm ? line.match(qUnnumberedLabelRe) : null;
+    if (qUnnumM) {
+      if (current) blocks.push(current);
+      const firstLine = (qUnnumM[1] || '').trim();
+      current = { num: String(blocks.length + 1), hasNumber: false, lines: firstLine ? [firstLine] : [] };
+      inExplanationBlock = false;
+      sawBlankAfterComplete = false;
+      continue;
+    }
+
+    if (
+      current &&
+      sawBlankAfterComplete &&
+      !looksLikeOptionOnly &&
+      !isMetaAnswerOrExp &&
+      currentOptCount >= 2 &&
+      (!inExplanationBlock || isImmediateUnnumberedQuestionStart(bodyLines, i, qStartRe, optLineOnlyRe, optDetectRe, true))
+    ) {
       blocks.push(current);
       current = { num: String(blocks.length + 1), hasNumber: false, lines: [line] };
-    } else if (current) {
+      inExplanationBlock = false;
+      sawBlankAfterComplete = false;
+      continue;
+    }
+
+    if (
+      current &&
+      currentOptCount >= 2 &&
+      !looksLikeOptionOnly &&
+      !isMetaAnswerOrExp &&
+      (Array.from(line.matchAll(optDetectRe)).length >= 2 ||
+        isImmediateUnnumberedQuestionStart(bodyLines, i, qStartRe, optLineOnlyRe, optDetectRe, false))
+    ) {
+      blocks.push(current);
+      current = { num: String(blocks.length + 1), hasNumber: false, lines: [line] };
+      inExplanationBlock = false;
+      sawBlankAfterComplete = false;
+      continue;
+    }
+
+    sawBlankAfterComplete = false;
+    if (isExpStart || isAnsAndExpStart) {
+      inExplanationBlock = true;
+    } else if (isAnsStart) {
+      if (
+        EXP_INLINE_RE.test(line) ||
+        (currentOptCount >= 2 && !hasUpcomingOptionsBeforeBreak(bodyLines, i + 1, qStartRe, optLineOnlyRe, optDetectRe))
+      ) {
+        inExplanationBlock = true;
+      }
+    }
+
+    if (current) {
       current.lines.push(line);
     } else {
       current = { num: String(blocks.length + 1), hasNumber: false, lines: [line] };
     }
-  });
+  }
   if (current) blocks.push(current);
 
   const parsed: DraftQuestion[] = [];
-  const optSplitRe = /(?:^|\s)[(\[]?(?:([কখগঘ])\s*[)\]]\s*|([A-Da-d])\s*[)\]]\s*|([কখগঘ])[.\u0964:ঃ\-]\s*|([A-Da-d])[.:\-]\s+)/g;
+  const optSplitRe =
+    /(?:^|\s|(?<=[।?!,;)\]])|(?<![A-Za-z])(?<=\.)|(?=[(\[]\s*[কখগঘA-Da-d]\s*[)\]]))(?:[•▪▸◆◇○●]\s*)?(?<![A-Za-z]\.)[(\[]?(?:([কখগঘ])\s*[)\]]\s*|([A-Da-d])\s*[)\]]\s*|([কখগঘ])(?:[.\u0964:ঃ]\s*|-\s+)|([A-Da-d])[.:]\s+|([A-D])\.(?![A-Za-z]{1,3}\.)\s*)/g;
 
   blocks.forEach((blk, idx) => {
-    let explanationFromPdf = '';
+    const explanationParts: string[] = [];
+    let postAnsCandidate = '';
+    let collectingExp = false;
     let explicitAns = '';
     const cleanLines: string[] = [];
 
     blk.lines.forEach((l) => {
-      const expM = l.match(/^(?:ব্যাখ্যা|সমাধান|Explanation|Note)\s*[:ঃ\-]\s*(.+)$/i);
+      if (collectingExp) {
+        // Keep internal notes/formulas (like `সূত্র: ...` or `Note: ...`) intact inside multi-line explanations
+        const standaloneExpM = l.match(
+          /^(?:সংক্ষিপ্ত\s*ব্যাখ্যা|সঠিক\s*ব্যাখ্যা|উত্তর\s*ব্যাখ্যা|প্রশ্নের\s*ব্যাখ্যা|বিস্তারিত\s*ব্যাখ্যা|ব্যাখ্যা|ব্যাক্ষা|ব্যখ্যা|ব্যাখা|ব্যাখ্য|সমাধান|Explanations?|Solutions?|Soln?)(?:\s*\([^)]{1,30}\))?\s*(?:[:ঃ\-–—=.]|=>|->)?\s*(.*)$/i
+        );
+        if (standaloneExpM) {
+          const inner = (standaloneExpM[1] || '').trim();
+          if (inner) explanationParts.push(inner);
+        } else if (!/^[-=_*•·]{3,}$/.test(l)) {
+          explanationParts.push(l);
+        }
+        return;
+      }
+
+      const expM = l.match(EXP_LINE_START_RE);
       if (expM) {
-        explanationFromPdf = (explanationFromPdf ? `${explanationFromPdf} ` : '') + expM[1].trim();
+        collectingExp = true;
+        const body = (expM[1] || expM[2] || '').trim();
+        if (body) {
+          const isMathFormulaStart = /^[(\[]?[কখগঘA-Da-d]\s*[=+\-*/^<>]/.test(body);
+          const rawSolMatch =
+            /^(?:সমাধান|Solutions?|Sol)\s*[:ঃ\-–—=.]/i.test(l) && !isMathFormulaStart
+              ? body.match(
+                  /^(?:Option\s*[(\[]?([কখগঘA-Da-d])[)\]]?|[(\[]([কখগঘA-Da-d])[)\]]|([কখগঘA-D])(?:[.)\]।,:]|\s*$)(?!\s*[A-Z]\.)|([a-d])(?:[)\]]|\s*$))(.*)$/
+                )
+              : null;
+          const solAnsLetter = rawSolMatch ? rawSolMatch[1] || rawSolMatch[2] || rawSolMatch[3] || rawSolMatch[4] : '';
+          const solAnsTail = rawSolMatch ? rawSolMatch[5] || '' : '';
+          if (rawSolMatch && solAnsLetter) {
+            explicitAns = mapOptionLetter(solAnsLetter) || explicitAns;
+            const afterAns = solAnsTail.replace(/^[।.,;:\-–—\s]+/, '').trim();
+            if (afterAns) {
+              const nestedExp = afterAns.match(EXP_LINE_START_RE);
+              explanationParts.push(nestedExp ? (nestedExp[1] || nestedExp[2] || '').trim() : afterAns);
+            }
+          } else {
+            explanationParts.push(body);
+          }
+        }
         return;
       }
-      const ansM = l.match(/^(?:উত্তর|সঠিক\s*উত্তর|উঃ|Ans|Answer|Correct)\s*[:ঃ\-]\s*[(\[]?([কখগঘA-Da-d])[.)\]]?(?:\s+(.+))?$/i);
-      if (ansM) {
-        explicitAns = mapOptionLetter(ansM[1]) || explicitAns;
+
+      const ansAndExpM = l.match(ANS_AND_EXP_START_RE);
+      if (ansAndExpM) {
+        let rest = (ansAndExpM[1] || '').trim();
+        const inlineExp = rest.match(EXP_INLINE_RE);
+        if (inlineExp && inlineExp.index !== undefined) {
+          const expTail = trimInlineWrapperSuffix(inlineExp[0], inlineExp[1] || '');
+          if (expTail) explanationParts.push(expTail);
+          collectingExp = true;
+          rest = rest.slice(0, inlineExp.index).trim();
+        }
+        const strippedOpt = rest.replace(/^\*{1,2}(.+?)\*{1,2}$/, '$1').replace(/^(?:Option|Opt\.?)\s+/i, '').trim();
+        const letterM = strippedOpt.match(/^[(\[]?([কখগঘA-Da-d])(?:[.)\]]|\s|[।,;:\-–—]|$)(.*)$/);
+        if (letterM) {
+          explicitAns = mapOptionLetter(letterM[1]) || explicitAns;
+          const afterLetter = (letterM[2] || '').replace(/^[।.,;:\-–—\s]+/, '').trim();
+          if (afterLetter) {
+            explanationParts.push(afterLetter);
+            collectingExp = true;
+          }
+        } else if (rest) {
+          explanationParts.push(rest);
+          collectingExp = true;
+        }
         return;
       }
-      const ansFreeM = l.match(/^(?:উত্তর|সঠিক\s*উত্তর|উঃ|Ans|Answer)\s*[:ঃ\-]\s*(.+)$/i);
-      if (ansFreeM && !explicitAns) {
-        explicitAns = ansFreeM[1].trim();
+
+      const ansLineM = l.match(ANS_LINE_START_RE);
+      if (ansLineM) {
+        let rest = (ansLineM[1] || '').trim();
+        const inlineExp = rest.match(EXP_INLINE_RE);
+        if (inlineExp && inlineExp.index !== undefined) {
+          const expTail = trimInlineWrapperSuffix(inlineExp[0], inlineExp[1] || '');
+          if (expTail) explanationParts.push(expTail);
+          collectingExp = true;
+          rest = rest.slice(0, inlineExp.index).trim();
+        }
+        const strippedOpt = rest.replace(/^\*{1,2}(.+?)\*{1,2}$/, '$1').replace(/^(?:Option|Opt\.?)\s+/i, '').trim();
+        const letterM = strippedOpt.match(/^[(\[]?([কখগঘA-Da-d])(?:[.)\]]|\s|[।,;:\-–—]|$)(.*)$/);
+        if (letterM) {
+          explicitAns = mapOptionLetter(letterM[1]) || explicitAns;
+          const postAnsText = (letterM[2] || '').replace(/^[।.,;:\-–—\s]+/, '').trim();
+          if (postAnsText && postAnsText.length >= 2 && !/^\(?(?:সঠিক|correct|right|ans(?:wer)?)\)?\.?$/i.test(postAnsText)) {
+            postAnsCandidate = postAnsText;
+          }
+        } else if (rest && !explicitAns) {
+          explicitAns = rest;
+        }
+        if (cleanLines.length >= 2 || Array.from(cleanLines.join(' ').matchAll(optDetectRe)).length >= 2) {
+          collectingExp = true;
+        }
         return;
       }
+
       cleanLines.push(l);
     });
 
-    const blockText = cleanLines.join(' ').replace(/\s+/g, ' ').trim();
-    const matches = Array.from(blockText.matchAll(optSplitRe));
-    if (matches.length >= 2) {
-      const qQuestion = blockText.slice(0, matches[0].index).trim();
-      if (!qQuestion || qQuestion.length < 3) return;
+    let explanationFromPdf = explanationParts.join('\n').trim();
+    if (!explanationFromPdf && blk.hasNumber && answerKeyExpMap[blk.num]) {
+      explanationFromPdf = answerKeyExpMap[blk.num];
+    }
+
+    // Join lines with `\n` so multi-line questions keep their line structure while still matching options cleanly
+    const blockText = cleanLines.join('\n').replace(/[ \t]+/g, ' ').trim();
+    const rawMatches = Array.from(blockText.matchAll(optSplitRe));
+    const orderedMatches = selectOrderedOptionMatches(rawMatches, blockText);
+
+    if (orderedMatches.length >= 2) {
+      const firstMatchIdx = orderedMatches[0].match.index ?? 0;
+      const qQuestion = blockText.slice(0, firstMatchIdx).trim();
+      if (!qQuestion || qQuestion.length < 2) return;
 
       const options = { A: '', B: '', C: '', D: '' };
-      for (let i = 0; i < matches.length; i++) {
-        const rawLetter = matches[i][1] || matches[i][2] || matches[i][3] || matches[i][4];
-        const letter = mapOptionLetter(rawLetter);
-        const startIdx = (matches[i].index || 0) + matches[i][0].length;
-        const endIdx = i + 1 < matches.length ? matches[i + 1].index || blockText.length : blockText.length;
-        let optVal = blockText.slice(startIdx, endIdx).trim();
+      for (let i = 0; i < orderedMatches.length; i++) {
+        const { match: curMatch, letter } = orderedMatches[i];
+        const startIdx = (curMatch.index || 0) + curMatch[0].length;
+        const endIdx =
+          i + 1 < orderedMatches.length ? (orderedMatches[i + 1].match.index ?? blockText.length) : blockText.length;
+        let optVal = blockText.slice(startIdx, endIdx).replace(/\s+/g, ' ').replace(/[|•·]+\s*$/, '').trim();
 
-        const inlineAnsTail = optVal.match(/\s+(?:উত্তর|সঠিক\s*উত্তর|উঃ|Ans|Answer)\s*[:ঃ\-]\s*[(\[]?([কখগঘA-Da-d])[.)\]]?.*$/i);
-        if (inlineAnsTail) {
-          explicitAns = mapOptionLetter(inlineAnsTail[1]) || explicitAns;
-          optVal = optVal.slice(0, inlineAnsTail.index).trim();
+        const inlineAnsTail = optVal.match(
+          /\s+(?:সঠিক\s*)?(?:উত্তর|উঃ|Right\s*Answer|Correct\s*(?:Ans(?:wer)?|Option)|Ans(?:wer)?)(?:\s*(?:ও|এবং|সহ|&|and|with)\s*(?:ব্যাখ্যা|ব্যাক্ষা|ব্যখ্যা|ব্যাখা|সমাধান|Exp(?:lanation)?s?|Sol(?:ution)?s?))?(?:\s*[:ঃ\-–—=]+\s*|\.\s+|\s+(?=(?:Option\s*)?[([]?[কখগঘA-Da-d](?:[.)\]]|\s|$)))(.*)$/i
+        );
+        if (inlineAnsTail && inlineAnsTail.index !== undefined) {
+          let tailStr = (inlineAnsTail[1] || '').trim();
+          const nestedExp = tailStr.match(EXP_INLINE_RE);
+          if (nestedExp && nestedExp.index !== undefined) {
+            const expText = trimInlineWrapperSuffix(nestedExp[0], nestedExp[1] || '');
+            if (expText) explanationFromPdf = explanationFromPdf ? `${explanationFromPdf}\n${expText}` : expText;
+            tailStr = tailStr.slice(0, nestedExp.index).trim();
+          }
+          const strippedTail = tailStr.replace(/^\*{1,2}(.+?)\*{1,2}$/, '$1').replace(/^(?:Option|Opt\.?)\s+/i, '').trim();
+          const ansLetterM = strippedTail.match(/^[(\[]?([কখগঘA-Da-d])(?:[.)\]]|\s|[।,;:\-–—]|$)(.*)$/);
+          if (ansLetterM) {
+            explicitAns = mapOptionLetter(ansLetterM[1]) || explicitAns;
+            const inlinePostAns = (ansLetterM[2] || '').replace(/^[।.,;:\-–—\s]+/, '').trim();
+            if (inlinePostAns && inlinePostAns.length >= 2 && !/^\(?(?:সঠিক|correct|right)\)?\.?$/i.test(inlinePostAns)) {
+              postAnsCandidate = postAnsCandidate || inlinePostAns;
+            }
+          } else if (tailStr && !explicitAns) {
+            explicitAns = tailStr;
+          }
+          optVal = optVal.slice(0, inlineAnsTail.index).replace(/[।|•·]+\s*$/, '').trim();
         }
-        if (/[✓✔*]|\(সঠিক\)|\[correct\]/i.test(optVal)) {
+
+        const inlineExpOnly = optVal.match(EXP_INLINE_OPT_RE);
+        if (inlineExpOnly && inlineExpOnly.index !== undefined) {
+          const expText = trimInlineWrapperSuffix(inlineExpOnly[0], inlineExpOnly[1] || '');
+          if (expText) explanationFromPdf = explanationFromPdf ? `${explanationFromPdf}\n${expText}` : expText;
+          optVal = optVal.slice(0, inlineExpOnly.index).replace(/[|•·]+\s*$/, '').trim();
+        }
+
+        if (/[✓✔]|\(সঠিক\)|\[correct\]|^\*\s+|(?:\s+|[\u0980-\u09FF])\*$/i.test(optVal)) {
           explicitAns = letter || explicitAns;
-          optVal = optVal.replace(/[✓✔*]|\(সঠিক\)|\[correct\]/gi, '').trim();
+          optVal = optVal
+            .replace(/[✓✔]|\(সঠিক\)|\[correct\]/gi, '')
+            .replace(/^\*\s+/, '')
+            .replace(/(?:\s+|([\u0980-\u09FF]))\*$/, '$1')
+            .trim();
         }
         if (letter && !options[letter]) options[letter] = optVal;
       }
@@ -932,13 +1802,13 @@ export function parseMcqsLocally(rawText: string, examName: string): DraftQuesti
       (['A', 'B', 'C', 'D'] as OptionKey[]).forEach((k) => {
         if (!options[k]) options[k] = '-';
       });
-      options.D = options.D.replace(/\s*(?:পৃষ্ঠা|Page)\s*[-:#]?\s*[0-9০-৯]+.*$/i, '').trim() || '-';
+      options.D = options.D.replace(/^(.+?)\s+(?:পৃষ্ঠা|Page)\s*[-:#]?\s*[0-9০-৯]+\s*$/i, '$1').trim() || '-';
 
       let resolvedTextAns: OptionKey | '' = '';
       if (explicitAns && !['A', 'B', 'C', 'D'].includes(explicitAns)) {
-        const normAns = explicitAns.toLowerCase().replace(/\s+/g, ' ').trim();
+        const normAns = explicitAns.toLowerCase().replace(/\s+/g, ' ').replace(/[।.,;:]+$/, '').trim();
         (['A', 'B', 'C', 'D'] as OptionKey[]).forEach((k) => {
-          const ov = options[k].toLowerCase().replace(/\s+/g, ' ').trim();
+          const ov = options[k].toLowerCase().replace(/\s+/g, ' ').replace(/[।.,;:]+$/, '').trim();
           if (!resolvedTextAns && ov && (ov === normAns || (normAns.length >= 3 && (ov.includes(normAns) || normAns.includes(ov))))) {
             resolvedTextAns = k;
           }
@@ -948,16 +1818,43 @@ export function parseMcqsLocally(rawText: string, examName: string): DraftQuesti
       const fromTable = answerKeyMap[blk.num] || '';
       const finalAns: OptionKey =
         (['A', 'B', 'C', 'D'].includes(explicitAns) ? (explicitAns as OptionKey) : resolvedTextAns) || fromTable || 'A';
+
+      if (postAnsCandidate) {
+        const chosenOptLower = (options[finalAns] || '')
+          .toLowerCase()
+          .replace(/\s+/g, ' ')
+          .replace(/^[(\[]?[কখগঘA-Da-d][.)\]]\s*/, '')
+          .replace(/[।.,;:]+$/, '')
+          .trim();
+        let cleanedCand = postAnsCandidate.trim();
+        const candLower = cleanedCand.toLowerCase().replace(/\s+/g, ' ').replace(/[।.,;:]+$/, '').trim();
+        if (chosenOptLower && candLower === chosenOptLower) {
+          cleanedCand = '';
+        } else if (chosenOptLower && candLower.startsWith(chosenOptLower)) {
+          cleanedCand = cleanedCand.slice(chosenOptLower.length).replace(/^[।.,;:\-–—\s]+/, '').trim();
+        }
+        if (cleanedCand && cleanedCand.length >= 2) {
+          explanationFromPdf = explanationFromPdf ? `${cleanedCand}\n${explanationFromPdf}` : cleanedCand;
+        }
+      }
+
       const needsVerify = !(['A', 'B', 'C', 'D'].includes(explicitAns) || resolvedTextAns || fromTable);
-      const qClean = normalizeBengaliPdfText(qQuestion).trim();
+      const qClean = normalizeUnicodeBengali(qQuestion).replace(/[ \t]{2,}/g, ' ').trim();
       const optsClean = {
-        A: normalizeBengaliPdfText(options.A).trim() || '-',
-        B: normalizeBengaliPdfText(options.B).trim() || '-',
-        C: normalizeBengaliPdfText(options.C).trim() || '-',
-        D: normalizeBengaliPdfText(options.D).trim() || '-',
+        A: normalizeUnicodeBengali(options.A).replace(/[ \t]{2,}/g, ' ').trim() || '-',
+        B: normalizeUnicodeBengali(options.B).replace(/[ \t]{2,}/g, ' ').trim() || '-',
+        C: normalizeUnicodeBengali(options.C).replace(/[ \t]{2,}/g, ' ').trim() || '-',
+        D: normalizeUnicodeBengali(options.D).replace(/[ \t]{2,}/g, ' ').trim() || '-',
       };
-      const expClean = normalizeBengaliPdfText(explanationFromPdf).trim();
-      const autoExp = normalizeBengaliPdfText(expClean || buildAutoExplanation({ question: qClean, options: optsClean, correctAnswer: finalAns }, cleanExamTitle));
+      const expClean = normalizeUnicodeBengali(explanationFromPdf)
+        .split('\n')
+        .map((el) => el.replace(/[ \t]{2,}/g, ' ').trim())
+        .filter(Boolean)
+        .join('\n')
+        .trim();
+      const autoExp = normalizeUnicodeBengali(
+        expClean || buildAutoExplanation({ question: qClean, options: optsClean, correctAnswer: finalAns }, cleanExamTitle)
+      );
 
       parsed.push({
         id: `q-pdf-${Date.now()}-${idx}-${Math.floor(Math.random() * 1000)}`,
@@ -979,35 +1876,54 @@ export function parseMcqsLocally(rawText: string, examName: string): DraftQuesti
 
     const spacedOpts = cleanLines.length === 2 ? cleanLines[1].split(/\s{3,}/).map((s) => s.trim()).filter(Boolean) : [];
     if (
-      (cleanLines.length >= 5 && (blk.hasNumber || /[?।:]$/.test(cleanLines[0]))) ||
+      (cleanLines.length >= 5 && (blk.hasNumber || /[?।:_=…]$|___/.test(cleanLines[0]))) ||
       (spacedOpts.length >= 3 && spacedOpts.length <= 4 && cleanLines[0].length >= 5)
     ) {
-      const qClean = normalizeBengaliPdfText(cleanLines[0]).trim();
-      const optArr = cleanLines.length >= 5 ? cleanLines.slice(1, 5) : spacedOpts;
+      const qClean = normalizeUnicodeBengali(cleanLines[0]).replace(/[ \t]{2,}/g, ' ').trim();
+      const rawOptArr = cleanLines.length >= 5 ? cleanLines.slice(cleanLines.length - 4) : spacedOpts;
+      const numOptPrefixRe = /^[(\[]?[1-4১-৪][.)\]\u0964]\s*/;
+      const allNumberedOpts = rawOptArr.length === 4 && rawOptArr.every((o) => numOptPrefixRe.test(o));
+      const stemExtra = cleanLines.length > 5 && !allNumberedOpts ? [] : cleanLines.slice(1, cleanLines.length - 4);
+      const fullQClean = stemExtra.length
+        ? `${qClean}\n${normalizeUnicodeBengali(stemExtra.join('\n')).replace(/[ \t]{2,}/g, ' ').trim()}`
+        : qClean;
+      const optArr = (cleanLines.length >= 5 && !allNumberedOpts ? cleanLines.slice(1, 5) : rawOptArr).map((o) =>
+        allNumberedOpts ? o.replace(numOptPrefixRe, '').trim() : o
+      );
       const optsClean = {
-        A: normalizeBengaliPdfText(optArr[0] || '-').trim() || '-',
-        B: normalizeBengaliPdfText(optArr[1] || '-').trim() || '-',
-        C: normalizeBengaliPdfText(optArr[2] || '-').trim() || '-',
-        D: normalizeBengaliPdfText(optArr[3] || '-').trim() || '-',
+        A: normalizeUnicodeBengali(optArr[0] || '-').replace(/[ \t]{2,}/g, ' ').trim() || '-',
+        B: normalizeUnicodeBengali(optArr[1] || '-').replace(/[ \t]{2,}/g, ' ').trim() || '-',
+        C: normalizeUnicodeBengali(optArr[2] || '-').replace(/[ \t]{2,}/g, ' ').trim() || '-',
+        D: normalizeUnicodeBengali(optArr[3] || '-').replace(/[ \t]{2,}/g, ' ').trim() || '-',
       };
-      const finalAns: OptionKey =
-        (['A', 'B', 'C', 'D'].includes(explicitAns) ? (explicitAns as OptionKey) : '') || answerKeyMap[blk.num] || 'A';
-      const expClean = normalizeBengaliPdfText(explanationFromPdf).trim();
-      const autoExp = normalizeBengaliPdfText(expClean || buildAutoExplanation({ question: qClean, options: optsClean, correctAnswer: finalAns }, cleanExamTitle));
+      const numericMap: Record<string, OptionKey> = { '1': 'A', '১': 'A', '2': 'B', '২': 'B', '3': 'C', '৩': 'C', '4': 'D', '৪': 'D' };
+      const mappedExplicit =
+        (['A', 'B', 'C', 'D'].includes(explicitAns) ? (explicitAns as OptionKey) : '') ||
+        (allNumberedOpts && numericMap[explicitAns.trim()] ? numericMap[explicitAns.trim()] : '');
+      const finalAns: OptionKey = mappedExplicit || answerKeyMap[blk.num] || 'A';
+      const expClean = normalizeUnicodeBengali(explanationFromPdf)
+        .split('\n')
+        .map((el) => el.replace(/[ \t]{2,}/g, ' ').trim())
+        .filter(Boolean)
+        .join('\n')
+        .trim();
+      const autoExp = normalizeUnicodeBengali(
+        expClean || buildAutoExplanation({ question: fullQClean, options: optsClean, correctAnswer: finalAns }, cleanExamTitle)
+      );
 
       parsed.push({
         id: `q-pdf-${Date.now()}-${idx}-${Math.floor(Math.random() * 1000)}`,
         segmentId: '',
-        question: qClean,
+        question: fullQClean,
         options: optsClean,
         correctAnswer: finalAns,
         explanation: expClean,
         autoExplanation: autoExp,
         showExp: Boolean(expClean),
         sourceName: cleanExamTitle,
-        googleSearchUrl: makeGoogleVerifyUrl(qClean, optsClean),
-        sourceUrl: makeGoogleVerifyUrl(qClean, optsClean),
-        needsVerify: !(['A', 'B', 'C', 'D'].includes(explicitAns) || answerKeyMap[blk.num]),
+        googleSearchUrl: makeGoogleVerifyUrl(fullQClean, optsClean),
+        sourceUrl: makeGoogleVerifyUrl(fullQClean, optsClean),
+        needsVerify: !(mappedExplicit || answerKeyMap[blk.num]),
         publicationStatus: 'published',
       });
     }
@@ -1017,11 +1933,11 @@ export function parseMcqsLocally(rawText: string, examName: string): DraftQuesti
 }
 
 export function splitBulkPapers(rawText: string, fallbackName: string, segments: ExamSegment[]): BulkPaper[] {
-  const cleanBulk = normalizeBengaliPdfText(String(rawText || ''));
+  const cleanBulk = normalizeBengaliPdfText(String(rawText || ''), { isPasted: true });
   const lines = cleanBulk
     .replace(/\r\n/g, '\n')
     .split('\n')
-    .map((l) => l.trim())
+    .map((l) => cleanPasteLine(l))
     .filter(Boolean);
   if (!lines.length) return [];
 
@@ -1030,11 +1946,18 @@ export function splitBulkPapers(rawText: string, fallbackName: string, segments:
   let lastQNum = 0;
   let sawAnswerKey = false;
 
-  const qNumRe = /^(?:প্রশ্ন\s*[-:#]?\s*|Q\.?\s*)?[(\[]?([0-9০-৯]{1,4})[.)\]:\-\u0964]+(?:\s+.+|\s*[^\d০-৯\s)].*|\s*)$/i;
-  const optLineRe = /^[(\[]?(?:[কখগঘ]\s*(?:[)\]]\s*|[.\u0964:ঃ\-]\s*)|[A-Da-d]\s*[)\]]\s*|[A-Da-d][.:\-]\s+)/;
-  const ansOrExpRe = /^(?:উত্তর|সঠিক\s*উত্তর|উঃ|Ans|Answer|Correct|ব্যাখ্যা|সমাধান|Explanation|Note)\s*[:ঃ\-]/i;
-  const ansTableHeaderRe = /^(?:উত্তরমালা|সঠিক\s*উত্তরমালা|Answer\s*Key|Answers?)\s*[:ঃ\-]?/i;
+  const qNumRe = /^(?:(?:প্রশ্ন|Question|Q)\s*[-:#.]?\s*)?[(\[]?([0-9০-৯]{1,4})[.)\]\u0964]+(?:\s+.+|\s*)$/i;
+  const optLineRe =
+    /^[(\[]?(?:[কখগঘ]\s*(?:[)\]]\s*|[.\u0964:ঃ]\s*|-\s+)|[A-Da-d]\s*[)\]]\s*|[A-D]\.(?![A-Za-z]{1,3}\.)\s*|[A-Da-d][.:]\s+)/;
+  const ansOrExpRe = new RegExp(
+    `^(?:উত্তর|সঠিক\\s*উত্তর|উঃ|Ans(?:wer)?|Correct|${EXP_KEYWORDS_SRC})\\s*[:ঃ\\-–—=]`,
+    'i'
+  );
+  const ansTableHeaderRe = /^(?:উত্তরমালা|সঠিক\s*উত্তরমালা|উত্তরপত্র|Answer\s*Keys?|Answers)\s*[:ঃ\-]?(?:\s*$|\s+[0-9০-৯])/i;
   const dividerRe = /^[-=_*]{4,}$|^(?:প্রশ্নপত্র|মডেল\s*টেস্ট|Question\s*Paper|Model\s*Test|Paper|Set)\s*[-:#–]?\s*[0-9০-৯A-Za-z]+/i;
+
+  const optDetectBulkRe =
+    /(?:^|\s)[(\[]?(?:[কখগঘ]\s*[)\]]|[A-Da-d]\s*[)\]])\s*|(?:^|\s)[(\[]?(?:[কখগঘ](?:[.\u0964:ঃ]\s*|-\s+)|[A-Da-d][.:]\s+|[A-D]\.(?![A-Za-z]{1,3}\.)\s*)/g;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -1056,7 +1979,8 @@ export function splitBulkPapers(rawText: string, fallbackName: string, segments:
 
     if (qm) {
       const qNum = parseInt(toEnglishDigits(qm[1]), 10);
-      if (qNum === 1 && (lastQNum >= 2 || sawAnswerKey) && currentLines.length >= 3) {
+      const upcomingLooksLikeMcq = hasUpcomingOptionsBeforeBreak(lines, i + 1, qNumRe, optLineRe, optDetectBulkRe, true);
+      if (qNum === 1 && (lastQNum >= 2 || sawAnswerKey) && currentLines.length >= 3 && upcomingLooksLikeMcq) {
         const headerCarry: string[] = [];
         while (currentLines.length > 0 && headerCarry.length < 6) {
           const tail = currentLines[currentLines.length - 1];
@@ -1073,7 +1997,9 @@ export function splitBulkPapers(rawText: string, fallbackName: string, segments:
         sawAnswerKey = false;
         continue;
       }
-      lastQNum = qNum;
+      if (upcomingLooksLikeMcq || qNum === lastQNum + 1) {
+        lastQNum = qNum;
+      }
     }
 
     currentLines.push(line);
@@ -1092,7 +2018,7 @@ export function splitBulkPapers(rawText: string, fallbackName: string, segments:
         id: `bp-${Date.now()}-${idx}-${Math.floor(Math.random() * 1000)}`,
         ...meta,
         questions: qs,
-        includeExp: false,
+        includeExp: qs.some((q) => Boolean(q.explanation)),
         published: false,
         expanded: false,
       });
@@ -1133,3 +2059,198 @@ export async function requestAiExplanationsBatch(
   }
   return collected;
 }
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function splitRawTextForAiChunks(text: string, maxChunkChars = 4200): string[] {
+  const clean = String(text || '').trim();
+  if (!clean || clean.length <= maxChunkChars) return clean ? [clean] : [];
+
+  const lines = clean.split(/\r?\n/);
+  const qStartBoundaryRe = /^(?:\*{0,2}(?:প্রশ্ন|Question|Q)\s*[-:#.]?\s*)?[(\[]?[0-9০-৯]{1,4}[.)\]\u0964]+\s+/i;
+  const chunks: string[] = [];
+  let buf: string[] = [];
+  let bufLen = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const nextLen = bufLen + line.length + 1;
+    const isGoodBreak = qStartBoundaryRe.test(line.trim()) || (!line.trim() && bufLen > maxChunkChars * 0.65);
+
+    if (buf.length > 0 && nextLen > maxChunkChars && isGoodBreak) {
+      chunks.push(buf.join('\n').trim());
+      buf = [];
+      bufLen = 0;
+    } else if (buf.length > 0 && nextLen > maxChunkChars * 1.35) {
+      chunks.push(buf.join('\n').trim());
+      buf = [];
+      bufLen = 0;
+    }
+    buf.push(line);
+    bufLen += line.length + 1;
+  }
+  if (buf.length > 0) {
+    const tail = buf.join('\n').trim();
+    if (tail) chunks.push(tail);
+  }
+  return chunks;
+}
+
+export async function requestAiExtractMcqs(
+  opts: {
+    file?: File;
+    text?: string;
+    examName?: string;
+    segments: ExamSegment[];
+    onProgress?: (msg: string) => void;
+  }
+): Promise<{
+  drafts: DraftQuestion[];
+  meta: PaperMeta;
+  rawText: string;
+}> {
+  if (opts.file) {
+    if (opts.file.size > 16 * 1024 * 1024) {
+      throw new Error('ফাইলের সাইজ ১৬MB-এর বেশি হওয়ায় AI সরাসরি পড়তে পারছে না। ছোট PDF বা টেক্সট দিন।');
+    }
+    const buf = await opts.file.arrayBuffer();
+    const payload = {
+      examName: opts.examName || '',
+      fileBase64: arrayBufferToBase64(buf),
+      mimeType: opts.file.type || (/\.pdf$/i.test(opts.file.name) ? 'application/pdf' : 'image/png'),
+    };
+    const resp = await fetch('/api/ai/extract-mcqs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(data.error || `AI Extraction Error HTTP ${resp.status}`);
+    }
+    const cleanExamTitle = normalizeUnicodeBengali(String(data.examName || opts.examName || 'চাকরি পরীক্ষার প্রশ্নপত্র')).trim();
+    const rawQuestions = Array.isArray(data.questions) ? data.questions : [];
+    const drafts = mapAiQuestionsToDrafts(rawQuestions, cleanExamTitle, 0);
+    const rawText = normalizeBengaliPdfText(String(data.rawText || ''), { isPasted: true }).trim();
+    const detectedMeta = detectExamMetadata(rawText || cleanExamTitle, cleanExamTitle, drafts.length, opts.segments);
+    return {
+      drafts,
+      rawText,
+      meta: {
+        ...detectedMeta,
+        examName: cleanExamTitle,
+        durationMinutes: Number(data.durationMinutes) || detectedMeta.durationMinutes || Math.max(5, drafts.length),
+        negativeMark: !isNaN(Number(data.negativeMark)) ? Number(data.negativeMark) : detectedMeta.negativeMark,
+        totalMarks: drafts.length || detectedMeta.totalMarks,
+        marksDistribution: `মোট নম্বর: ${drafts.length || detectedMeta.totalMarks}`,
+      },
+    };
+  }
+
+  const textChunks = splitRawTextForAiChunks(opts.text || '');
+  const allDrafts: DraftQuestion[] = [];
+  let detectedTitle = '';
+  let detectedDuration = 0;
+  let detectedNegative: number | undefined;
+
+  for (let c = 0; c < textChunks.length; c++) {
+    if (textChunks.length > 1) {
+      opts.onProgress?.(`AI স্মার্ট এক্সট্র্যাক্ট: ব্যাচ ${c + 1}/${textChunks.length} (${allDrafts.length} টি প্রশ্ন)...`);
+    }
+    const resp = await fetch('/api/ai/extract-mcqs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        examName: opts.examName || detectedTitle || '',
+        text: textChunks[c],
+      }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(data.error || `AI Extraction Error HTTP ${resp.status}`);
+    }
+    if (!detectedTitle && data.examName) {
+      detectedTitle = normalizeUnicodeBengali(String(data.examName)).trim();
+    }
+    if (!detectedDuration && data.durationMinutes) {
+      detectedDuration = Number(data.durationMinutes);
+    }
+    if (detectedNegative === undefined && data.negativeMark !== undefined && !isNaN(Number(data.negativeMark))) {
+      detectedNegative = Number(data.negativeMark);
+    }
+    const rawQuestions = Array.isArray(data.questions) ? data.questions : [];
+    const batchDrafts = mapAiQuestionsToDrafts(rawQuestions, detectedTitle || opts.examName || 'চাকরি পরীক্ষার প্রশ্নপত্র', allDrafts.length);
+    allDrafts.push(...batchDrafts);
+  }
+
+  const cleanExamTitle = normalizeUnicodeBengali(String(opts.examName || detectedTitle || 'চাকরি পরীক্ষার প্রশ্নপত্র')).trim();
+  const rawText = normalizeBengaliPdfText(String(opts.text || ''), { isPasted: true }).trim();
+  const detectedMeta = detectExamMetadata(rawText || cleanExamTitle, cleanExamTitle, allDrafts.length, opts.segments);
+
+  return {
+    drafts: allDrafts,
+    rawText,
+    meta: {
+      ...detectedMeta,
+      examName: cleanExamTitle,
+      durationMinutes: detectedDuration || detectedMeta.durationMinutes || Math.max(5, allDrafts.length),
+      negativeMark: detectedNegative !== undefined ? detectedNegative : detectedMeta.negativeMark,
+      totalMarks: allDrafts.length || detectedMeta.totalMarks,
+      marksDistribution: `মোট নম্বর: ${allDrafts.length || detectedMeta.totalMarks}`,
+    },
+  };
+}
+
+function mapAiQuestionsToDrafts(
+  rawQuestions: Array<{
+    question?: string;
+    A?: string;
+    B?: string;
+    C?: string;
+    D?: string;
+    correctAnswer?: string;
+    explanation?: string;
+  }>,
+  cleanExamTitle: string,
+  offset: number
+): DraftQuestion[] {
+  return rawQuestions
+    .filter((q) => q?.question && String(q.question).trim().length >= 2)
+    .map((q, idx) => {
+      const qText = normalizeUnicodeBengali(String(q.question || '')).trim();
+      const options = {
+        A: normalizeUnicodeBengali(String(q.A || '-')).trim() || '-',
+        B: normalizeUnicodeBengali(String(q.B || '-')).trim() || '-',
+        C: normalizeUnicodeBengali(String(q.C || '-')).trim() || '-',
+        D: normalizeUnicodeBengali(String(q.D || '-')).trim() || '-',
+      };
+      const rawAns = String(q.correctAnswer || 'A').trim().toUpperCase();
+      const correctAnswer: OptionKey = (['A', 'B', 'C', 'D'].includes(rawAns) ? rawAns : 'A') as OptionKey;
+      const exp = normalizeUnicodeBengali(String(q.explanation || '')).trim();
+      const autoExp = exp || buildAutoExplanation({ question: qText, options, correctAnswer }, cleanExamTitle);
+      return {
+        id: `q-ai-${Date.now()}-${offset + idx}-${Math.floor(Math.random() * 1000)}`,
+        segmentId: '',
+        question: qText,
+        options,
+        correctAnswer,
+        explanation: exp,
+        autoExplanation: autoExp,
+        showExp: Boolean(exp),
+        sourceName: cleanExamTitle,
+        googleSearchUrl: makeGoogleVerifyUrl(qText, options),
+        sourceUrl: makeGoogleVerifyUrl(qText, options),
+        needsVerify: false,
+        publicationStatus: 'published',
+      };
+    });
+}
+
