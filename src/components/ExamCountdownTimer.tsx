@@ -6,6 +6,7 @@ interface ExamCountdownTimerProps {
   sessionKey: string;
   active: boolean;
   onExpire: () => void;
+  onWarning?: (secondsLeft: number) => void;
   bn: (bnText: string, enText: string) => string;
 }
 
@@ -25,34 +26,59 @@ export const ExamCountdownTimer: React.FC<ExamCountdownTimerProps> = ({
   sessionKey,
   active,
   onExpire,
+  onWarning,
   bn,
 }) => {
   const safeTotal = Math.max(1, Math.floor(durationSeconds));
   const [secondsLeft, setSecondsLeft] = useState<number>(safeTotal);
   const onExpireRef = useRef(onExpire);
+  const onWarningRef = useRef(onWarning);
   const expiredFiredRef = useRef(false);
+  const warningFiredRef = useRef(false);
 
   useEffect(() => {
     onExpireRef.current = onExpire;
   }, [onExpire]);
 
   useEffect(() => {
+    onWarningRef.current = onWarning;
+  }, [onWarning]);
+
+  useEffect(() => {
     if (!active) return;
     expiredFiredRef.current = false;
+    warningFiredRef.current = false;
     const deadline = Date.now() + safeTotal * 1000;
     setSecondsLeft(safeTotal);
 
     const tick = () => {
       const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
       setSecondsLeft(remaining);
+      if (safeTotal > 60 && remaining <= 60 && remaining > 0 && !warningFiredRef.current) {
+        warningFiredRef.current = true;
+        onWarningRef.current?.(remaining);
+      }
       if (remaining <= 0 && !expiredFiredRef.current) {
         expiredFiredRef.current = true;
         onExpireRef.current();
       }
     };
 
-    const intervalId = window.setInterval(tick, 500);
-    return () => window.clearInterval(intervalId);
+    const handleVisibilityOrFocus = () => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        tick();
+      }
+    };
+
+    const intervalId = window.setInterval(tick, 250);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+    };
   }, [active, safeTotal, sessionKey]);
 
   const pct = Math.max(0, Math.min(100, Math.round((secondsLeft / safeTotal) * 100)));
@@ -60,7 +86,7 @@ export const ExamCountdownTimer: React.FC<ExamCountdownTimerProps> = ({
   const isWarning = !isCritical && (secondsLeft <= 300 || pct <= 20);
 
   return (
-    <div className="flex flex-col items-end gap-1" aria-live="polite">
+    <div className="flex flex-col items-end gap-1" role="timer" aria-live="polite">
       <div
         title={bn('অবশিষ্ট সময় (সময় শেষ হলে অটো-সাবমিট হবে)', 'Time remaining (auto-submits on expiry)')}
         className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-mono text-sm font-extrabold border tabular-nums transition-colors ${
@@ -76,7 +102,7 @@ export const ExamCountdownTimer: React.FC<ExamCountdownTimerProps> = ({
       </div>
       <div className="w-full min-w-[84px] h-1 rounded-full bg-slate-800 overflow-hidden">
         <div
-          className={`h-full transition-all duration-500 ${
+          className={`h-full transition-all duration-300 ${
             isCritical ? 'bg-rose-500' : isWarning ? 'bg-amber-400' : 'bg-emerald-500'
           }`}
           style={{ width: `${pct}%` }}

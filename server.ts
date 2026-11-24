@@ -2,7 +2,8 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { preprocessPdfTextForAi } from './src/utils/textPreprocessor.ts';
 
 dotenv.config();
 
@@ -32,6 +33,139 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'job-exam-pro', hasGeminiKey: Boolean(process.env.GEMINI_API_KEY) });
   });
+
+  function formatGeminiErrorMsg(err: unknown): string {
+    const raw = err instanceof Error ? err.message : String(err || '');
+    const lower = raw.toLowerCase();
+    if (
+      lower.includes('503') ||
+      lower.includes('504') ||
+      lower.includes('unavailable') ||
+      lower.includes('high demand') ||
+      lower.includes('deadline') ||
+      lower.includes('timed out')
+    ) {
+      return 'AI সার্ভারে সাময়িক অতিরিক্ত চাপ বা সময়সীমা অতিক্রম করেছে। কয়েক সেকেন্ড পর আবার চেষ্টা করুন।';
+    }
+    if (lower.includes('429') || lower.includes('resource_exhausted') || lower.includes('quota')) {
+      return 'AI ব্যবহারের দৈনিক/মিনিট সীমা সাময়িকভাবে পূর্ণ হয়েছে। একটু পর চেষ্টা করুন বা Settings > Secrets থেকে বিলিং-সক্রিয় API কী দিন।';
+    }
+    if (lower.includes('403') || lower.includes('permission_denied') || lower.includes('api_key_invalid')) {
+      return 'GEMINI_API_KEY সঠিক নয়। Settings > Secrets প্যানেল থেকে কী যাচাই করুন।';
+    }
+    return raw || 'AI প্রসেসিং ব্যর্থ হয়েছে।';
+  }
+
+  function isTransientAiError(err: unknown): boolean {
+    const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+    return (
+      msg.includes('503') ||
+      msg.includes('504') ||
+      msg.includes('deadline') ||
+      msg.includes('unavailable') ||
+      msg.includes('high demand') ||
+      msg.includes('429') ||
+      msg.includes('resource_exhausted') ||
+      msg.includes('500') ||
+      msg.includes('internal') ||
+      msg.includes('timeout') ||
+      msg.includes('timed out') ||
+      msg.includes('abort') ||
+      msg.includes('fetch failed')
+    );
+  }
+
+  function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([
+      promise.finally(() => {
+        if (timer) clearTimeout(timer);
+      }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`${label} timed out after ${ms}ms`));
+        }, ms);
+      }),
+    ]);
+  }
+
+  async function generateWithRetryAndFallback(
+    ai: GoogleGenAI,
+    contents: unknown,
+    config: Record<string, unknown>,
+    preferLowThinking = false,
+    preferLiteFirst = false
+  ) {
+    const attempts: Array<{ model: string; thinking: ThinkingLevel; timeoutMs: number }> = preferLiteFirst
+      ? [
+          {
+            model: 'gemini-3.1-flash-lite',
+            thinking: ThinkingLevel.MINIMAL,
+            timeoutMs: 28000,
+          },
+          {
+            model: 'gemini-3.1-flash-lite',
+            thinking: ThinkingLevel.MINIMAL,
+            timeoutMs: 28000,
+          },
+          {
+            model: 'gemini-4-hydrogen',
+            thinking: ThinkingLevel.LOW,
+            timeoutMs: 25000,
+          },
+        ]
+      : [
+          {
+            model: 'gemini-4-hydrogen',
+            thinking: preferLowThinking ? ThinkingLevel.LOW : ThinkingLevel.HIGH,
+            timeoutMs: 16000,
+          },
+          {
+            model: 'gemini-3.1-flash-lite',
+            thinking: ThinkingLevel.MINIMAL,
+            timeoutMs: 25000,
+          },
+          {
+            model: 'gemini-3.1-flash-lite',
+            thinking: ThinkingLevel.MINIMAL,
+            timeoutMs: 25000,
+          },
+        ];
+    let lastErr: unknown = null;
+    const tStart = Date.now();
+    for (let i = 0; i < attempts.length; i++) {
+      const { model, thinking, timeoutMs } = attempts[i];
+      try {
+        const finalConfig =
+          model === 'gemini-3.1-flash-lite'
+            ? { ...config, thinkingConfig: { thinkingLevel: thinking } }
+            : preferLowThinking
+              ? { ...config, thinkingConfig: { thinkingLevel: thinking } }
+              : config;
+        const response = await withTimeout(
+          ai.models.generateContent({
+            model,
+            contents: contents as string,
+            config: finalConfig as never,
+          }),
+          timeoutMs,
+          model
+        );
+        return {
+          response,
+          modelUsed: model,
+          durationMs: Date.now() - tStart,
+        };
+      } catch (err) {
+        lastErr = err;
+        if (!isTransientAiError(err) || i === attempts.length - 1) {
+          throw err;
+        }
+        await new Promise((r) => setTimeout(r, 450));
+      }
+    }
+    throw lastErr;
+  }
 
   app.post('/api/ai/explain-batch', async (req, res) => {
     try {
@@ -65,6 +199,7 @@ async function startServer() {
       const ai = new GoogleGenAI({
         apiKey,
         httpOptions: {
+          timeout: 25000,
           headers: {
             'User-Agent': 'aistudio-build',
           },
@@ -81,10 +216,10 @@ For each MCQ below, write a clear, accurate, and concise 1-3 sentence explanatio
 Questions:
 ${JSON.stringify(batch)}`;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
+      const { response } = await generateWithRetryAndFallback(
+        ai,
+        prompt,
+        {
           systemInstruction:
             'Provide accurate, concise, exam-ready explanations for multiple-choice questions. Never invent fake citations.',
           responseMimeType: 'application/json',
@@ -106,7 +241,8 @@ ${JSON.stringify(batch)}`;
             required: ['explanations'],
           },
         },
-      });
+        true
+      );
 
       const rawText = (response.text ?? '{}').trim();
       const parsed = JSON.parse(rawText);
@@ -114,11 +250,70 @@ ${JSON.stringify(batch)}`;
         explanations: Array.isArray(parsed?.explanations) ? parsed.explanations : [],
       });
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'AI explanation generation failed.';
-      console.error('Gemini API Error:', msg);
+      const msg = formatGeminiErrorMsg(err);
+      console.error('Gemini API Error:', err instanceof Error ? err.message : msg);
       res.status(502).json({ error: msg });
     }
   });
+
+  function parseAiMcqJsonSafe(rawOut: string): {
+    examName?: string;
+    durationMinutes?: number;
+    negativeMark?: number;
+    questions?: Array<Record<string, unknown>>;
+  } {
+    const cleaned = String(rawOut || '{}')
+      .trim()
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/, '')
+      .trim();
+    try {
+      return JSON.parse(cleaned);
+    } catch {
+      // Salvage completed MCQ objects if Gemini hit output token limit mid-JSON
+      const qIdx = cleaned.indexOf('"questions"');
+      if (qIdx !== -1) {
+        const arrStart = cleaned.indexOf('[', qIdx);
+        if (arrStart !== -1) {
+          const recovered: Array<Record<string, unknown>> = [];
+          let inStr = false;
+          let esc = false;
+          let depth = 0;
+          let objStart = -1;
+          for (let i = arrStart + 1; i < cleaned.length; i++) {
+            const ch = cleaned[i];
+            if (inStr) {
+              if (esc) esc = false;
+              else if (ch === '\\') esc = true;
+              else if (ch === '"') inStr = false;
+              continue;
+            }
+            if (ch === '"') {
+              inStr = true;
+            } else if (ch === '{') {
+              if (depth === 0) objStart = i;
+              depth++;
+            } else if (ch === '}') {
+              depth--;
+              if (depth === 0 && objStart !== -1) {
+                try {
+                  const obj = JSON.parse(cleaned.slice(objStart, i + 1));
+                  if (obj && typeof obj === 'object' && obj.question) recovered.push(obj);
+                } catch {
+                  // skip malformed fragment
+                }
+                objStart = -1;
+              }
+            }
+          }
+          if (recovered.length > 0) {
+            return { questions: recovered };
+          }
+        }
+      }
+      throw new Error('AI আউটপুট অসম্পূর্ণ ছিল। ছোট অংশে আবার চেষ্টা করুন।');
+    }
+  }
 
   app.post('/api/ai/extract-mcqs', async (req, res) => {
     try {
@@ -133,97 +328,127 @@ ${JSON.stringify(batch)}`;
       const rawTextInput = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
       const fileBase64 = typeof req.body?.fileBase64 === 'string' ? req.body.fileBase64.trim() : '';
       const mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType.trim() : 'application/pdf';
+      const imagesInput = Array.isArray(req.body?.images)
+        ? (req.body.images as Array<{ mimeType?: string; data?: string }>).filter(
+            (im) => im && typeof im.data === 'string' && im.data.trim().length > 0
+          )
+        : [];
       const examNameHint = typeof req.body?.examName === 'string' ? req.body.examName.trim() : '';
 
-      if (!rawTextInput && !fileBase64) {
-        res.status(400).json({ error: 'PDF ফাইল বা টেক্সট প্রদান করা হয়নি।' });
+      if (!rawTextInput && !fileBase64 && imagesInput.length === 0) {
+        res.status(400).json({ error: 'PDF ফাইল, ছবি বা টেক্সট প্রদান করা হয়নি।' });
         return;
       }
 
       const ai = new GoogleGenAI({
         apiKey,
         httpOptions: {
+          timeout: 35000,
           headers: {
             'User-Agent': 'aistudio-build',
           },
         },
       });
 
-      const instructionPrompt = `Extract ALL Multiple Choice Questions (MCQs) from the provided ${fileBase64 ? 'document/image' : 'text'}.
+      const hasMedia = Boolean(fileBase64) || imagesInput.length > 0;
+      const instructionPrompt = `Extract ALL Multiple Choice Questions (MCQs) from the provided ${hasMedia ? 'document/page images' : 'text'}.
 Rules:
-1. Preserve exact Unicode Bengali, English questions/options, mathematical equations, numbers, and symbols (e.g. √, ∑, π, θ, °, ×, ÷, ±, ≤, ≥, ≠, ², ³, ½, α, β, Δ, %, $, =) WORD-FOR-WORD VERBATIM without rewording, summarizing, correcting grammar, or translating (only fix broken Bijoy/spaced Bengali characters into proper Unicode Bengali). Keep multi-line statements cleanly separated with line breaks.
-2. Map Bengali options ক/খ/গ/ঘ or English A/B/C/D (or a/b/c/d) into fields A, B, C, D verbatim.
-3. Determine correctAnswer as strictly one of "A", "B", "C", or "D" (from answer key/markers if present, or your expert knowledge).
-4. If an explanation/solution/note (e.g. ব্যাখ্যা, সমাধান, বিস্তারিত, Explanation, Solution, Sol, Details, Hint, Note) is present for a question in the input, copy that solution/explanation WORD-FOR-WORD VERBATIM and completely (including all steps, formulas, and English/math wording) into the "explanation" field. Otherwise provide a brief, accurate 1-2 sentence explanation in the same language as the question.
-5. Also detect examName (fallback: "${examNameHint || 'চাকরি পরীক্ষার প্রশ্নপত্র'}"), durationMinutes (number, default 60), and negativeMark (number, default 0.25).${
-        fileBase64 ? '\n6. In rawText, output a clean plain-text transcript of the extracted MCQs.' : ''
-      }`;
+1. Preserve exact Unicode Bengali, English questions/options, mathematical equations, numbers, and symbols (e.g. √, ∑, π, θ, °, ×, ÷, ±, ≤, ≥, ≠, ², ³, ½, α, β, Δ, %, $, =) WORD-FOR-WORD VERBATIM without rewording, summarizing, correcting grammar, or translating (only fix broken Bijoy/spaced Bengali characters into proper Unicode Bengali). Read multi-column layouts top-to-bottom per column (left column completely before right column).
+2. Map Bengali options ক/খ/গ/ঘ or English A/B/C/D (or a/b/c/d) or 1/2/3/4 into fields A, B, C, D verbatim.
+3. Determine correctAnswer as strictly one of "A", "B", "C", or "D" (from answer key/markers/ticks if present, or your expert knowledge).
+4. If an explanation/solution/note (e.g. ব্যাখ্যা, সমাধান, বিস্তারিত, Explanation, Solution, Sol, Details, Hint, Note) is present for a question, copy it WORD-FOR-WORD VERBATIM into "explanation". Otherwise provide a brief, accurate 1 sentence explanation.
+5. Also detect examName (fallback: "${examNameHint || 'চাকরি পরীক্ষার প্রশ্নপত্র'}"), durationMinutes (number, default 60), and negativeMark (number, default 0.25).`;
 
-      const contents: unknown = fileBase64
-        ? [
-            {
-              inlineData: {
-                mimeType: mimeType || 'application/pdf',
-                data: fileBase64,
-              },
+      const parts: Array<{ inlineData?: { mimeType: string; data: string }; text?: string }> = [];
+      if (imagesInput.length > 0) {
+        imagesInput.slice(0, 8).forEach((img) => {
+          parts.push({
+            inlineData: {
+              mimeType: String(img.mimeType || 'image/jpeg'),
+              data: String(img.data || '').trim(),
             },
-            instructionPrompt,
-          ]
-        : `${instructionPrompt}\n\nTEXT:\n${rawTextInput.slice(0, 60000)}`;
-
-      const schemaProps: Record<string, unknown> = {
-        examName: { type: Type.STRING },
-        durationMinutes: { type: Type.NUMBER },
-        negativeMark: { type: Type.NUMBER },
-        questions: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              question: { type: Type.STRING },
-              A: { type: Type.STRING },
-              B: { type: Type.STRING },
-              C: { type: Type.STRING },
-              D: { type: Type.STRING },
-              correctAnswer: { type: Type.STRING },
-              explanation: { type: Type.STRING },
-            },
-            required: ['question', 'A', 'B', 'C', 'D', 'correctAnswer'],
+          });
+        });
+        parts.push({ text: instructionPrompt });
+      } else if (fileBase64) {
+        parts.push({
+          inlineData: {
+            mimeType: mimeType || 'application/pdf',
+            data: fileBase64,
           },
-        },
-      };
-      if (fileBase64) {
-        schemaProps.rawText = { type: Type.STRING };
+        });
+        parts.push({ text: instructionPrompt });
       }
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: contents as string,
-        config: {
-          maxOutputTokens: 65536,
+      const preResult = rawTextInput ? preprocessPdfTextForAi(rawTextInput) : null;
+      const preprocessedTextInput = preResult ? preResult.normalizedText : '';
+
+      const contents = parts.length > 0 ? { parts } : `${instructionPrompt}\n\nTEXT:\n${preprocessedTextInput.slice(0, 60000)}`;
+
+      const { response, modelUsed, durationMs } = await generateWithRetryAndFallback(
+        ai,
+        contents,
+        {
+          maxOutputTokens: 24576,
           systemInstruction:
             'You are an expert OCR and MCQ parser for Bangladeshi job exam question papers (BCS, Primary, NTRCA, Bank, Govt) supporting Bengali, English, and Mathematics. Return strictly valid JSON matching the schema.',
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
-            properties: schemaProps,
+            properties: {
+              examName: { type: Type.STRING },
+              durationMinutes: { type: Type.NUMBER },
+              negativeMark: { type: Type.NUMBER },
+              questions: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    question: { type: Type.STRING },
+                    A: { type: Type.STRING },
+                    B: { type: Type.STRING },
+                    C: { type: Type.STRING },
+                    D: { type: Type.STRING },
+                    correctAnswer: { type: Type.STRING },
+                    explanation: { type: Type.STRING },
+                  },
+                  required: ['question', 'A', 'B', 'C', 'D', 'correctAnswer'],
+                },
+              },
+            },
             required: ['questions'],
           },
         },
-      });
+        true,
+        true
+      );
 
       const outText = (response.text ?? '{}').trim();
-      const parsed = JSON.parse(outText);
+      const parsed = parseAiMcqJsonSafe(outText);
+      const questionsList = Array.isArray(parsed?.questions) ? parsed.questions : [];
+      const synthesizedText =
+        preprocessedTextInput ||
+        questionsList
+          .map((q, idx) => {
+            const ans = String(q.correctAnswer || 'A').trim();
+            const exp = String(q.explanation || '').trim();
+            return `${idx + 1}. ${String(q.question || '').trim()}\nক) ${String(q.A || '-').trim()}\nখ) ${String(q.B || '-').trim()}\nগ) ${String(q.C || '-').trim()}\nঘ) ${String(q.D || '-').trim()}\nউত্তর: ${ans}${exp ? `\nব্যাখ্যা: ${exp}` : ''}`;
+          })
+          .join('\n\n');
+
       res.json({
         examName: String(parsed?.examName || examNameHint || 'চাকরি পরীক্ষার প্রশ্নপত্র'),
         durationMinutes: Number(parsed?.durationMinutes) || 60,
         negativeMark: Number(parsed?.negativeMark ?? 0.25),
-        rawText: String(parsed?.rawText || rawTextInput || ''),
-        questions: Array.isArray(parsed?.questions) ? parsed.questions : [],
+        rawText: synthesizedText,
+        questions: questionsList,
+        preprocessingStats: preResult?.stats,
+        modelUsed,
+        durationMs,
       });
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'AI PDF extraction failed.';
-      console.error('Gemini PDF Extract Error:', msg);
+      const msg = formatGeminiErrorMsg(err);
+      console.error('Gemini PDF Extract Error:', err instanceof Error ? err.message : msg);
       res.status(502).json({ error: msg });
     }
   });

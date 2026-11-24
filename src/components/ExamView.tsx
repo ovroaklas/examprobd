@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Flag, Lightbulb } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import type { Exam, ExamAttempt, OptionKey, Question } from '../types';
@@ -34,6 +34,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
   const [confirmExit, setConfirmExit] = useState(false);
   const [lastAttempt, setLastAttempt] = useState<ExamAttempt | null>(null);
   const [resultExp, setResultExp] = useState<Record<string, boolean>>({});
+  const submittingRef = useRef(false);
 
   // Sync if opened directly from Home / SegmentDetail
   useEffect(() => {
@@ -45,7 +46,8 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
   }, [selectedExamForStart, setSelectedExamForStart]);
 
   const handleSubmit = async (autoExpired = false) => {
-    if (!activeExam || phase !== 'active') return;
+    if (!activeExam || phase !== 'active' || submittingRef.current) return;
+    submittingRef.current = true;
     let c = 0,
       w = 0,
       u = 0;
@@ -129,6 +131,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
     setFlags({});
     setResultExp({});
     setConfirmExit(false);
+    submittingRef.current = false;
     setExamSessionKey(`${activeExam.id}-${Date.now()}`);
     setPhase('active');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -228,9 +231,15 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
 
             <div className="flex items-center gap-2.5">
               <ExamCountdownTimer
-                durationSeconds={Math.max(60, activeExam.durationMinutes * 60)}
+                durationSeconds={Math.max(10, Math.round(Number(activeExam.durationMinutes || 1) * 60))}
                 sessionKey={examSessionKey}
                 active={phase === 'active'}
+                onWarning={() =>
+                  showToast(
+                    bn('সতর্কতা: পরীক্ষার মাত্র ১ মিনিট বাকি আছে!', 'Warning: Only 1 minute remaining!'),
+                    'info'
+                  )
+                }
                 onExpire={() => handleSubmit(true)}
                 bn={bn}
               />

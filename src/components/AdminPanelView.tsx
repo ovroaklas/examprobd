@@ -10,8 +10,10 @@ import {
   Edit3,
   Eraser,
   ExternalLink,
+  FileSearch,
   FileText,
   Lightbulb,
+  Loader2,
   LogOut,
   Plus,
   Search,
@@ -24,29 +26,36 @@ import {
 import { useApp } from '../context/AppContext';
 import { AUTHORIZED_ADMIN_EMAIL } from '../lib/firebase';
 import type {
+  AiBatchDiagnostic,
   BulkPaper,
   DraftQuestion,
   Exam,
+  ExtractionDiagnosticTrace,
   OptionKey,
   PaperMeta,
   PdfColMode,
   PdfEngineMode,
   PdfOcrLang,
+  PdfPageDiagnostic,
   Question,
 } from '../types';
 import {
   buildAutoExplanation,
   detectExamMetadata,
+  evaluateExtractionQuality,
   extractTextFromUploadedFile,
+  isLowQualityMcqExtraction,
   isPlaceholderExplanation,
   makeGoogleVerifyUrl,
-  parseMcqsLocally,
+  parseMcqsLocallyWithDiagnostics,
   parseNumericValue,
   parseTotalMarks,
+  preprocessPdfTextForAi,
   requestAiExplanationsBatch,
   requestAiExtractMcqs,
   splitBulkPapers,
 } from '../utils/pdfExtractor';
+import { PdfDiagnosticPanel } from './PdfDiagnosticPanel';
 
 export const AdminPanelView: React.FC = () => {
   const {
@@ -70,8 +79,9 @@ export const AdminPanelView: React.FC = () => {
     showToast,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'create' | 'edit'>('create');
+  const [activeTab, setActiveTab] = useState<'create' | 'edit' | 'diagnostics'>('create');
   const [createMode, setCreateMode] = useState<'single' | 'bulk'>('single');
+  const [lastDiagnostic, setLastDiagnostic] = useState<ExtractionDiagnosticTrace | null>(null);
 
   // Shared PDF/OCR engine settings
   const [pdfEngineMode, setPdfEngineMode] = useState<PdfEngineMode>('auto');
@@ -93,6 +103,8 @@ export const AdminPanelView: React.FC = () => {
   });
   const [singleIncludeExp, setSingleIncludeExp] = useState(false);
   const [appendPasteDrafts, setAppendPasteDrafts] = useState(false);
+  const [singleUploadedFile, setSingleUploadedFile] = useState<File | null>(null);
+  const [singleDragging, setSingleDragging] = useState(false);
   const [singleAiLoading, setSingleAiLoading] = useState(false);
   const [verifyModalOpen, setVerifyModalOpen] = useState(false);
   const [verifyStatus, setVerifyStatus] = useState<'live' | 'practice' | 'upcoming'>('live');
@@ -101,9 +113,12 @@ export const AdminPanelView: React.FC = () => {
   // Bulk Converter State
   const [bulkRawText, setBulkRawText] = useState('');
   const [bulkFallbackTitle, setBulkFallbackTitle] = useState('');
+  const [bulkUploadedFile, setBulkUploadedFile] = useState<File | null>(null);
+  const [bulkDragging, setBulkDragging] = useState(false);
   const [bulkPapers, setBulkPapers] = useState<BulkPaper[]>([]);
   const [bulkAiLoading, setBulkAiLoading] = useState(false);
   const [publishingBulk, setPublishingBulk] = useState(false);
+  const [uploadingTarget, setUploadingTarget] = useState<'single' | 'bulk' | null>(null);
 
   // Edit Existing Papers State
   const [editSegFilter, setEditSegFilter] = useState('all');
@@ -237,92 +252,236 @@ export const AdminPanelView: React.FC = () => {
     );
   }
 
+  const formatUploadSize = (bytes: number) => {
+    if (!bytes) return '0 KB';
+    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  };
+
   // --- Handlers: Single Converter ---
-  const handleSingleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const processSingleUploadedFile = async (file: File) => {
+    if (file.size === 0) {
+      showToast(bn('নির্বাচিত ফাইলটি খালি (0 KB)। অনুগ্রহ করে সঠিক PDF/ফাইল বেছে নিন।', 'Selected file is empty (0 KB).'), 'error');
+      return;
+    }
+    setSingleUploadedFile(file);
+    setUploadingTarget('single');
     const cleanTitle = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
     const targetTitle = singleSourceName.trim() || cleanTitle;
     if (!singleSourceName) setSingleSourceName(cleanTitle);
+    showToast(
+      bn(
+        `ফাইল সংযুক্ত হয়েছে: ${file.name} (${formatUploadSize(file.size)}) — পড়া ও কনভার্ট চলছে...`,
+        `File attached: ${file.name} — extracting...`
+      ),
+      'info'
+    );
     setExtractProgress(bn('PDF/ফাইল বিশ্লেষণ ও কনভার্ট হচ্ছে...', 'Reading & converting file...'));
 
+    const t0 = Date.now();
     let txt = '';
+    let rawConcat = '';
+    let pageDiags: PdfPageDiagnostic[] = [];
+    let metaInfo = { pageCount: 1, unreadablePages: 0 };
+    let readErrMsg = '';
+    const aiBatches: AiBatchDiagnostic[] = [];
     try {
-      txt = await extractTextFromUploadedFile(file, {
-        pdfEngineMode,
-        pdfOcrLang,
-        pdfColMode,
-        onProgress: setExtractProgress,
-      });
-    } catch (readErr) {
-      console.warn('Local PDF extractor warning, trying AI rescue:', readErr);
-    }
+      try {
+        txt = await extractTextFromUploadedFile(file, {
+          pdfEngineMode,
+          pdfOcrLang,
+          pdfColMode,
+          onProgress: setExtractProgress,
+          onMeta: (info) => {
+            metaInfo = info;
+          },
+          onPageDiagnostics: (pgs, rawAll) => {
+            pageDiags = pgs;
+            rawConcat = rawAll;
+          },
+        });
+      } catch (readErr) {
+        readErrMsg = readErr instanceof Error ? readErr.message : 'PDF reading error';
+        console.warn('Local PDF extractor warning, trying AI rescue:', readErr);
+      }
 
-    if (txt) {
-      setSingleRawText(txt);
-    }
+      if (txt) {
+        setSingleRawText(txt);
+      }
 
-    const localMetaPre = detectExamMetadata(txt, targetTitle, 0, segments);
-    const localParsed = txt ? parseMcqsLocally(txt, localMetaPre.examName) : [];
-
-    if (localParsed.length > 0) {
-      const finalMeta = detectExamMetadata(txt, localMetaPre.examName, localParsed.length, segments);
-      const withExpCount = localParsed.filter((d) => Boolean((d.explanation || '').trim())).length;
-      setSingleMeta(finalMeta);
-      setSingleDrafts(localParsed);
-      if (withExpCount > 0) setSingleIncludeExp(true);
-      setExtractProgress('');
-      showToast(
-        withExpCount > 0
-          ? bn(
-              `${localParsed.length} টি প্রশ্ন PDF থেকে কনভার্ট হয়েছে (${withExpCount} টিতে ব্যাখ্যা যুক্ত)!`,
-              `${localParsed.length} MCQs converted (${withExpCount} with explanations)!`
-            )
-          : bn(`${localParsed.length} টি প্রশ্ন PDF থেকে স্বয়ংক্রিয়ভাবে কনভার্ট হয়েছে!`, `${localParsed.length} MCQs converted automatically!`),
-        'success'
+      const localMetaPre = detectExamMetadata(txt, targetTitle, 0, segments);
+      const localDiag = txt
+        ? parseMcqsLocallyWithDiagnostics(txt, localMetaPre.examName)
+        : {
+            drafts: [] as DraftQuestion[],
+            normalizedText: '',
+            answerKeyMap: {} as Record<string, OptionKey>,
+            chunks: [],
+            preprocessingStats: preprocessPdfTextForAi('').stats,
+          };
+      const localParsed = localDiag.drafts;
+      const quality = evaluateExtractionQuality(
+        localParsed,
+        txt,
+        metaInfo.pageCount,
+        metaInfo.unreadablePages
       );
-      e.target.value = '';
-      return;
-    }
+      const shouldTryAi = pdfEngineMode !== 'text' && quality.isLowQuality;
 
-    // Automatic AI fallback if PDF is scanned / image-based / complex layout / custom Bengali encoding
-    try {
-      setExtractProgress(bn('AI দিয়ে স্মার্ট PDF কনভার্সন চলছে...', 'Running Gemini AI PDF extraction...'));
-      const canSendBinaryToAi =
-        (/\.pdf$/i.test(file.name) || file.type === 'application/pdf' || file.type?.startsWith('image/')) &&
-        file.size <= 16 * 1024 * 1024;
-      const aiRes = await requestAiExtractMcqs({
-        file: canSendBinaryToAi ? file : undefined,
-        text: !canSendBinaryToAi && txt.trim().length >= 20 ? txt : undefined,
-        examName: targetTitle,
-        segments,
-        onProgress: setExtractProgress,
-      });
-      if (aiRes.rawText) setSingleRawText(aiRes.rawText);
-      if (aiRes.drafts.length > 0) {
-        setSingleDrafts(aiRes.drafts);
-        setSingleMeta(aiRes.meta);
-        if (!singleSourceName) setSingleSourceName(aiRes.meta.examName);
-        setExtractProgress('');
+      if (localParsed.length > 0 && !shouldTryAi) {
+        const finalMeta = detectExamMetadata(txt, localMetaPre.examName, localParsed.length, segments);
+        const withExpCount = localParsed.filter((d) => Boolean((d.explanation || '').trim())).length;
+        setSingleMeta(finalMeta);
+        setSingleDrafts(localParsed);
+        if (withExpCount > 0) setSingleIncludeExp(true);
+        setLastDiagnostic({
+          id: `diag-${Date.now()}`,
+          timestamp: new Date().toLocaleTimeString(),
+          sourceMode: 'single_upload',
+          fileName: file.name,
+          fileSizeBytes: file.size,
+          mimeType: file.type || 'application/pdf',
+          engineMode: pdfEngineMode,
+          colMode: pdfColMode,
+          ocrLang: pdfOcrLang,
+          executionPath: 'লোকাল PDF পার্সার',
+          durationMs: Date.now() - t0,
+          rawInputText: rawConcat || txt,
+          normalizedInputText: localDiag.normalizedText,
+          preprocessingStats: localDiag.preprocessingStats,
+          pages: pageDiags,
+          answerKeyMap: localDiag.answerKeyMap,
+          chunks: localDiag.chunks,
+          aiBatches,
+          qualityCheck: quality,
+          finalDrafts: localParsed,
+          error: readErrMsg || undefined,
+        });
         showToast(
-          bn(`AI দিয়ে ${aiRes.drafts.length} টি প্রশ্ন কনভার্ট হয়েছে!`, `AI converted ${aiRes.drafts.length} MCQs!`),
+          withExpCount > 0
+            ? bn(
+                `${localParsed.length} টি প্রশ্ন PDF থেকে কনভার্ট হয়েছে (${withExpCount} টিতে ব্যাখ্যা যুক্ত)!`,
+                `${localParsed.length} MCQs converted (${withExpCount} with explanations)!`
+              )
+            : bn(`${localParsed.length} টি প্রশ্ন PDF থেকে স্বয়ংক্রিয়ভাবে কনভার্ট হয়েছে!`, `${localParsed.length} MCQs converted automatically!`),
           'success'
         );
-      } else {
-        setExtractProgress('');
-        showToast(
-          bn('ফাইলটি পড়া হয়েছে, কিন্তু কোনো MCQ ফরম্যাট পাওয়া যায়নি। টেক্সট বক্স যাচাই করুন।', 'File read, but no MCQs detected.'),
-          'error'
-        );
+        return;
       }
-    } catch (aiErr) {
-      setExtractProgress('');
-      showToast(
-        aiErr instanceof Error ? aiErr.message : bn('PDF কনভার্ট করতে সমস্যা হয়েছে।', 'Failed to convert PDF.'),
-        'error'
-      );
+
+      // Automatic AI fallback if PDF is scanned / image-based / complex layout / custom Bengali encoding
+      try {
+        setExtractProgress(bn('AI দিয়ে স্মার্ট PDF কনভার্সন চলছে...', 'Running Gemini AI PDF extraction...'));
+        const isPdfOrImg =
+          /\.pdf$/i.test(file.name) || file.type === 'application/pdf' || file.type?.startsWith('image/');
+        const hasReadableExtractedText =
+          txt.trim().length >= 120 && metaInfo.unreadablePages === 0 && !/[\uFFFD\uE000-\uF8FF]/.test(txt);
+        const sendPreprocessedTextToAi = hasReadableExtractedText || (!isPdfOrImg && txt.trim().length >= 20);
+        const aiRes = await requestAiExtractMcqs({
+          file: !sendPreprocessedTextToAi && isPdfOrImg ? file : undefined,
+          text: sendPreprocessedTextToAi ? txt : undefined,
+          examName: targetTitle,
+          segments,
+          onProgress: setExtractProgress,
+          onDiagnostic: (b) => aiBatches.push(b),
+        });
+        if (aiRes.rawText) setSingleRawText(aiRes.rawText);
+        const chosenDrafts = aiRes.drafts.length >= localParsed.length && aiRes.drafts.length > 0 ? aiRes.drafts : localParsed;
+        setLastDiagnostic({
+          id: `diag-${Date.now()}`,
+          timestamp: new Date().toLocaleTimeString(),
+          sourceMode: 'single_upload',
+          fileName: file.name,
+          fileSizeBytes: file.size,
+          mimeType: file.type || 'application/pdf',
+          engineMode: pdfEngineMode,
+          colMode: pdfColMode,
+          ocrLang: pdfOcrLang,
+          executionPath: aiBatches.some((b) => b.mode === 'page_images')
+            ? 'লোকাল দুর্বল -> AI ৩-পৃষ্ঠা JPEG ব্যাচ'
+            : sendPreprocessedTextToAi
+              ? 'প্রি-প্রসেসড টেক্সট -> AI এক্সট্র্যাক্ট'
+              : 'লোকাল দুর্বল -> AI ডাইরেক্ট এক্সট্র্যাক্ট',
+          durationMs: Date.now() - t0,
+          rawInputText: rawConcat || txt,
+          normalizedInputText: aiRes.rawText || localDiag.normalizedText,
+          preprocessingStats: localDiag.preprocessingStats,
+          pages: pageDiags,
+          answerKeyMap: localDiag.answerKeyMap,
+          chunks: localDiag.chunks,
+          aiBatches,
+          qualityCheck: quality,
+          finalDrafts: chosenDrafts,
+          error: readErrMsg || undefined,
+        });
+        if (aiRes.drafts.length >= localParsed.length && aiRes.drafts.length > 0) {
+          setSingleDrafts(aiRes.drafts);
+          setSingleMeta(aiRes.meta);
+          if (!singleSourceName) setSingleSourceName(aiRes.meta.examName);
+          const withExpCount = aiRes.drafts.filter((d) => Boolean((d.explanation || '').trim())).length;
+          if (withExpCount > 0) setSingleIncludeExp(true);
+          showToast(
+            bn(`AI দিয়ে ${aiRes.drafts.length} টি প্রশ্ন কনভার্ট হয়েছে!`, `AI converted ${aiRes.drafts.length} MCQs!`),
+            'success'
+          );
+        } else if (localParsed.length > 0) {
+          const finalMeta = detectExamMetadata(txt, localMetaPre.examName, localParsed.length, segments);
+          setSingleMeta(finalMeta);
+          setSingleDrafts(localParsed);
+          showToast(bn(`${localParsed.length} টি প্রশ্ন PDF থেকে কনভার্ট হয়েছে!`, `${localParsed.length} MCQs converted!`), 'success');
+        } else {
+          showToast(
+            bn('ফাইলটি সংযুক্ত ও পড়া হয়েছে, কিন্তু কোনো MCQ ফরম্যাট পাওয়া যায়নি। ডায়াগনস্টিক ট্যাবে বিস্তারিত দেখুন।', 'File read, but no MCQs detected.'),
+            'error'
+          );
+        }
+      } catch (aiErr) {
+        const errMsg = aiErr instanceof Error ? aiErr.message : bn('PDF কনভার্ট করতে সমস্যা হয়েছে।', 'Failed to convert PDF.');
+        setLastDiagnostic({
+          id: `diag-${Date.now()}`,
+          timestamp: new Date().toLocaleTimeString(),
+          sourceMode: 'single_upload',
+          fileName: file.name,
+          fileSizeBytes: file.size,
+          mimeType: file.type || 'application/pdf',
+          engineMode: pdfEngineMode,
+          colMode: pdfColMode,
+          ocrLang: pdfOcrLang,
+          executionPath: 'লোকাল -> AI ব্যর্থ',
+          durationMs: Date.now() - t0,
+          rawInputText: rawConcat || txt,
+          normalizedInputText: localDiag.normalizedText,
+          pages: pageDiags,
+          answerKeyMap: localDiag.answerKeyMap,
+          chunks: localDiag.chunks,
+          aiBatches,
+          qualityCheck: quality,
+          finalDrafts: localParsed,
+          error: errMsg,
+        });
+        if (localParsed.length > 0) {
+          const finalMeta = detectExamMetadata(txt, localMetaPre.examName, localParsed.length, segments);
+          setSingleMeta(finalMeta);
+          setSingleDrafts(localParsed);
+          showToast(bn(`${localParsed.length} টি প্রশ্ন PDF থেকে কনভার্ট হয়েছে!`, `${localParsed.length} MCQs converted!`), 'success');
+        } else {
+          showToast(errMsg, 'error');
+        }
+      }
     } finally {
-      e.target.value = '';
+      setUploadingTarget((prev) => (prev === 'single' ? null : prev));
+      setExtractProgress('');
+    }
+  };
+
+  const handleSingleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
+    if (!file) return;
+    try {
+      await processSingleUploadedFile(file);
+    } finally {
+      inputEl.value = '';
     }
   };
 
@@ -389,13 +548,42 @@ a) 48  b) 58  c) 79  d) 100
   };
 
   const handleExtractSingleMcqs = async () => {
-    if (!singleRawText.trim()) {
+    if (!singleRawText.trim() && !singleUploadedFile) {
       showToast(bn('আগে টেক্সট পেস্ট করুন অথবা PDF আপলোড করুন।', 'Paste text or upload a PDF first.'), 'error');
       return;
     }
+    if (!singleRawText.trim() && singleUploadedFile) {
+      await processSingleUploadedFile(singleUploadedFile);
+      return;
+    }
+    const t0 = Date.now();
     const metaPre = detectExamMetadata(singleRawText, singleSourceName, 0, segments);
-    const parsed = parseMcqsLocally(singleRawText, metaPre.examName);
+    const diagRes = parseMcqsLocallyWithDiagnostics(singleRawText, metaPre.examName);
+    const parsed = diagRes.drafts;
+    const quality = evaluateExtractionQuality(parsed, diagRes.normalizedText, 1, 0);
     if (parsed.length > 0) {
+      setLastDiagnostic({
+        id: `diag-${Date.now()}`,
+        timestamp: new Date().toLocaleTimeString(),
+        sourceMode: 'single_paste',
+        fileName: singleUploadedFile?.name,
+        fileSizeBytes: singleUploadedFile?.size,
+        mimeType: singleUploadedFile?.type || 'text/plain',
+        engineMode: pdfEngineMode,
+        colMode: pdfColMode,
+        ocrLang: pdfOcrLang,
+        executionPath: 'পেস্ট টেক্সট -> লোকাল পার্সার',
+        durationMs: Date.now() - t0,
+        rawInputText: singleRawText,
+        normalizedInputText: diagRes.normalizedText,
+        preprocessingStats: diagRes.preprocessingStats,
+        pages: [],
+        answerKeyMap: diagRes.answerKeyMap,
+        chunks: diagRes.chunks,
+        aiBatches: [],
+        qualityCheck: quality,
+        finalDrafts: parsed,
+      });
       const meta = detectExamMetadata(singleRawText, metaPre.examName, parsed.length, segments);
       applyExtractedDrafts(parsed, meta, false);
       return;
@@ -405,17 +593,66 @@ a) 48  b) 58  c) 79  d) 100
   };
 
   const handleAiSmartExtractSingle = async () => {
-    if (!singleRawText.trim()) {
+    const canUseFile =
+      Boolean(singleUploadedFile) &&
+      (/\.pdf$/i.test(singleUploadedFile!.name) ||
+        singleUploadedFile!.type === 'application/pdf' ||
+        singleUploadedFile!.type?.startsWith('image/'));
+
+    if (!singleRawText.trim() && !canUseFile) {
       showToast(bn('আগে টেক্সট পেস্ট করুন অথবা PDF আপলোড করুন।', 'Paste text or upload a PDF first.'), 'error');
       return;
     }
     setExtractProgress(bn('AI দিয়ে স্মার্ট প্রশ্ন এক্সট্র্যাক্ট হচ্ছে...', 'Extracting MCQs with Gemini AI...'));
+    const t0 = Date.now();
+    const aiBatches: AiBatchDiagnostic[] = [];
+    const localDiag = singleRawText.trim()
+      ? parseMcqsLocallyWithDiagnostics(singleRawText, singleSourceName || 'AI Smart Extract')
+      : {
+          drafts: [],
+          normalizedText: '',
+          answerKeyMap: {} as Record<string, OptionKey>,
+          chunks: [],
+          preprocessingStats: preprocessPdfTextForAi('').stats,
+        };
+    const quality = evaluateExtractionQuality(localDiag.drafts, localDiag.normalizedText, 1, 0);
+
     try {
+      const hasReadableBoxText =
+        singleRawText.trim().length >= 120 && !/[\uFFFD\uE000-\uF8FF]/.test(singleRawText);
+      const preferFile = canUseFile && !hasReadableBoxText;
       const aiRes = await requestAiExtractMcqs({
-        text: singleRawText,
+        file: preferFile ? singleUploadedFile! : undefined,
+        text: preferFile ? undefined : localDiag.normalizedText || singleRawText.trim() || undefined,
         examName: singleSourceName,
         segments,
         onProgress: setExtractProgress,
+        onDiagnostic: (b) => aiBatches.push(b),
+      });
+      if (aiRes.rawText && (!singleRawText.trim() || canUseFile)) {
+        setSingleRawText(aiRes.rawText);
+      }
+      setLastDiagnostic({
+        id: `diag-${Date.now()}`,
+        timestamp: new Date().toLocaleTimeString(),
+        sourceMode: canUseFile ? 'single_upload' : 'single_paste',
+        fileName: singleUploadedFile?.name,
+        fileSizeBytes: singleUploadedFile?.size,
+        mimeType: singleUploadedFile?.type || 'text/plain',
+        engineMode: pdfEngineMode,
+        colMode: pdfColMode,
+        ocrLang: pdfOcrLang,
+        executionPath: preferFile ? 'ম্যানুয়াল AI স্মার্ট কনভার্ট (ফাইল)' : 'প্রি-প্রসেসড টেক্সট -> AI স্মার্ট কনভার্ট',
+        durationMs: Date.now() - t0,
+        rawInputText: singleRawText,
+        normalizedInputText: aiRes.rawText || localDiag.normalizedText,
+        preprocessingStats: localDiag.preprocessingStats,
+        pages: [],
+        answerKeyMap: localDiag.answerKeyMap,
+        chunks: localDiag.chunks,
+        aiBatches,
+        qualityCheck: quality,
+        finalDrafts: aiRes.drafts,
       });
       if (aiRes.drafts.length > 0) {
         applyExtractedDrafts(aiRes.drafts, aiRes.meta, true);
@@ -423,7 +660,30 @@ a) 48  b) 58  c) 79  d) 100
         showToast(bn('কোনো MCQ পাওয়া যায়নি।', 'No MCQs found.'), 'error');
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'AI extraction failed', 'error');
+      const errMsg = err instanceof Error ? err.message : 'AI extraction failed';
+      setLastDiagnostic({
+        id: `diag-${Date.now()}`,
+        timestamp: new Date().toLocaleTimeString(),
+        sourceMode: canUseFile ? 'single_upload' : 'single_paste',
+        fileName: singleUploadedFile?.name,
+        fileSizeBytes: singleUploadedFile?.size,
+        mimeType: singleUploadedFile?.type || 'text/plain',
+        engineMode: pdfEngineMode,
+        colMode: pdfColMode,
+        ocrLang: pdfOcrLang,
+        executionPath: 'AI স্মার্ট কনভার্ট ব্যর্থ',
+        durationMs: Date.now() - t0,
+        rawInputText: singleRawText,
+        normalizedInputText: localDiag.normalizedText,
+        pages: [],
+        answerKeyMap: localDiag.answerKeyMap,
+        chunks: localDiag.chunks,
+        aiBatches,
+        qualityCheck: quality,
+        finalDrafts: [],
+        error: errMsg,
+      });
+      showToast(errMsg, 'error');
     } finally {
       setExtractProgress('');
     }
@@ -527,13 +787,14 @@ a) 48  b) 58  c) 79  d) 100
       const passingMarks = Math.max(1, Math.min(totalMarks, Math.round(totalMarks * 0.4)));
       const nowIso = new Date().toISOString();
 
+      const validSegId = segments.some((s) => s.id === singleMeta.segmentId) ? singleMeta.segmentId : 'seg-other';
       const finalQuestions: Question[] = validDrafts.map((d) => {
         const expText =
           (d.explanation || '').trim() ||
           (d.showExp ? d.autoExplanation || buildAutoExplanation(d, examTitle) : '');
         return {
           id: d.id,
-          segmentId: singleMeta.segmentId,
+          segmentId: validSegId,
           question: d.question.trim(),
           options: {
             A: d.options.A.trim() || '-',
@@ -550,36 +811,50 @@ a) 48  b) 58  c) 79  d) 100
           googleSearchUrl: d.googleSearchUrl || makeGoogleVerifyUrl(d.question, d.options),
           createdAt: nowIso,
           publicationStatus: 'published',
-          isPreviousYear: singleMeta.segmentId === 'seg-previous',
+          isPreviousYear: validSegId === 'seg-previous',
         };
       });
 
-      const newExam: Exam = {
-        id: `exam-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-        titleBn: examTitle,
-        titleEn: examTitle,
-        segmentId: singleMeta.segmentId,
-        questionIds: finalQuestions.map((q) => q.id),
-        totalQuestions: finalQuestions.length,
-        totalMarks,
-        marksDistribution: singleMeta.marksDistribution,
-        durationMinutes: Math.max(1, Number(singleMeta.durationMinutes) || 60),
-        negativeMarkPerWrong: Math.max(0, Number(singleMeta.negativeMark) || 0),
-        passingMarks,
-        randomQuestionOrder: false,
-        randomOptionOrder: false,
-        maxAttempts: 10,
-        instructionsBn: `মোট প্রশ্ন: ${finalQuestions.length}টি। সময়: ${singleMeta.durationMinutes} মিনিট। নেগেটিভ মার্ক: ${singleMeta.negativeMark}।`,
-        instructionsEn: `Total questions: ${finalQuestions.length}. Duration: ${singleMeta.durationMinutes} min. Negative mark: ${singleMeta.negativeMark}.`,
-        status: verifyStatus,
-        featured: true,
-      };
-
-      const ok = await publishQuestionsAndExam(finalQuestions, newExam);
-      if (ok) {
+      const baseExamId = `exam-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      let allPublishedOk = true;
+      for (let start = 0; start < finalQuestions.length; start += 500) {
+        const qChunk = finalQuestions.slice(start, start + 500);
+        const partIdx = Math.floor(start / 500) + 1;
+        const partTitle = finalQuestions.length > 500 ? `${examTitle} (অংশ ${partIdx})` : examTitle;
+        const chunkMarks =
+          finalQuestions.length > 500 ? qChunk.length : Math.min(1000, totalMarks);
+        const chunkPass = Math.max(1, Math.min(chunkMarks, Math.round(chunkMarks * 0.4)));
+        const newExam: Exam = {
+          id: partIdx === 1 ? baseExamId : `${baseExamId}-p${partIdx}`,
+          titleBn: partTitle,
+          titleEn: partTitle,
+          segmentId: validSegId,
+          questionIds: qChunk.map((q) => q.id),
+          totalQuestions: qChunk.length,
+          totalMarks: chunkMarks,
+          marksDistribution: finalQuestions.length > 500 ? `মোট নম্বর: ${chunkMarks}` : singleMeta.marksDistribution,
+          durationMinutes: Math.max(1, Math.min(600, Number(singleMeta.durationMinutes) || 60)),
+          negativeMarkPerWrong: Math.max(0, Math.min(10, Number(singleMeta.negativeMark) || 0)),
+          passingMarks: chunkPass,
+          randomQuestionOrder: false,
+          randomOptionOrder: false,
+          maxAttempts: 10,
+          instructionsBn: `মোট প্রশ্ন: ${qChunk.length}টি। সময়: ${singleMeta.durationMinutes} মিনিট। নেগেটিভ মার্ক: ${singleMeta.negativeMark}।`,
+          instructionsEn: `Total questions: ${qChunk.length}. Duration: ${singleMeta.durationMinutes} min. Negative mark: ${singleMeta.negativeMark}.`,
+          status: verifyStatus,
+          featured: true,
+        };
+        const ok = await publishQuestionsAndExam(qChunk, newExam);
+        if (!ok) {
+          allPublishedOk = false;
+          break;
+        }
+      }
+      if (allPublishedOk) {
         setVerifyModalOpen(false);
         setSingleDrafts([]);
         setSingleRawText('');
+        setSingleUploadedFile(null);
         showToast(bn(`${finalQuestions.length}টি প্রশ্ন ও পরীক্ষা ক্লাউডে প্রকাশিত হয়েছে!`, 'Published to Firebase!'), 'success');
       }
     } finally {
@@ -588,87 +863,366 @@ a) 48  b) 58  c) 79  d) 100
   };
 
   // --- Handlers: Bulk Converter ---
-  const handleBulkFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const processBulkUploadedFile = async (file: File) => {
+    if (file.size === 0) {
+      showToast(bn('নির্বাচিত ফাইলটি খালি (0 KB)। অনুগ্রহ করে সঠিক PDF/ফাইল বেছে নিন।', 'Selected file is empty (0 KB).'), 'error');
+      return;
+    }
+    setBulkUploadedFile(file);
+    setUploadingTarget('bulk');
     const cleanTitle = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
     const targetTitle = bulkFallbackTitle.trim() || cleanTitle;
     if (!bulkFallbackTitle) setBulkFallbackTitle(cleanTitle);
+    showToast(
+      bn(
+        `বাল্ক ফাইল সংযুক্ত হয়েছে: ${file.name} (${formatUploadSize(file.size)}) — কনভার্ট চলছে...`,
+        `Bulk file attached: ${file.name} — extracting...`
+      ),
+      'info'
+    );
     setExtractProgress(bn('বাল্ক PDF প্রসেস ও কনভার্ট হচ্ছে...', 'Reading & splitting bulk PDF...'));
 
+    const t0 = Date.now();
     let txt = '';
+    let rawConcat = '';
+    let pageDiags: PdfPageDiagnostic[] = [];
+    let metaInfo = { pageCount: 1, unreadablePages: 0 };
+    let readErrMsg = '';
+    const aiBatches: AiBatchDiagnostic[] = [];
     try {
-      txt = await extractTextFromUploadedFile(file, {
-        pdfEngineMode,
-        pdfOcrLang,
-        pdfColMode,
-        onProgress: setExtractProgress,
-      });
-    } catch (err) {
-      console.warn('Bulk local PDF warning, trying AI rescue:', err);
-    }
+      try {
+        txt = await extractTextFromUploadedFile(file, {
+          pdfEngineMode,
+          pdfOcrLang,
+          pdfColMode,
+          onProgress: setExtractProgress,
+          onMeta: (info) => {
+            metaInfo = info;
+          },
+          onPageDiagnostics: (pgs, rawAll) => {
+            pageDiags = pgs;
+            rawConcat = rawAll;
+          },
+        });
+      } catch (err) {
+        readErrMsg = err instanceof Error ? err.message : 'Bulk PDF reading warning';
+        console.warn('Bulk local PDF warning, trying AI rescue:', err);
+      }
 
-    if (txt) setBulkRawText(txt);
+      if (txt) setBulkRawText(txt);
 
-    const papers = txt ? splitBulkPapers(txt, targetTitle, segments) : [];
-    if (papers.length > 0) {
-      setBulkPapers(papers);
+      const localDiag = txt
+        ? parseMcqsLocallyWithDiagnostics(txt, targetTitle)
+        : {
+            drafts: [],
+            normalizedText: '',
+            answerKeyMap: {} as Record<string, OptionKey>,
+            chunks: [],
+            preprocessingStats: preprocessPdfTextForAi('').stats,
+          };
+      const papers = txt ? splitBulkPapers(txt, targetTitle, segments) : [];
+      const totalLocalBulkQs = papers.flatMap((p) => p.questions);
+      const quality = evaluateExtractionQuality(
+        totalLocalBulkQs,
+        txt,
+        metaInfo.pageCount,
+        metaInfo.unreadablePages
+      );
+      const shouldTryAi = pdfEngineMode !== 'text' && (papers.length === 0 || quality.isLowQuality);
+
+      if (papers.length > 0 && !shouldTryAi) {
+        setBulkPapers(papers);
+        setLastDiagnostic({
+          id: `diag-${Date.now()}`,
+          timestamp: new Date().toLocaleTimeString(),
+          sourceMode: 'bulk_upload',
+          fileName: file.name,
+          fileSizeBytes: file.size,
+          mimeType: file.type || 'application/pdf',
+          engineMode: pdfEngineMode,
+          colMode: pdfColMode,
+          ocrLang: pdfOcrLang,
+          executionPath: `বাল্ক লোকাল পার্সার (${papers.length} সেট)`,
+          durationMs: Date.now() - t0,
+          rawInputText: rawConcat || txt,
+          normalizedInputText: localDiag.normalizedText,
+          preprocessingStats: localDiag.preprocessingStats,
+          pages: pageDiags,
+          answerKeyMap: localDiag.answerKeyMap,
+          chunks: localDiag.chunks,
+          aiBatches,
+          qualityCheck: quality,
+          finalDrafts: totalLocalBulkQs,
+          error: readErrMsg || undefined,
+        });
+        showToast(bn(`${papers.length} টি প্রশ্নপত্র স্বয়ংক্রিয়ভাবে কনভার্ট হয়েছে!`, `${papers.length} papers converted!`), 'success');
+        return;
+      }
+
+      try {
+        setExtractProgress(bn('AI দিয়ে বাল্ক PDF কনভার্সন চলছে...', 'Running AI PDF extraction...'));
+        const isPdfOrImg =
+          /\.pdf$/i.test(file.name) || file.type === 'application/pdf' || file.type?.startsWith('image/');
+        const hasReadableExtractedText =
+          txt.trim().length >= 120 && metaInfo.unreadablePages === 0 && !/[\uFFFD\uE000-\uF8FF]/.test(txt);
+        const sendPreprocessedTextToAi = hasReadableExtractedText || (!isPdfOrImg && txt.trim().length >= 20);
+        const aiRes = await requestAiExtractMcqs({
+          file: !sendPreprocessedTextToAi && isPdfOrImg ? file : undefined,
+          text: sendPreprocessedTextToAi ? txt : undefined,
+          examName: targetTitle,
+          segments,
+          onProgress: setExtractProgress,
+          onDiagnostic: (b) => aiBatches.push(b),
+        });
+        if (aiRes.rawText) setBulkRawText(aiRes.rawText);
+        const chosenDrafts = aiRes.drafts.length > 0 ? aiRes.drafts : totalLocalBulkQs;
+        setLastDiagnostic({
+          id: `diag-${Date.now()}`,
+          timestamp: new Date().toLocaleTimeString(),
+          sourceMode: 'bulk_upload',
+          fileName: file.name,
+          fileSizeBytes: file.size,
+          mimeType: file.type || 'application/pdf',
+          engineMode: pdfEngineMode,
+          colMode: pdfColMode,
+          ocrLang: pdfOcrLang,
+          executionPath: sendPreprocessedTextToAi ? 'প্রি-প্রসেসড টেক্সট -> বাল্ক AI' : 'বাল্ক লোকাল দুর্বল -> AI এক্সট্র্যাক্ট',
+          durationMs: Date.now() - t0,
+          rawInputText: rawConcat || txt,
+          normalizedInputText: aiRes.rawText || localDiag.normalizedText,
+          preprocessingStats: localDiag.preprocessingStats,
+          pages: pageDiags,
+          answerKeyMap: localDiag.answerKeyMap,
+          chunks: localDiag.chunks,
+          aiBatches,
+          qualityCheck: quality,
+          finalDrafts: chosenDrafts,
+          error: readErrMsg || undefined,
+        });
+        if (aiRes.drafts.length > 0) {
+          const splitFromAi = aiRes.rawText ? splitBulkPapers(aiRes.rawText, targetTitle, segments) : [];
+          if (splitFromAi.length >= 2) {
+            setBulkPapers(splitFromAi);
+            showToast(bn(`AI দিয়ে ${splitFromAi.length} টি প্রশ্নপত্র আলাদা হয়েছে!`, `AI extracted ${splitFromAi.length} papers!`), 'success');
+          } else {
+            setBulkPapers([
+              {
+                id: `bp-ai-${Date.now()}`,
+                ...aiRes.meta,
+                questions: aiRes.drafts,
+                includeExp: aiRes.drafts.some((q) => Boolean((q.explanation || '').trim())),
+                published: false,
+                expanded: false,
+              },
+            ]);
+            showToast(bn(`AI দিয়ে ${aiRes.drafts.length} টি প্রশ্নসহ প্রশ্নপত্র তৈরি হয়েছে!`, `AI converted ${aiRes.drafts.length} MCQs!`), 'success');
+          }
+        } else if (papers.length > 0) {
+          setBulkPapers(papers);
+          showToast(bn(`${papers.length} টি প্রশ্নপত্র কনভার্ট হয়েছে!`, `${papers.length} papers converted!`), 'success');
+        } else {
+          showToast(bn('ফাইলটি সংযুক্ত হয়েছে, কিন্তু কোনো প্রশ্নপত্র আলাদা করা যায়নি।', 'Could not detect question papers.'), 'error');
+        }
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : 'Bulk extraction error';
+        setLastDiagnostic({
+          id: `diag-${Date.now()}`,
+          timestamp: new Date().toLocaleTimeString(),
+          sourceMode: 'bulk_upload',
+          fileName: file.name,
+          fileSizeBytes: file.size,
+          mimeType: file.type || 'application/pdf',
+          engineMode: pdfEngineMode,
+          colMode: pdfColMode,
+          ocrLang: pdfOcrLang,
+          executionPath: 'বাল্ক AI ব্যর্থ',
+          durationMs: Date.now() - t0,
+          rawInputText: rawConcat || txt,
+          normalizedInputText: localDiag.normalizedText,
+          pages: pageDiags,
+          answerKeyMap: localDiag.answerKeyMap,
+          chunks: localDiag.chunks,
+          aiBatches,
+          qualityCheck: quality,
+          finalDrafts: totalLocalBulkQs,
+          error: errMsg,
+        });
+        if (papers.length > 0) {
+          setBulkPapers(papers);
+          showToast(bn(`${papers.length} টি প্রশ্নপত্র কনভার্ট হয়েছে!`, `${papers.length} papers converted!`), 'success');
+        } else {
+          showToast(errMsg, 'error');
+        }
+      }
+    } finally {
+      setUploadingTarget((prev) => (prev === 'bulk' ? null : prev));
       setExtractProgress('');
-      showToast(bn(`${papers.length} টি প্রশ্নপত্র স্বয়ংক্রিয়ভাবে কনভার্ট হয়েছে!`, `${papers.length} papers converted!`), 'success');
-      e.target.value = '';
+    }
+  };
+
+  const handleBulkFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
+    if (!file) return;
+    try {
+      await processBulkUploadedFile(file);
+    } finally {
+      inputEl.value = '';
+    }
+  };
+
+  const handleSplitBulk = async () => {
+    if (!bulkRawText.trim() && !bulkUploadedFile) {
+      showToast(bn('বাল্ক টেক্সট লিখুন বা PDF আপলোড করুন।', 'Paste text or upload a PDF first.'), 'error');
       return;
     }
+    if (!bulkRawText.trim() && bulkUploadedFile) {
+      await processBulkUploadedFile(bulkUploadedFile);
+      return;
+    }
+    const t0 = Date.now();
+    const localDiag = bulkRawText.trim()
+      ? parseMcqsLocallyWithDiagnostics(bulkRawText, bulkFallbackTitle || 'Bulk')
+      : { drafts: [], normalizedText: '', answerKeyMap: {} as Record<string, OptionKey>, chunks: [] };
+    const papers = bulkRawText.trim() ? splitBulkPapers(bulkRawText, bulkFallbackTitle, segments) : [];
+    const allQs = papers.flatMap((p) => p.questions);
+    const quality = evaluateExtractionQuality(allQs, localDiag.normalizedText, 1, 0);
+    if (papers.length > 0) {
+      setBulkPapers(papers);
+      setLastDiagnostic({
+        id: `diag-${Date.now()}`,
+        timestamp: new Date().toLocaleTimeString(),
+        sourceMode: 'bulk_paste',
+        fileName: bulkUploadedFile?.name,
+        fileSizeBytes: bulkUploadedFile?.size,
+        mimeType: bulkUploadedFile?.type || 'text/plain',
+        engineMode: pdfEngineMode,
+        colMode: pdfColMode,
+        ocrLang: pdfOcrLang,
+        executionPath: `বাল্ক টেক্সট স্প্লিট (${papers.length} সেট)`,
+        durationMs: Date.now() - t0,
+        rawInputText: bulkRawText,
+        normalizedInputText: localDiag.normalizedText,
+        pages: [],
+        answerKeyMap: localDiag.answerKeyMap,
+        chunks: localDiag.chunks,
+        aiBatches: [],
+        qualityCheck: quality,
+        finalDrafts: allQs,
+      });
+      showToast(bn(`${papers.length} টি প্রশ্নপত্র আলাদা করা হয়েছে!`, `${papers.length} question papers detected!`), 'success');
+      return;
+    }
+    await handleBulkAiSmartExtract();
+  };
+
+  const handleBulkAiSmartExtract = async () => {
+    const canUseFile =
+      Boolean(bulkUploadedFile) &&
+      (/\.pdf$/i.test(bulkUploadedFile!.name) ||
+        bulkUploadedFile!.type === 'application/pdf' ||
+        bulkUploadedFile!.type?.startsWith('image/'));
+    if (!bulkRawText.trim() && !canUseFile) {
+      showToast(bn('বাল্ক টেক্সট লিখুন বা PDF আপলোড করুন।', 'Paste text or upload a PDF first.'), 'error');
+      return;
+    }
+    setExtractProgress(bn('AI দিয়ে বাল্ক প্রশ্নপত্র আলাদা হচ্ছে...', 'Extracting bulk papers with Gemini AI...'));
+    const t0 = Date.now();
+    const aiBatches: AiBatchDiagnostic[] = [];
+    const localDiag = bulkRawText.trim()
+      ? parseMcqsLocallyWithDiagnostics(bulkRawText, bulkFallbackTitle || 'Bulk')
+      : {
+          drafts: [],
+          normalizedText: '',
+          answerKeyMap: {} as Record<string, OptionKey>,
+          chunks: [],
+          preprocessingStats: preprocessPdfTextForAi('').stats,
+        };
+    const existingQs = bulkPapers.flatMap((p) => p.questions);
+    const quality = evaluateExtractionQuality(existingQs, localDiag.normalizedText, 1, 0);
 
     try {
-      setExtractProgress(bn('AI দিয়ে বাল্ক PDF কনভার্সন চলছে...', 'Running AI PDF extraction...'));
-      const canSendBinaryToAi =
-        (/\.pdf$/i.test(file.name) || file.type === 'application/pdf' || file.type?.startsWith('image/')) &&
-        file.size <= 16 * 1024 * 1024;
+      const hasReadableBoxText =
+        bulkRawText.trim().length >= 120 && !/[\uFFFD\uE000-\uF8FF]/.test(bulkRawText);
+      const preferFile = canUseFile && !hasReadableBoxText;
       const aiRes = await requestAiExtractMcqs({
-        file: canSendBinaryToAi ? file : undefined,
-        text: !canSendBinaryToAi && txt.trim().length >= 20 ? txt : undefined,
-        examName: targetTitle,
+        file: preferFile ? bulkUploadedFile! : undefined,
+        text: preferFile ? undefined : localDiag.normalizedText || bulkRawText.trim() || undefined,
+        examName: bulkFallbackTitle,
         segments,
         onProgress: setExtractProgress,
+        onDiagnostic: (b) => aiBatches.push(b),
       });
-      if (aiRes.rawText) setBulkRawText(aiRes.rawText);
-      if (aiRes.drafts.length > 0) {
+      if (aiRes.rawText && (!bulkRawText.trim() || canUseFile)) setBulkRawText(aiRes.rawText);
+      setLastDiagnostic({
+        id: `diag-${Date.now()}`,
+        timestamp: new Date().toLocaleTimeString(),
+        sourceMode: canUseFile ? 'bulk_upload' : 'bulk_paste',
+        fileName: bulkUploadedFile?.name,
+        fileSizeBytes: bulkUploadedFile?.size,
+        mimeType: bulkUploadedFile?.type || 'text/plain',
+        engineMode: pdfEngineMode,
+        colMode: pdfColMode,
+        ocrLang: pdfOcrLang,
+        executionPath: preferFile ? 'বাল্ক AI স্মার্ট কনভার্ট (ফাইল)' : 'প্রি-প্রসেসড টেক্সট -> বাল্ক AI কনভার্ট',
+        durationMs: Date.now() - t0,
+        rawInputText: bulkRawText,
+        normalizedInputText: aiRes.rawText || localDiag.normalizedText,
+        preprocessingStats: localDiag.preprocessingStats,
+        pages: [],
+        answerKeyMap: localDiag.answerKeyMap,
+        chunks: localDiag.chunks,
+        aiBatches,
+        qualityCheck: quality,
+        finalDrafts: aiRes.drafts,
+      });
+      const splitFromAi = aiRes.rawText ? splitBulkPapers(aiRes.rawText, bulkFallbackTitle, segments) : [];
+      if (splitFromAi.length >= 2) {
+        setBulkPapers(splitFromAi);
+        showToast(bn(`AI দিয়ে ${splitFromAi.length} টি প্রশ্নপত্র আলাদা হয়েছে!`, `AI extracted ${splitFromAi.length} papers!`), 'success');
+      } else if (aiRes.drafts.length > 0) {
         setBulkPapers([
           {
             id: `bp-ai-${Date.now()}`,
             ...aiRes.meta,
             questions: aiRes.drafts,
-            includeExp: true,
+            includeExp: aiRes.drafts.some((q) => Boolean((q.explanation || '').trim())),
             published: false,
             expanded: false,
           },
         ]);
-        setExtractProgress('');
         showToast(bn(`AI দিয়ে ${aiRes.drafts.length} টি প্রশ্নসহ প্রশ্নপত্র তৈরি হয়েছে!`, `AI converted ${aiRes.drafts.length} MCQs!`), 'success');
       } else {
-        setExtractProgress('');
         showToast(bn('কোনো প্রশ্নপত্র আলাদা করা যায়নি।', 'Could not detect question papers.'), 'error');
       }
     } catch (err) {
-      setExtractProgress('');
-      showToast(err instanceof Error ? err.message : 'Bulk extraction error', 'error');
+      const errMsg = err instanceof Error ? err.message : 'Bulk AI extraction error';
+      setLastDiagnostic({
+        id: `diag-${Date.now()}`,
+        timestamp: new Date().toLocaleTimeString(),
+        sourceMode: canUseFile ? 'bulk_upload' : 'bulk_paste',
+        fileName: bulkUploadedFile?.name,
+        fileSizeBytes: bulkUploadedFile?.size,
+        mimeType: bulkUploadedFile?.type || 'text/plain',
+        engineMode: pdfEngineMode,
+        colMode: pdfColMode,
+        ocrLang: pdfOcrLang,
+        executionPath: 'বাল্ক AI স্মার্ট কনভার্ট ব্যর্থ',
+        durationMs: Date.now() - t0,
+        rawInputText: bulkRawText,
+        normalizedInputText: localDiag.normalizedText,
+        pages: [],
+        answerKeyMap: localDiag.answerKeyMap,
+        chunks: localDiag.chunks,
+        aiBatches,
+        qualityCheck: quality,
+        finalDrafts: [],
+        error: errMsg,
+      });
+      showToast(errMsg, 'error');
     } finally {
-      e.target.value = '';
+      setExtractProgress('');
     }
-  };
-
-  const handleSplitBulk = () => {
-    if (!bulkRawText.trim()) {
-      showToast(bn('বাল্ক টেক্সট লিখুন বা PDF আপলোড করুন।', 'Paste text or upload a PDF first.'), 'error');
-      return;
-    }
-    const papers = splitBulkPapers(bulkRawText, bulkFallbackTitle, segments);
-    if (!papers.length) {
-      showToast(bn('কোনো প্রশ্নপত্র আলাদা করা যায়নি।', 'Could not detect question papers.'), 'error');
-      return;
-    }
-    setBulkPapers(papers);
-    showToast(bn(`${papers.length} টি প্রশ্নপত্র আলাদা করা হয়েছে!`, `${papers.length} question papers detected!`), 'success');
   };
 
   const handleBulkAiAll = async () => {
@@ -970,6 +1524,23 @@ a) 48  b) 58  c) 79  d) 100
           <Edit3 className="w-4 h-4" />
           <span>{bn(`প্রশ্নপত্র এডিট করুন (${questions.length})`, `Edit Question Papers (${questions.length})`)}</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('diagnostics')}
+          className={`px-4 py-2.5 rounded-xl text-sm font-bold border transition-colors flex items-center gap-2 ${
+            activeTab === 'diagnostics'
+              ? 'bg-indigo-600 border-indigo-500 text-white'
+              : 'bg-[#0f1b33] border-slate-800 text-slate-300 hover:text-white'
+          }`}
+        >
+          <FileSearch className="w-4 h-4" />
+          <span>
+            {lastDiagnostic
+              ? bn(`PDF ডায়াগনস্টিক (${lastDiagnostic.finalDrafts.length})`, `PDF Diagnostics (${lastDiagnostic.finalDrafts.length})`)
+              : bn('PDF ডায়াগনস্টিক', 'PDF Diagnostics')}
+          </span>
+        </button>
       </div>
 
       {/* TAB 1: CREATE QUESTION PAPER */}
@@ -1002,9 +1573,21 @@ a) 48  b) 58  c) 79  d) 100
                   {bn('২. বাল্ক প্রশ্নপত্র কনভার্টার (একাধিক সেট)', '2. Bulk Converter')}
                 </button>
               </div>
-              {extractProgress && (
-                <div className="text-xs font-semibold text-amber-300 animate-pulse">{extractProgress}</div>
-              )}
+              <div className="flex items-center gap-3 flex-wrap">
+                {extractProgress && (
+                  <div className="text-xs font-semibold text-amber-300">{extractProgress}</div>
+                )}
+                {lastDiagnostic && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('diagnostics')}
+                    className="px-3 py-1.5 rounded-lg bg-[#091122] hover:bg-slate-800 border border-indigo-500/40 text-indigo-300 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                  >
+                    <FileSearch className="w-3.5 h-3.5" />
+                    <span>{bn('সর্বশেষ ডায়াগনস্টিক দেখুন', 'Inspect Last Trace')}</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-800/80">
@@ -1079,16 +1662,67 @@ a) 48  b) 58  c) 79  d) 100
                     <label className="block text-xs font-semibold text-slate-300 mb-1.5">
                       {bn('PDF / ছবি / TXT ফাইল আপলোড করুন', 'Upload PDF / Image / TXT')}
                     </label>
-                    <label className="flex items-center justify-center gap-2 w-full px-3.5 py-2.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 border border-dashed border-indigo-400/50 text-indigo-200 text-xs font-bold cursor-pointer transition-colors">
-                      <Upload className="w-4 h-4" />
-                      <span>{bn('ফাইল নির্বাচন করুন (.pdf, .png, .jpg, .txt)', 'Choose File (.pdf, image, .txt)')}</span>
+                    <div
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setSingleDragging(true);
+                      }}
+                      onDragLeave={() => setSingleDragging(false)}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setSingleDragging(false);
+                        const dropped = e.dataTransfer.files?.[0];
+                        if (dropped) void processSingleUploadedFile(dropped);
+                      }}
+                      className={`relative flex items-center justify-between gap-2 w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-dashed text-xs font-bold transition-colors ${
+                        singleDragging
+                          ? 'bg-indigo-600/35 border-indigo-300 text-white'
+                          : singleUploadedFile
+                            ? 'bg-emerald-950/40 border-emerald-500/50 text-emerald-200'
+                            : 'bg-indigo-600/20 hover:bg-indigo-600/30 border-indigo-400/50 text-indigo-200'
+                      }`}
+                    >
                       <input
                         type="file"
-                        accept="application/pdf,.pdf,.txt,text/plain,image/*"
+                        accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,application/pdf,image/*,text/plain"
                         onChange={handleSingleFileUpload}
-                        className="hidden"
+                        aria-label={bn('PDF বা ফাইল আপলোড করুন', 'Upload PDF or file')}
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
                       />
-                    </label>
+                      <div className="flex items-center gap-2 min-w-0">
+                        {uploadingTarget === 'single' ? (
+                          <Loader2 className="w-4 h-4 animate-spin text-amber-300 shrink-0" />
+                        ) : singleUploadedFile ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                        ) : (
+                          <Upload className="w-4 h-4 shrink-0" />
+                        )}
+                        <span className="truncate">
+                          {singleUploadedFile
+                            ? `${singleUploadedFile.name} (${formatUploadSize(singleUploadedFile.size)})`
+                            : bn('PDF/ফাইল বেছে নিন অথবা এখানে টেনে ছাড়ুন (.pdf, .png, .txt)', 'Choose or drop file (.pdf, image, .txt)')}
+                        </span>
+                      </div>
+                      {singleUploadedFile && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setSingleUploadedFile(null);
+                          }}
+                          title={bn('ফাইল সরান', 'Remove file')}
+                          className="relative z-20 p-1 rounded-lg bg-slate-900/80 hover:bg-rose-500/30 text-slate-300 hover:text-rose-200 transition-colors shrink-0"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    {singleUploadedFile && uploadingTarget === 'single' && extractProgress && (
+                      <div className="mt-1.5 text-[11px] font-medium text-amber-300 truncate">
+                        {extractProgress}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -1106,10 +1740,13 @@ a) 48  b) 58  c) 79  d) 100
                       >
                         {bn('নমুনা ফরম্যাট বসান', 'Insert Sample')}
                       </button>
-                      {singleRawText.trim().length > 0 && (
+                      {(singleRawText.trim().length > 0 || singleUploadedFile !== null) && (
                         <button
                           type="button"
-                          onClick={() => setSingleRawText('')}
+                          onClick={() => {
+                            setSingleRawText('');
+                            setSingleUploadedFile(null);
+                          }}
                           className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-[11px] font-semibold flex items-center gap-1 transition-colors"
                         >
                           <Eraser className="w-3 h-3" />
@@ -1369,6 +2006,24 @@ a) 48  b) 58  c) 79  d) 100
                       </div>
                     </div>
                   )})}
+
+                  {/* Bottom Sticky Publish Bar */}
+                  <div className="bg-[#0f1b33] border border-emerald-500/35 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-xs text-slate-300">
+                      {bn(
+                        `মোট ${singleDrafts.length} টি প্রশ্ন প্রস্তুত। এখনই বিভাগ যাচাই করে পরীক্ষা প্রকাশ করুন।`,
+                        `${singleDrafts.length} MCQs ready. Verify segment and publish exam.`
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setVerifyModalOpen(true)}
+                      className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center gap-1.5 transition-colors"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>{bn(`প্রশ্নপত্র প্রকাশ করুন (${singleDrafts.length} টি)`, `Publish Exam (${singleDrafts.length})`)}</span>
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -1395,11 +2050,62 @@ a) 48  b) 58  c) 79  d) 100
                     <label className="block text-xs font-semibold text-slate-300 mb-1.5">
                       {bn('মাল্টি-সেট PDF / টেক্সট আপলোড', 'Upload Multi-Paper PDF / TXT')}
                     </label>
-                    <label className="flex items-center justify-center gap-2 w-full px-3.5 py-2.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 border border-dashed border-indigo-400/50 text-indigo-200 text-xs font-bold cursor-pointer transition-colors">
-                      <Upload className="w-4 h-4" />
-                      <span>{bn('ফাইল আপলোড করুন', 'Choose File')}</span>
-                      <input type="file" accept="application/pdf,.pdf,.txt,text/plain,image/*" onChange={handleBulkFileUpload} className="hidden" />
-                    </label>
+                    <div
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setBulkDragging(true);
+                      }}
+                      onDragLeave={() => setBulkDragging(false)}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setBulkDragging(false);
+                        const dropped = e.dataTransfer.files?.[0];
+                        if (dropped) void processBulkUploadedFile(dropped);
+                      }}
+                      className={`relative flex items-center justify-between gap-2 w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-dashed text-xs font-bold transition-colors ${
+                        bulkDragging
+                          ? 'bg-indigo-600/35 border-indigo-300 text-white'
+                          : bulkUploadedFile
+                            ? 'bg-emerald-950/40 border-emerald-500/50 text-emerald-200'
+                            : 'bg-indigo-600/20 hover:bg-indigo-600/30 border-indigo-400/50 text-indigo-200'
+                      }`}
+                    >
+                      <input
+                        type="file"
+                        accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,application/pdf,image/*,text/plain"
+                        onChange={handleBulkFileUpload}
+                        aria-label={bn('মাল্টি-সেট PDF বা ফাইল আপলোড করুন', 'Upload Multi-Paper PDF or file')}
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                      />
+                      <div className="flex items-center gap-2 min-w-0">
+                        {uploadingTarget === 'bulk' ? (
+                          <Loader2 className="w-4 h-4 animate-spin text-amber-300 shrink-0" />
+                        ) : bulkUploadedFile ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                        ) : (
+                          <Upload className="w-4 h-4 shrink-0" />
+                        )}
+                        <span className="truncate">
+                          {bulkUploadedFile
+                            ? `${bulkUploadedFile.name} (${formatUploadSize(bulkUploadedFile.size)})`
+                            : bn('PDF/ফাইল বেছে নিন অথবা টেনে ছাড়ুন', 'Choose or drop file')}
+                        </span>
+                      </div>
+                      {bulkUploadedFile && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setBulkUploadedFile(null);
+                          }}
+                          title={bn('ফাইল সরান', 'Remove file')}
+                          className="relative z-20 p-1 rounded-lg bg-slate-900/80 hover:bg-rose-500/30 text-slate-300 hover:text-rose-200 transition-colors shrink-0"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -1421,6 +2127,15 @@ a) 48  b) 58  c) 79  d) 100
                     className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition-colors"
                   >
                     {bn('প্রশ্নপত্রগুলো আলাদা করুন', 'Extract Question Papers')}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleBulkAiSmartExtract}
+                    className="px-4 py-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/45 text-amber-200 text-xs font-bold flex items-center gap-1.5 transition-colors"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    <span>{bn('AI স্মার্ট কনভার্ট', 'AI Smart Extract')}</span>
                   </button>
 
                   {bulkPapers.length > 0 && (
@@ -1835,6 +2550,19 @@ a) 48  b) 58  c) 79  d) 100
             })}
           </div>
         </div>
+      )}
+
+      {/* TAB 3: PDF EXTRACTION DIAGNOSTICS */}
+      {activeTab === 'diagnostics' && (
+        <PdfDiagnosticPanel
+          trace={lastDiagnostic}
+          onUpdateTrace={setLastDiagnostic}
+          pdfEngineMode={pdfEngineMode}
+          pdfOcrLang={pdfOcrLang}
+          pdfColMode={pdfColMode}
+          onSyncEngineMode={setPdfEngineMode}
+          onSyncColMode={setPdfColMode}
+        />
       )}
 
       {/* Verify Segment & Publish Modal */}

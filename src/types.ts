@@ -168,3 +168,78 @@ export interface BulkPaper extends PaperMeta {
   published: boolean;
   expanded: boolean;
 }
+
+export interface PdfPageDiagnostic {
+  pageNumber: number;
+  rawCharCount: number;
+  normalizedCharCount: number;
+  unreadable: boolean;
+  reason: string;
+  fonts: string[];
+  rawSample: string;
+  normalizedSample: string;
+}
+
+export interface ProcessedChunkDiagnostic {
+  index: number;
+  num: string;
+  hasNumber: boolean;
+  rawBlock: string;
+  lineCount: number;
+  detectedOptionCount: number;
+  hasAnswerKey: boolean;
+  hasExplanation: boolean;
+  status: 'mapped' | 'mapped_fallback' | 'skipped';
+  reason: string;
+  mappedQuestionIndex?: number;
+}
+
+export interface AiBatchDiagnostic {
+  batchLabel: string;
+  mode: 'text' | 'pdf_binary' | 'page_images';
+  status: 'success' | 'error';
+  durationMs: number;
+  modelUsed?: string;
+  questionsReturned: number;
+  error?: string;
+}
+
+export interface TextPreprocessingStats {
+  rawCharCount: number;
+  normalizedCharCount: number;
+  lineCount: number;
+  numberDotsNormalized: number;
+  letterBulletsNormalized: number;
+  indentationLinesNormalized: number;
+  whitespaceCollapsedCount: number;
+  wrappedMarkersJoined: number;
+  inlineOptionsSplit: number;
+}
+
+export interface ExtractionDiagnosticTrace {
+  id: string;
+  timestamp: string;
+  sourceMode: 'single_upload' | 'single_paste' | 'bulk_upload' | 'bulk_paste' | 'diagnostic_lab';
+  fileName?: string;
+  fileSizeBytes?: number;
+  mimeType?: string;
+  engineMode: PdfEngineMode;
+  colMode: PdfColMode;
+  ocrLang: PdfOcrLang;
+  executionPath: string;
+  durationMs: number;
+  rawInputText: string;
+  normalizedInputText: string;
+  preprocessingStats?: TextPreprocessingStats;
+  pages: PdfPageDiagnostic[];
+  answerKeyMap: Record<string, OptionKey>;
+  chunks: ProcessedChunkDiagnostic[];
+  aiBatches: AiBatchDiagnostic[];
+  qualityCheck: {
+    isLowQuality: boolean;
+    reasons: string[];
+  };
+  finalDrafts: DraftQuestion[];
+  error?: string;
+}
+

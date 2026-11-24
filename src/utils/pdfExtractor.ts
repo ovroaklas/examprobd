@@ -2,6 +2,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { createWorker } from 'tesseract.js';
 import type {
+  AiBatchDiagnostic,
   BulkPaper,
   DraftQuestion,
   ExamSegment,
@@ -10,7 +11,13 @@ import type {
   PdfColMode,
   PdfEngineMode,
   PdfOcrLang,
+  PdfPageDiagnostic,
+  ProcessedChunkDiagnostic,
+  TextPreprocessingStats,
 } from '../types';
+import { preprocessPdfTextForAi } from './textPreprocessor';
+
+export { preprocessPdfTextForAi };
 
 if (typeof window !== 'undefined' && pdfjsLib.GlobalWorkerOptions && typeof pdfWorkerUrl === 'string') {
   pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -517,6 +524,9 @@ function isPageTextUnreadable(pageText: string, stylesObj?: Record<string, { fon
   const raw = String(pageText || '');
   const cleaned = raw.replace(/\s+/g, '');
   if (cleaned.length < 20) return true;
+  // Scanned PDF pages often contain only a short watermark/header/page-number text layer
+  const hasMcqCue = /[(\[]?(?:[কখগঘA-Da-d])[.)\]]|[0-9০-৯]{1,3}[.)\u0964]/.test(raw);
+  if (cleaned.length < 70 && !hasMcqCue) return true;
   const brokenCount = (cleaned.match(/[\uFFFD\uE000-\uF8FF□■▯▪]/g) || []).length;
   if (brokenCount >= 2 || brokenCount > cleaned.length * 0.05) return true;
   const orphanMarks = (raw.match(/(?:^|[\s(\["'.,।?!])([\u09BE-\u09CD\u09D7])/g) || []).length;
@@ -903,6 +913,51 @@ function stripRepeatedPageArtifacts(pages: string[]): string[] {
     .filter(Boolean);
 }
 
+export function evaluateExtractionQuality(
+  drafts: DraftQuestion[],
+  rawText: string,
+  pageCount = 1,
+  unreadablePages = 0
+): { isLowQuality: boolean; reasons: string[] } {
+  const reasons: string[] = [];
+  if (!drafts.length) {
+    reasons.push('লোকাল পার্সার কোনো MCQ প্রশ্ন শনাক্ত করতে পারেনি (০টি প্রশ্ন)।');
+  }
+  if (unreadablePages > 0 && unreadablePages >= Math.ceil(Math.max(1, pageCount) * 0.4)) {
+    reasons.push(
+      `মোট ${pageCount} পৃষ্ঠার মধ্যে ${unreadablePages}টি পৃষ্ঠা অপাঠ্য বা স্ক্যানড/ভাঙা ফন্ট হিসেবে চিহ্নিত হয়েছে।`
+    );
+  }
+  if (pageCount >= 3 && drafts.length < 2) {
+    reasons.push(`${pageCount} পৃষ্ঠার ডকুমেন্ট থেকে মাত্র ${drafts.length}টি প্রশ্ন পাওয়া গেছে।`);
+  }
+  const compactLen = String(rawText || '').replace(/\s+/g, '').length;
+  if (compactLen >= 1200 && drafts.length <= 1) {
+    reasons.push(
+      `টেক্সট যথেষ্ট বড় (${compactLen} অক্ষর) হলেও মাত্র ${drafts.length}টি প্রশ্ন শনাক্ত হয়েছে — ফরম্যাট বা কলাম লেআউট ভেঙে থাকতে পারে।`
+    );
+  }
+  if (drafts.length > 0) {
+    const incompleteOpts = drafts.filter((d) => d.options.C === '-' && d.options.D === '-').length;
+    if (incompleteOpts > drafts.length * 0.5) {
+      reasons.push(`${incompleteOpts}/${drafts.length}টি প্রশ্নে অপশন গ/ঘ (C/D) মিসিং রয়েছে।`);
+    }
+  }
+  return {
+    isLowQuality: reasons.length > 0,
+    reasons,
+  };
+}
+
+export function isLowQualityMcqExtraction(
+  drafts: DraftQuestion[],
+  rawText: string,
+  pageCount = 1,
+  unreadablePages = 0
+): boolean {
+  return evaluateExtractionQuality(drafts, rawText, pageCount, unreadablePages).isLowQuality;
+}
+
 export async function extractTextFromUploadedFile(
   file: File,
   opts: {
@@ -910,17 +965,58 @@ export async function extractTextFromUploadedFile(
     pdfOcrLang: PdfOcrLang;
     pdfColMode: PdfColMode;
     onProgress?: (msg: string) => void;
+    onMeta?: (info: { pageCount: number; unreadablePages: number }) => void;
+    onPageDiagnostics?: (pages: PdfPageDiagnostic[], rawConcatText: string) => void;
   }
 ): Promise<string> {
-  const { pdfEngineMode, pdfOcrLang, pdfColMode, onProgress } = opts;
+  const { pdfEngineMode, pdfOcrLang, pdfColMode, onProgress, onMeta, onPageDiagnostics } = opts;
   let ocrWorker: Awaited<ReturnType<typeof createWorker>> | null = null;
+  let ocrWorkerFailed = false;
 
   try {
     if (/\.txt$/i.test(file.name) || file.type === 'text/plain') {
-      return normalizeBengaliPdfText(await file.text(), { isPasted: true });
+      const rawFileText = await file.text();
+      const bnNormalized = normalizeBengaliPdfText(rawFileText, { isPasted: true });
+      const txt = preprocessPdfTextForAi(bnNormalized).normalizedText;
+      onMeta?.({ pageCount: 1, unreadablePages: 0 });
+      onPageDiagnostics?.(
+        [
+          {
+            pageNumber: 1,
+            rawCharCount: rawFileText.length,
+            normalizedCharCount: txt.length,
+            unreadable: txt.trim().length < 10,
+            reason: txt.trim().length < 10 ? 'খালি বা অপাঠ্য টেক্সট ফাইল' : 'প্লেইন টেক্সট ফাইল',
+            fonts: [],
+            rawSample: rawFileText.slice(0, 1200),
+            normalizedSample: txt.slice(0, 1200),
+          },
+        ],
+        rawFileText
+      );
+      return txt;
     }
 
     if (/\.(png|jpe?g|webp|bmp)$/i.test(file.name) || file.type?.startsWith('image/')) {
+      if (pdfEngineMode !== 'ocr') {
+        onMeta?.({ pageCount: 1, unreadablePages: 1 });
+        onPageDiagnostics?.(
+          [
+            {
+              pageNumber: 1,
+              rawCharCount: 0,
+              normalizedCharCount: 0,
+              unreadable: true,
+              reason: 'ইমেজ ফাইল — অটো মোডে সরাসরি AI ভিশন ব্যবহার হবে',
+              fonts: [],
+              rawSample: '',
+              normalizedSample: '',
+            },
+          ],
+          ''
+        );
+        return '';
+      }
       onProgress?.('ইমেজ থেকে বাংলা OCR হচ্ছে...');
       ocrWorker = await createWorker(pdfOcrLang);
       const imgUrl = URL.createObjectURL(file);
@@ -953,7 +1049,24 @@ export async function extractTextFromUploadedFile(
         txt = (await ocrWorker.recognize(canvas)).data.text || '';
       }
       await ocrWorker.terminate();
-      return normalizeUnicodeBengali(txt);
+      const normImgTxt = preprocessPdfTextForAi(normalizeUnicodeBengali(txt)).normalizedText;
+      onMeta?.({ pageCount: 1, unreadablePages: 0 });
+      onPageDiagnostics?.(
+        [
+          {
+            pageNumber: 1,
+            rawCharCount: txt.length,
+            normalizedCharCount: normImgTxt.length,
+            unreadable: normImgTxt.trim().length < 15,
+            reason: normImgTxt.trim().length < 15 ? 'OCR থেকে পর্যাপ্ত লেখা পাওয়া যায়নি' : 'ইমেজ OCR সফল',
+            fonts: [],
+            rawSample: txt.slice(0, 1200),
+            normalizedSample: normImgTxt.slice(0, 1200),
+          },
+        ],
+        txt
+      );
+      return normImgTxt;
     }
 
     const buf = await file.arrayBuffer();
@@ -962,39 +1075,65 @@ export async function extractTextFromUploadedFile(
     const forceOcr = pdfEngineMode === 'ocr';
     const textOnly = pdfEngineMode === 'text';
     const finalPages: string[] = [];
+    const rawPageTexts: string[] = [];
+    const pageDiagnostics: PdfPageDiagnostic[] = [];
+    let unreadablePages = 0;
 
     for (let p = 1; p <= pdf.numPages; p++) {
-      onProgress?.(
-        `পৃষ্ঠা ${p}/${pdf.numPages} বিশ্লেষণ হচ্ছে...`
-      );
+      onProgress?.(`পৃষ্ঠা ${p}/${pdf.numPages} বিশ্লেষণ হচ্ছে...`);
       const page = await pdf.getPage(p);
+      let rawPageText = '';
       let pageText = '';
       let needOcr = forceOcr;
+      let pageFonts: string[] = [];
+      let pageReason = 'পঠনযোগ্য ইউনিকোড টেক্সট';
 
       if (!forceOcr) {
         try {
           const vp = page.getViewport({ scale: 1.0 });
           const content = await page.getTextContent();
           const styles = (content.styles || {}) as Record<string, { fontFamily?: string }>;
-          const pageFontList = Object.values(styles)
-            .map((st) => st?.fontFamily || '')
-            .join(' ');
-          const rawPageText = reconstructPageLines(
+          pageFonts = Array.from(
+            new Set(
+              Object.values(styles)
+                .map((st) => (st?.fontFamily || '').trim())
+                .filter(Boolean)
+            )
+          ).slice(0, 8);
+          const pageFontList = pageFonts.join(' ');
+          rawPageText = reconstructPageLines(
             content.items as Array<{ str?: string; transform?: number[]; width?: number; height?: number; fontName?: string }>,
             vp.width,
             styles,
             pdfColMode
           );
           pageText = normalizeBengaliPdfText(rawPageText, { fontFamily: pageFontList });
+          if (rawPageText) rawPageTexts.push(`--- Page ${p} ---\n${rawPageText}`);
           if (!textOnly && isPageTextUnreadable(pageText, styles)) {
             needOcr = true;
+            unreadablePages++;
+            const compactLen = pageText.replace(/\s+/g, '').length;
+            if (compactLen < 10) {
+              pageReason = 'পৃষ্ঠায় কোনো টেক্সট লেয়ার নেই (সম্ভবত স্ক্যানড ছবি PDF)';
+            } else if (compactLen < 70) {
+              pageReason = `মাত্র ${compactLen} অক্ষর পাওয়া গেছে (হেডার/ওয়াটারমার্ক হতে পারে, MCQ চিহ্ন নেই)`;
+            } else {
+              pageReason = 'ভাঙা গ্লিফ বা বিজয়/নন-ইউনিকোড ফন্ট শনাক্ত হয়েছে';
+            }
           }
-        } catch {
-          if (!textOnly) needOcr = true;
+        } catch (pageErr) {
+          if (!textOnly) {
+            needOcr = true;
+            unreadablePages++;
+            pageReason = `পৃষ্ঠা পড়তে ত্রুটি: ${pageErr instanceof Error ? pageErr.message : 'Unknown'}`;
+          }
         }
+      } else {
+        pageReason = 'ফোর্স OCR মোড চালু';
       }
 
-      if (needOcr) {
+      // In 'auto' mode, skip heavy/CDN-dependent browser Tesseract OCR so scanned or legacy-font PDFs hand off immediately to Gemini AI.
+      if (needOcr && forceOcr && !ocrWorkerFailed) {
         try {
           if (!ocrWorker) {
             onProgress?.('বাংলা High-Accuracy OCR ইঞ্জিন লোড হচ্ছে...');
@@ -1026,22 +1165,46 @@ export async function extractTextFromUploadedFile(
             } else {
               ocrText = (await ocrWorker.recognize(canvas)).data.text || '';
             }
+            rawPageText = ocrText;
+            if (ocrText) rawPageTexts.push(`--- Page ${p} (OCR) ---\n${ocrText}`);
             const cleanedOcr = normalizeUnicodeBengali(ocrText);
             if (cleanedOcr.replace(/\s+/g, '').length >= 10) {
               pageText = normalizeBengaliPdfText(cleanedOcr);
+              unreadablePages = Math.max(0, unreadablePages - 1);
+              pageReason = 'Deep OCR থেকে টেক্সট উদ্ধার হয়েছে';
+            } else {
+              pageReason = 'Deep OCR-এও পর্যাপ্ত লেখা পাওয়া যায়নি';
             }
           }
         } catch (ocrErr) {
           console.warn(`OCR warning on page ${p}:`, ocrErr);
+          if (!ocrWorker) ocrWorkerFailed = true;
+          pageReason = `OCR ব্যর্থ হয়েছে: ${ocrErr instanceof Error ? ocrErr.message : 'Worker error'}`;
         }
       }
 
-      if (pageText) finalPages.push(pageText);
+      pageDiagnostics.push({
+        pageNumber: p,
+        rawCharCount: rawPageText.length,
+        normalizedCharCount: pageText.length,
+        unreadable: needOcr && (!forceOcr || pageText.replace(/\s+/g, '').length < 10),
+        reason: pageReason,
+        fonts: pageFonts,
+        rawSample: rawPageText.slice(0, 1200),
+        normalizedSample: pageText.slice(0, 1200),
+      });
+
+      if (pageText && (!needOcr || forceOcr)) {
+        finalPages.push(pageText);
+      }
     }
 
     if (ocrWorker) await ocrWorker.terminate();
+    onMeta?.({ pageCount: pdf.numPages, unreadablePages });
+    onPageDiagnostics?.(pageDiagnostics, rawPageTexts.join('\n\n'));
     const cleanPages = stripRepeatedPageArtifacts(finalPages);
-    return normalizeBengaliPdfText(cleanPages.join('\n'));
+    const bnCombined = normalizeBengaliPdfText(cleanPages.join('\n'));
+    return preprocessPdfTextForAi(bnCombined).normalizedText;
   } catch (err) {
     if (ocrWorker) {
       try {
@@ -1342,7 +1505,22 @@ function selectOrderedOptionMatches(
 }
 
 export function parseMcqsLocally(rawText: string, examName: string): DraftQuestion[] {
-  const cleanRaw = normalizeBengaliPdfText(String(rawText || ''), { isPasted: true });
+  return parseMcqsLocallyWithDiagnostics(rawText, examName).drafts;
+}
+
+export function parseMcqsLocallyWithDiagnostics(
+  rawText: string,
+  examName: string
+): {
+  drafts: DraftQuestion[];
+  normalizedText: string;
+  answerKeyMap: Record<string, OptionKey>;
+  chunks: ProcessedChunkDiagnostic[];
+  preprocessingStats: TextPreprocessingStats;
+} {
+  const bnNorm = normalizeBengaliPdfText(String(rawText || ''), { isPasted: true });
+  const preprocessed = preprocessPdfTextForAi(bnNorm);
+  const cleanRaw = preprocessed.normalizedText;
   const cleanExamTitle = normalizeUnicodeBengali(String(examName || '')).trim();
   const rawLines = cleanRaw
     .replace(/\r\n/g, '\n')
@@ -1351,6 +1529,7 @@ export function parseMcqsLocally(rawText: string, examName: string): DraftQuesti
 
   const answerKeyMap: Record<string, OptionKey> = {};
   const answerKeyExpMap: Record<string, string> = {};
+  const chunkDiagnostics: ProcessedChunkDiagnostic[] = [];
   let inAnswerKeySection = false;
   let lastAnswerKeyNum = '';
   const bodyLines: string[] = [];
@@ -1741,11 +1920,26 @@ export function parseMcqsLocally(rawText: string, examName: string): DraftQuesti
     const blockText = cleanLines.join('\n').replace(/[ \t]+/g, ' ').trim();
     const rawMatches = Array.from(blockText.matchAll(optSplitRe));
     const orderedMatches = selectOrderedOptionMatches(rawMatches, blockText);
+    const chunkRawBlock = blk.lines.join('\n');
 
     if (orderedMatches.length >= 2) {
       const firstMatchIdx = orderedMatches[0].match.index ?? 0;
       const qQuestion = blockText.slice(0, firstMatchIdx).trim();
-      if (!qQuestion || qQuestion.length < 2) return;
+      if (!qQuestion || qQuestion.length < 2) {
+        chunkDiagnostics.push({
+          index: idx + 1,
+          num: blk.num,
+          hasNumber: blk.hasNumber,
+          rawBlock: chunkRawBlock,
+          lineCount: blk.lines.length,
+          detectedOptionCount: orderedMatches.length,
+          hasAnswerKey: Boolean(explicitAns || answerKeyMap[blk.num]),
+          hasExplanation: Boolean(explanationFromPdf),
+          status: 'skipped',
+          reason: 'অপশন পাওয়া গেলেও প্রশ্নের মূল অংশ (stem) খালি ছিল।',
+        });
+        return;
+      }
 
       const options = { A: '', B: '', C: '', D: '' };
       for (let i = 0; i < orderedMatches.length; i++) {
@@ -1798,7 +1992,21 @@ export function parseMcqsLocally(rawText: string, examName: string): DraftQuesti
         if (letter && !options[letter]) options[letter] = optVal;
       }
 
-      if (!options.A && !options.B) return;
+      if (!options.A && !options.B) {
+        chunkDiagnostics.push({
+          index: idx + 1,
+          num: blk.num,
+          hasNumber: blk.hasNumber,
+          rawBlock: chunkRawBlock,
+          lineCount: blk.lines.length,
+          detectedOptionCount: orderedMatches.length,
+          hasAnswerKey: Boolean(explicitAns || answerKeyMap[blk.num]),
+          hasExplanation: Boolean(explanationFromPdf),
+          status: 'skipped',
+          reason: 'অপশন A এবং B উভয়ই খালি পাওয়া গেছে।',
+        });
+        return;
+      }
       (['A', 'B', 'C', 'D'] as OptionKey[]).forEach((k) => {
         if (!options[k]) options[k] = '-';
       });
@@ -1856,6 +2064,7 @@ export function parseMcqsLocally(rawText: string, examName: string): DraftQuesti
         expClean || buildAutoExplanation({ question: qClean, options: optsClean, correctAnswer: finalAns }, cleanExamTitle)
       );
 
+      const mappedIdx = parsed.length;
       parsed.push({
         id: `q-pdf-${Date.now()}-${idx}-${Math.floor(Math.random() * 1000)}`,
         segmentId: '',
@@ -1870,6 +2079,21 @@ export function parseMcqsLocally(rawText: string, examName: string): DraftQuesti
         sourceUrl: makeGoogleVerifyUrl(qClean, optsClean),
         needsVerify,
         publicationStatus: 'published',
+      });
+      chunkDiagnostics.push({
+        index: idx + 1,
+        num: blk.num,
+        hasNumber: blk.hasNumber,
+        rawBlock: chunkRawBlock,
+        lineCount: blk.lines.length,
+        detectedOptionCount: orderedMatches.length,
+        hasAnswerKey: !needsVerify,
+        hasExplanation: Boolean(expClean),
+        status: 'mapped',
+        reason: needsVerify
+          ? `${orderedMatches.length}টি অপশন ম্যাপ হয়েছে (সঠিক উত্তর টেক্সটে পাওয়া যায়নি)`
+          : `${orderedMatches.length}টি অপশন ও উত্তর (${finalAns}) সফলভাবে ম্যাপ হয়েছে`,
+        mappedQuestionIndex: mappedIdx,
       });
       return;
     }
@@ -1911,6 +2135,8 @@ export function parseMcqsLocally(rawText: string, examName: string): DraftQuesti
         expClean || buildAutoExplanation({ question: fullQClean, options: optsClean, correctAnswer: finalAns }, cleanExamTitle)
       );
 
+      const mappedIdx = parsed.length;
+      const needsVerify = !(mappedExplicit || answerKeyMap[blk.num]);
       parsed.push({
         id: `q-pdf-${Date.now()}-${idx}-${Math.floor(Math.random() * 1000)}`,
         segmentId: '',
@@ -1923,13 +2149,48 @@ export function parseMcqsLocally(rawText: string, examName: string): DraftQuesti
         sourceName: cleanExamTitle,
         googleSearchUrl: makeGoogleVerifyUrl(fullQClean, optsClean),
         sourceUrl: makeGoogleVerifyUrl(fullQClean, optsClean),
-        needsVerify: !(mappedExplicit || answerKeyMap[blk.num]),
+        needsVerify,
         publicationStatus: 'published',
+      });
+      chunkDiagnostics.push({
+        index: idx + 1,
+        num: blk.num,
+        hasNumber: blk.hasNumber,
+        rawBlock: chunkRawBlock,
+        lineCount: blk.lines.length,
+        detectedOptionCount: optArr.length,
+        hasAnswerKey: !needsVerify,
+        hasExplanation: Boolean(expClean),
+        status: 'mapped_fallback',
+        reason: spacedOpts.length >= 3 ? 'স্পেসড/ট্যাব অপশন লেআউট থেকে ম্যাপ হয়েছে' : '৪-লাইনের অপশন লেআউট থেকে ম্যাপ হয়েছে',
+        mappedQuestionIndex: mappedIdx,
+      });
+    } else {
+      chunkDiagnostics.push({
+        index: idx + 1,
+        num: blk.num,
+        hasNumber: blk.hasNumber,
+        rawBlock: chunkRawBlock,
+        lineCount: blk.lines.length,
+        detectedOptionCount: orderedMatches.length,
+        hasAnswerKey: Boolean(explicitAns || answerKeyMap[blk.num]),
+        hasExplanation: Boolean(explanationFromPdf),
+        status: 'skipped',
+        reason:
+          orderedMatches.length === 0
+            ? 'অপশন লেবেল (ক/খ/গ/ঘ বা A/B/C/D) পাওয়া যায়নি (হেডার, নির্দেশনা বা ভাঙা টেক্সট হতে পারে)।'
+            : `মাত্র ${orderedMatches.length}টি অপশন শনাক্ত হয়েছে (ম্যাপ করার জন্য কমপক্ষে ২টি অপশন প্রয়োজন)।`,
       });
     }
   });
 
-  return parsed;
+  return {
+    drafts: parsed,
+    normalizedText: cleanRaw,
+    answerKeyMap,
+    chunks: chunkDiagnostics,
+    preprocessingStats: preprocessed.stats,
+  };
 }
 
 export function splitBulkPapers(rawText: string, fallbackName: string, segments: ExamSegment[]): BulkPaper[] {
@@ -2071,7 +2332,7 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
 }
 
 function splitRawTextForAiChunks(text: string, maxChunkChars = 4200): string[] {
-  const clean = String(text || '').trim();
+  const clean = preprocessPdfTextForAi(normalizeBengaliPdfText(String(text || ''), { isPasted: true })).normalizedText.trim();
   if (!clean || clean.length <= maxChunkChars) return clean ? [clean] : [];
 
   const lines = clean.split(/\r?\n/);
@@ -2104,6 +2365,137 @@ function splitRawTextForAiChunks(text: string, maxChunkChars = 4200): string[] {
   return chunks;
 }
 
+function deduplicateDraftQuestions(drafts: DraftQuestion[]): DraftQuestion[] {
+  const seen = new Set<string>();
+  const unique: DraftQuestion[] = [];
+  for (const d of drafts) {
+    const sig = `${d.question.replace(/\s+/g, ' ').trim().toLowerCase()}||${d.options.A.trim().toLowerCase()}`;
+    if (!seen.has(sig)) {
+      seen.add(sig);
+      unique.push(d);
+    }
+  }
+  return unique;
+}
+
+async function extractPdfViaPageImagesAi(
+  file: File,
+  examNameHint: string,
+  segments: ExamSegment[],
+  onProgress?: (msg: string) => void,
+  onDiagnostic?: (batch: AiBatchDiagnostic) => void
+): Promise<{
+  drafts: DraftQuestion[];
+  meta: PaperMeta;
+  rawText: string;
+}> {
+  const buf = await file.arrayBuffer();
+  const pdf = await openPdfDocument(buf);
+  const allDrafts: DraftQuestion[] = [];
+  const rawTranscripts: string[] = [];
+  let detectedTitle = '';
+  let detectedDuration = 0;
+  let detectedNegative: number | undefined;
+  const pagesPerBatch = 3;
+
+  for (let startPage = 1; startPage <= pdf.numPages; startPage += pagesPerBatch) {
+    const endPage = Math.min(pdf.numPages, startPage + pagesPerBatch - 1);
+    const batchLabel = `পৃষ্ঠা ${startPage}–${endPage} (JPEG ব্যাচ)`;
+    onProgress?.(`AI PDF রিডিং: পৃষ্ঠা ${startPage}–${endPage} / ${pdf.numPages}...`);
+
+    const images: Array<{ mimeType: string; data: string }> = [];
+    for (let p = startPage; p <= endPage; p++) {
+      const page = await pdf.getPage(p);
+      const vp1 = page.getViewport({ scale: 1.0 });
+      const scale = Math.min(2.2, Math.max(1.25, 1380 / Math.max(400, vp1.width)));
+      const viewport = page.getViewport({ scale });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(viewport.width);
+      canvas.height = Math.round(viewport.height);
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: ctx, viewport, canvas } as never).promise;
+      }
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+      const b64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : '';
+      if (b64) images.push({ mimeType: 'image/jpeg', data: b64 });
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+
+    if (!images.length) continue;
+
+    const t0 = Date.now();
+    const resp = await fetch('/api/ai/extract-mcqs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        examName: examNameHint || detectedTitle || '',
+        images,
+      }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const errMsg = data.error || `AI Extraction Error HTTP ${resp.status}`;
+      onDiagnostic?.({
+        batchLabel,
+        mode: 'page_images',
+        status: 'error',
+        durationMs: Date.now() - t0,
+        questionsReturned: 0,
+        error: errMsg,
+      });
+      if (allDrafts.length > 0) break;
+      throw new Error(errMsg);
+    }
+    if (!detectedTitle && data.examName) {
+      detectedTitle = normalizeUnicodeBengali(String(data.examName)).trim();
+    }
+    if (!detectedDuration && data.durationMinutes) {
+      detectedDuration = Number(data.durationMinutes);
+    }
+    if (detectedNegative === undefined && data.negativeMark !== undefined && !isNaN(Number(data.negativeMark))) {
+      detectedNegative = Number(data.negativeMark);
+    }
+    const rawQuestions = Array.isArray(data.questions) ? data.questions : [];
+    const batchDrafts = mapAiQuestionsToDrafts(
+      rawQuestions,
+      examNameHint || detectedTitle || 'চাকরি পরীক্ষার প্রশ্নপত্র',
+      allDrafts.length
+    );
+    onDiagnostic?.({
+      batchLabel,
+      mode: 'page_images',
+      status: 'success',
+      durationMs: Number(data.durationMs) || Date.now() - t0,
+      modelUsed: data.modelUsed ? String(data.modelUsed) : undefined,
+      questionsReturned: batchDrafts.length,
+    });
+    allDrafts.push(...batchDrafts);
+    if (data.rawText) rawTranscripts.push(String(data.rawText));
+  }
+
+  const deduped = deduplicateDraftQuestions(allDrafts);
+  const cleanExamTitle = normalizeUnicodeBengali(String(examNameHint || detectedTitle || 'চাকরি পরীক্ষার প্রশ্নপত্র')).trim();
+  const rawText = normalizeBengaliPdfText(rawTranscripts.join('\n\n'), { isPasted: true }).trim();
+  const detectedMeta = detectExamMetadata(rawText || cleanExamTitle, cleanExamTitle, deduped.length, segments);
+
+  return {
+    drafts: deduped,
+    rawText,
+    meta: {
+      ...detectedMeta,
+      examName: cleanExamTitle,
+      durationMinutes: detectedDuration || detectedMeta.durationMinutes || Math.max(5, deduped.length),
+      negativeMark: detectedNegative !== undefined ? detectedNegative : detectedMeta.negativeMark,
+      totalMarks: deduped.length || detectedMeta.totalMarks,
+      marksDistribution: `মোট নম্বর: ${deduped.length || detectedMeta.totalMarks}`,
+    },
+  };
+}
+
 export async function requestAiExtractMcqs(
   opts: {
     file?: File;
@@ -2111,6 +2503,7 @@ export async function requestAiExtractMcqs(
     examName?: string;
     segments: ExamSegment[];
     onProgress?: (msg: string) => void;
+    onDiagnostic?: (batch: AiBatchDiagnostic) => void;
   }
 ): Promise<{
   drafts: DraftQuestion[];
@@ -2118,53 +2511,118 @@ export async function requestAiExtractMcqs(
   rawText: string;
 }> {
   if (opts.file) {
-    if (opts.file.size > 16 * 1024 * 1024) {
-      throw new Error('ফাইলের সাইজ ১৬MB-এর বেশি হওয়ায় AI সরাসরি পড়তে পারছে না। ছোট PDF বা টেক্সট দিন।');
+    const isPdf = /\.pdf$/i.test(opts.file.name) || opts.file.type === 'application/pdf';
+    if (isPdf) {
+      let pageCount = 0;
+      try {
+        const probePdf = await openPdfDocument(await opts.file.arrayBuffer());
+        pageCount = probePdf.numPages;
+      } catch {
+        pageCount = 0;
+      }
+
+      // Large or multi-page PDFs (>3.5MB or >4 pages) are reliably extracted via 3-page compressed JPEG batches
+      if (pageCount > 4 || opts.file.size > 3.5 * 1024 * 1024) {
+        return extractPdfViaPageImagesAi(
+          opts.file,
+          opts.examName || '',
+          opts.segments,
+          opts.onProgress,
+          opts.onDiagnostic
+        );
+      }
+    } else if (opts.file.size > 10 * 1024 * 1024) {
+      throw new Error('ছবির সাইজ ১০MB-এর বেশি হওয়ায় পড়া যাচ্ছে না।');
     }
-    const buf = await opts.file.arrayBuffer();
-    const payload = {
-      examName: opts.examName || '',
-      fileBase64: arrayBufferToBase64(buf),
-      mimeType: opts.file.type || (/\.pdf$/i.test(opts.file.name) ? 'application/pdf' : 'image/png'),
-    };
-    const resp = await fetch('/api/ai/extract-mcqs', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      throw new Error(data.error || `AI Extraction Error HTTP ${resp.status}`);
+
+    const t0 = Date.now();
+    try {
+      const buf = await opts.file.arrayBuffer();
+      const payload = {
+        examName: opts.examName || '',
+        fileBase64: arrayBufferToBase64(buf),
+        mimeType: opts.file.type || (isPdf ? 'application/pdf' : 'image/png'),
+      };
+      const resp = await fetch('/api/ai/extract-mcqs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.error || `AI Extraction Error HTTP ${resp.status}`);
+      }
+      const cleanExamTitle = normalizeUnicodeBengali(String(data.examName || opts.examName || 'চাকরি পরীক্ষার প্রশ্নপত্র')).trim();
+      const rawQuestions = Array.isArray(data.questions) ? data.questions : [];
+      const drafts = mapAiQuestionsToDrafts(rawQuestions, cleanExamTitle, 0);
+      opts.onDiagnostic?.({
+        batchLabel: isPdf ? 'সরাসরি বাইনারি PDF' : 'সরাসরি ইমেজ আপলোড',
+        mode: 'pdf_binary',
+        status: 'success',
+        durationMs: Number(data.durationMs) || Date.now() - t0,
+        modelUsed: data.modelUsed ? String(data.modelUsed) : undefined,
+        questionsReturned: drafts.length,
+      });
+      if (isPdf && drafts.length === 0) {
+        return extractPdfViaPageImagesAi(
+          opts.file,
+          opts.examName || '',
+          opts.segments,
+          opts.onProgress,
+          opts.onDiagnostic
+        );
+      }
+      const rawText = normalizeBengaliPdfText(String(data.rawText || ''), { isPasted: true }).trim();
+      const detectedMeta = detectExamMetadata(rawText || cleanExamTitle, cleanExamTitle, drafts.length, opts.segments);
+      return {
+        drafts,
+        rawText,
+        meta: {
+          ...detectedMeta,
+          examName: cleanExamTitle,
+          durationMinutes: Number(data.durationMinutes) || detectedMeta.durationMinutes || Math.max(5, drafts.length),
+          negativeMark: !isNaN(Number(data.negativeMark)) ? Number(data.negativeMark) : detectedMeta.negativeMark,
+          totalMarks: drafts.length || detectedMeta.totalMarks,
+          marksDistribution: `মোট নম্বর: ${drafts.length || detectedMeta.totalMarks}`,
+        },
+      };
+    } catch (directErr) {
+      opts.onDiagnostic?.({
+        batchLabel: isPdf ? 'সরাসরি বাইনারি PDF (ফলব্যাক হচ্ছে)' : 'সরাসরি ইমেজ আপলোড',
+        mode: 'pdf_binary',
+        status: 'error',
+        durationMs: Date.now() - t0,
+        questionsReturned: 0,
+        error: directErr instanceof Error ? directErr.message : 'Direct AI call failed',
+      });
+      if (isPdf) {
+        return extractPdfViaPageImagesAi(
+          opts.file,
+          opts.examName || '',
+          opts.segments,
+          opts.onProgress,
+          opts.onDiagnostic
+        );
+      }
+      throw directErr;
     }
-    const cleanExamTitle = normalizeUnicodeBengali(String(data.examName || opts.examName || 'চাকরি পরীক্ষার প্রশ্নপত্র')).trim();
-    const rawQuestions = Array.isArray(data.questions) ? data.questions : [];
-    const drafts = mapAiQuestionsToDrafts(rawQuestions, cleanExamTitle, 0);
-    const rawText = normalizeBengaliPdfText(String(data.rawText || ''), { isPasted: true }).trim();
-    const detectedMeta = detectExamMetadata(rawText || cleanExamTitle, cleanExamTitle, drafts.length, opts.segments);
-    return {
-      drafts,
-      rawText,
-      meta: {
-        ...detectedMeta,
-        examName: cleanExamTitle,
-        durationMinutes: Number(data.durationMinutes) || detectedMeta.durationMinutes || Math.max(5, drafts.length),
-        negativeMark: !isNaN(Number(data.negativeMark)) ? Number(data.negativeMark) : detectedMeta.negativeMark,
-        totalMarks: drafts.length || detectedMeta.totalMarks,
-        marksDistribution: `মোট নম্বর: ${drafts.length || detectedMeta.totalMarks}`,
-      },
-    };
   }
 
-  const textChunks = splitRawTextForAiChunks(opts.text || '');
+  const preprocessedForAi = preprocessPdfTextForAi(
+    normalizeBengaliPdfText(String(opts.text || ''), { isPasted: true })
+  );
+  const textChunks = splitRawTextForAiChunks(preprocessedForAi.normalizedText);
   const allDrafts: DraftQuestion[] = [];
   let detectedTitle = '';
   let detectedDuration = 0;
   let detectedNegative: number | undefined;
 
   for (let c = 0; c < textChunks.length; c++) {
+    const batchLabel = `টেক্সট চাঙ্ক ${c + 1}/${textChunks.length} (${textChunks[c].length} অক্ষর)`;
     if (textChunks.length > 1) {
       opts.onProgress?.(`AI স্মার্ট এক্সট্র্যাক্ট: ব্যাচ ${c + 1}/${textChunks.length} (${allDrafts.length} টি প্রশ্ন)...`);
     }
+    const t0 = Date.now();
     const resp = await fetch('/api/ai/extract-mcqs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -2175,7 +2633,16 @@ export async function requestAiExtractMcqs(
     });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
-      throw new Error(data.error || `AI Extraction Error HTTP ${resp.status}`);
+      const errMsg = data.error || `AI Extraction Error HTTP ${resp.status}`;
+      opts.onDiagnostic?.({
+        batchLabel,
+        mode: 'text',
+        status: 'error',
+        durationMs: Date.now() - t0,
+        questionsReturned: 0,
+        error: errMsg,
+      });
+      throw new Error(errMsg);
     }
     if (!detectedTitle && data.examName) {
       detectedTitle = normalizeUnicodeBengali(String(data.examName)).trim();
@@ -2188,11 +2655,19 @@ export async function requestAiExtractMcqs(
     }
     const rawQuestions = Array.isArray(data.questions) ? data.questions : [];
     const batchDrafts = mapAiQuestionsToDrafts(rawQuestions, detectedTitle || opts.examName || 'চাকরি পরীক্ষার প্রশ্নপত্র', allDrafts.length);
+    opts.onDiagnostic?.({
+      batchLabel,
+      mode: 'text',
+      status: 'success',
+      durationMs: Number(data.durationMs) || Date.now() - t0,
+      modelUsed: data.modelUsed ? String(data.modelUsed) : undefined,
+      questionsReturned: batchDrafts.length,
+    });
     allDrafts.push(...batchDrafts);
   }
 
   const cleanExamTitle = normalizeUnicodeBengali(String(opts.examName || detectedTitle || 'চাকরি পরীক্ষার প্রশ্নপত্র')).trim();
-  const rawText = normalizeBengaliPdfText(String(opts.text || ''), { isPasted: true }).trim();
+  const rawText = preprocessedForAi.normalizedText.trim();
   const detectedMeta = detectExamMetadata(rawText || cleanExamTitle, cleanExamTitle, allDrafts.length, opts.segments);
 
   return {
