@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
+import { AdsterraNativeBanner } from './components/AdsterraNativeBanner';
+import { AdsterraSidebarBanner } from './components/AdsterraSidebarBanner';
 import { AdminPanelView } from './components/AdminPanelView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExamView } from './components/ExamView';
@@ -69,7 +71,17 @@ const AppShell: React.FC = () => {
       />
 
       <main className="flex-1 w-full max-w-[1360px] mx-auto px-4 py-6 sm:py-8">
-        {renderView()}
+        {route === 'admin' ? (
+          renderView()
+        ) : (
+          <div className="flex flex-col xl:flex-row items-start gap-6">
+            <div className="flex-1 min-w-0 w-full">
+              {renderView()}
+              <AdsterraNativeBanner />
+            </div>
+            <AdsterraSidebarBanner />
+          </div>
+        )}
       </main>
 
       <footer className="border-t border-slate-800/80 bg-[#0b152a]/80 mt-8">

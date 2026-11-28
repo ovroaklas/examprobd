@@ -20,6 +20,11 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
   const [bookmarkedOnly, setBookmarkedOnly] = useState(false);
   const [showAllExp, setShowAllExp] = useState(false);
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
+  const [visibleCount, setVisibleCount] = useState(50);
+
+  React.useEffect(() => {
+    setVisibleCount(50);
+  }, [modeType, readingSegFilter, bookmarkedOnly, search]);
 
   const prevOnly = modeType === 'previous_year';
 
@@ -111,7 +116,7 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
         </div>
       ) : (
         <div className="space-y-3">
-          {list.map((q, idx) => (
+          {list.slice(0, visibleCount).map((q, idx) => (
             <McqCard
               key={q.id}
               question={q}
@@ -120,6 +125,20 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
               onToggleExpand={() => handleToggleExp(q.id)}
             />
           ))}
+          {visibleCount < list.length && (
+            <div className="pt-2 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setVisibleCount((prev) => prev + 50)}
+                className="px-5 py-2.5 rounded-xl bg-[#132240] hover:bg-[#192c52] border border-indigo-500/40 text-xs font-bold text-indigo-200 transition-colors"
+              >
+                {bn(
+                  `আরও প্রশ্ন দেখুন (${visibleCount}/${list.length})`,
+                  `Load More Questions (${visibleCount}/${list.length})`
+                )}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

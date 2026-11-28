@@ -1,7 +1,7 @@
 import React from 'react';
 import { ShieldCheck, UserCheck, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { AUTHORIZED_ADMIN_EMAIL } from '../lib/firebase';
+import { isFirebaseAdminUser } from '../lib/firebase';
 
 interface LoginModalProps {
   open: boolean;
@@ -18,7 +18,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ open, mode, onClose }) =
     const signed = await signInWithGoogle(selectAccount);
     if (signed) {
       if (mode === 'admin') {
-        if (signed.email?.toLowerCase() === AUTHORIZED_ADMIN_EMAIL.toLowerCase()) {
+        if (isFirebaseAdminUser(signed)) {
           onClose();
           navigate('admin');
         }
@@ -72,8 +72,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({ open, mode, onClose }) =
         {mode === 'admin' && (
           <div className="p-3.5 rounded-xl bg-indigo-950/40 border border-indigo-500/30 text-xs text-indigo-200 leading-relaxed">
             {bn(
-              `অ্যাডমিন কন্ট্রোল প্যানেল ব্যবহার করতে অনুমোদিত Google অ্যাকাউন্ট (${AUTHORIZED_ADMIN_EMAIL}) দিয়ে সাইন-ইন করুন।`,
-              `Sign in with the authorized admin Google account (${AUTHORIZED_ADMIN_EMAIL}) to manage and publish exams.`
+              'অ্যাডমিন কন্ট্রোল প্যানেল ব্যবহার করতে অনুমোদিত অ্যাডমিন Google অ্যাকাউন্ট দিয়ে সাইন-ইন করুন।',
+              'Sign in with an authorized admin Google account to manage and publish exams.'
             )}
           </div>
         )}
@@ -81,8 +81,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({ open, mode, onClose }) =
         {user && mode === 'admin' && !isAdmin && (
           <div className="p-3 rounded-xl bg-rose-950/50 border border-rose-500/40 text-xs text-rose-200">
             {bn(
-              `বর্তমানে ${user.email} দিয়ে লগইন করা আছে। অ্যাডমিন অ্যাক্সেসের জন্য ${AUTHORIZED_ADMIN_EMAIL} অ্যাকাউন্ট নির্বাচন করুন।`,
-              `Currently signed in as ${user.email}. Switch to ${AUTHORIZED_ADMIN_EMAIL} for Admin access.`
+              'বর্তমান অ্যাকাউন্টে অ্যাডমিন অ্যাক্সেস নেই। অনুগ্রহ করে অনুমোদিত অ্যাডমিন Google অ্যাকাউন্ট নির্বাচন করুন।',
+              'Current account does not have Admin access. Please select an authorized admin Google account.'
             )}
           </div>
         )}

@@ -122,7 +122,11 @@ interface AppContextValue {
   markStudied: (qId: string) => Promise<void>;
   recordExamAttempt: (attempt: ExamAttempt) => Promise<void>;
   publishPendingAttempt: () => Promise<void>;
-  publishQuestionsAndExam: (questions: Question[], exam: Exam) => Promise<boolean>;
+  publishQuestionsAndExam: (
+    questions: Question[],
+    exam: Exam,
+    opts?: { isRepublish?: boolean }
+  ) => Promise<boolean>;
   updateQuestion: (question: Question) => Promise<boolean>;
   deleteQuestion: (questionId: string) => Promise<boolean>;
   updateExamAndQuestions: (exam: Exam, updatedQuestions: Question[]) => Promise<boolean>;
@@ -602,22 +606,106 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const publishQuestionsAndExam = async (newQs: Question[], newExam: Exam): Promise<boolean> => {
+  const publishQuestionsAndExam = async (
+    newQs: Question[],
+    newExam: Exam,
+    opts?: { isRepublish?: boolean }
+  ): Promise<boolean> => {
     if (!user || !isAdmin) {
       showToast(bn('অ্যাডমিন Google অ্যাকাউন্ট দিয়ে সাইন-ইন করুন।', 'Sign in with authorized admin Google account.'), 'error');
       return false;
     }
     try {
-      const ops: BatchOp[] = newQs.map((q) => ({
-        type: 'set',
-        path: `questions/${sanitizeDocId(q.id, 'q')}`,
-        data: toFirestoreQuestionPayload(q, user.uid, null, false),
-      }));
-      ops.push({
-        type: 'set',
-        path: `exams/${sanitizeDocId(newExam.id, 'exam')}`,
-        data: toFirestoreExamPayload(newExam, user.uid, null, false),
+      const cloudQMap = new Map<string, Question>();
+      cloudQuestions.forEach((cq) => {
+        cloudQMap.set(sanitizeDocId(cq.id, 'q'), cq);
       });
+      const cloudExamMap = new Map<string, Exam>();
+      cloudExams.forEach((ce) => {
+        cloudExamMap.set(sanitizeDocId(ce.id, 'exam'), ce);
+      });
+
+      const examDocId = sanitizeDocId(newExam.id, 'exam');
+      let existingExam = cloudExamMap.get(examDocId);
+      let examAuthorUid = existingExam?._fbAuthorUid || '';
+      let examCreatedAt: unknown = existingExam?._fbCreatedAt || null;
+      let examExistsInCloud = Boolean(existingExam?.fromFirestore && examAuthorUid && examCreatedAt);
+
+      if (!examExistsInCloud && opts?.isRepublish) {
+        try {
+          const exSnap = await getDoc(doc(db, 'exams', examDocId));
+          if (exSnap.exists()) {
+            const d = exSnap.data();
+            examAuthorUid = String(d.authorUid || user.uid);
+            examCreatedAt = d.createdAt || null;
+            examExistsInCloud = Boolean(examCreatedAt);
+          }
+        } catch {
+          // ignore probe error, fallback below
+        }
+      }
+
+      const missingQuestionRefs: Array<{ qDocId: string }> = [];
+      if (opts?.isRepublish || examExistsInCloud) {
+        newQs.forEach((q) => {
+          const qDocId = sanitizeDocId(q.id, 'q');
+          const cq = cloudQMap.get(qDocId);
+          if (!cq?.fromFirestore || !cq._fbAuthorUid || !cq._fbCreatedAt) {
+            missingQuestionRefs.push({ qDocId });
+          }
+        });
+      }
+
+      const fetchedQMeta = new Map<string, { authorUid: string; createdAt: unknown }>();
+      for (let i = 0; i < missingQuestionRefs.length; i += 25) {
+        const slice = missingQuestionRefs.slice(i, i + 25);
+        await Promise.all(
+          slice.map(async ({ qDocId }) => {
+            try {
+              const qSnap = await getDoc(doc(db, 'questions', qDocId));
+              if (qSnap.exists()) {
+                const d = qSnap.data();
+                if (d.createdAt) {
+                  fetchedQMeta.set(qDocId, {
+                    authorUid: String(d.authorUid || user.uid),
+                    createdAt: d.createdAt,
+                  });
+                }
+              }
+            } catch {
+              // treat as new if unreadable
+            }
+          })
+        );
+      }
+
+      const ops: BatchOp[] = newQs.map((q) => {
+        const qDocId = sanitizeDocId(q.id, 'q');
+        const cq = cloudQMap.get(qDocId);
+        const fromState = Boolean(cq?.fromFirestore && cq._fbAuthorUid && cq._fbCreatedAt);
+        const fromFetch = fetchedQMeta.get(qDocId);
+        const isQUpdate = fromState || Boolean(fromFetch);
+        const qAuthor = fromState ? cq!._fbAuthorUid! : fromFetch ? fromFetch.authorUid : user.uid;
+        const qCreatedAt = fromState ? cq!._fbCreatedAt : fromFetch ? fromFetch.createdAt : null;
+
+        return {
+          type: isQUpdate ? 'update' : 'set',
+          path: `questions/${qDocId}`,
+          data: toFirestoreQuestionPayload(q, qAuthor, qCreatedAt, isQUpdate),
+        };
+      });
+
+      ops.push({
+        type: examExistsInCloud ? 'update' : 'set',
+        path: `exams/${examDocId}`,
+        data: toFirestoreExamPayload(
+          newExam,
+          examExistsInCloud ? examAuthorUid : user.uid,
+          examExistsInCloud ? examCreatedAt : null,
+          examExistsInCloud
+        ),
+      });
+
       await commitBatchOps(ops);
       return true;
     } catch (err) {

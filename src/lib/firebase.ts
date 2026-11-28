@@ -21,7 +21,7 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { Exam, ExamAttempt, ExamSegment, Question } from '../types';
 
-export const AUTHORIZED_ADMIN_EMAIL = 'aklashossain1@gmail.com';
+const AUTHORIZED_ADMIN_EMAIL = 'aklashossain1@gmail.com';
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -96,8 +96,8 @@ export function formatFriendlyFirestoreError(err: unknown, lang: 'bn' | 'en' = '
   }
   if (lower.includes('permission-denied') || lower.includes('missing or insufficient permissions')) {
     return lang === 'bn'
-      ? `অনুমতি পাওয়া যায়নি। দয়া করে সঠিক Google অ্যাকাউন্টে (${AUTHORIZED_ADMIN_EMAIL}) সাইন-ইন করুন।`
-      : `Permission denied. Sign in with verified Google account (${AUTHORIZED_ADMIN_EMAIL}).`;
+      ? 'অনুমতি পাওয়া যায়নি। দয়া করে অনুমোদিত অ্যাডমিন Google অ্যাকাউন্টে সাইন-ইন করুন।'
+      : 'Permission denied. Sign in with an authorized admin Google account.';
   }
   return inner || (lang === 'bn' ? 'ডাটাবেজ অপারেশন ব্যর্থ হয়েছে।' : 'Database operation failed.');
 }

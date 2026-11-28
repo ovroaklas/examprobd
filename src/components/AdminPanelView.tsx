@@ -24,7 +24,6 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { AUTHORIZED_ADMIN_EMAIL } from '../lib/firebase';
 import type {
   AiBatchDiagnostic,
   BulkPaper,
@@ -132,6 +131,7 @@ export const AdminPanelView: React.FC = () => {
   const [regenExistingAi, setRegenExistingAi] = useState(false);
   const [editBatchAiLoading, setEditBatchAiLoading] = useState(false);
   const [singleQAiLoading, setSingleQAiLoading] = useState(false);
+  const [editVisibleCount, setEditVisibleCount] = useState(50);
 
   // Inline Exam Metadata edit when specific source paper selected
   const [examEditMeta, setExamEditMeta] = useState<{
@@ -164,6 +164,10 @@ export const AdminPanelView: React.FC = () => {
       return true;
     });
   }, [questions, editSegFilter, editSourceFilter, editSearch]);
+
+  React.useEffect(() => {
+    setEditVisibleCount(50);
+  }, [editSegFilter, editSourceFilter, editSearch]);
 
   const matchedExamForSource = useMemo(() => {
     if (editSourceFilter === 'all') return null;
@@ -204,8 +208,8 @@ export const AdminPanelView: React.FC = () => {
             </h1>
             <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
               {bn(
-                `প্রশ্নপত্র তৈরি, PDF থেকে MCQ এক্সট্র্যাক্ট, 1-Click AI ব্যাখ্যা এবং Firebase-এ পরীক্ষা প্রকাশ করতে অনুমোদিত অ্যাডমিন Google অ্যাকাউন্ট (${AUTHORIZED_ADMIN_EMAIL}) দিয়ে সাইন-ইন করুন।`,
-                `Sign in with the authorized admin Google account (${AUTHORIZED_ADMIN_EMAIL}) to convert PDFs, generate AI explanations, and publish exams.`
+                'প্রশ্নপত্র তৈরি, PDF থেকে MCQ এক্সট্র্যাক্ট, 1-Click AI ব্যাখ্যা এবং Firebase-এ পরীক্ষা প্রকাশ করতে অনুমোদিত অ্যাডমিন Google অ্যাকাউন্ট দিয়ে সাইন-ইন করুন।',
+                'Sign in with an authorized admin Google account to convert PDFs, generate AI explanations, and publish exams.'
               )}
             </p>
           </div>
@@ -1295,7 +1299,11 @@ a) 48  b) 58  c) 79  d) 100
 
   const publishSingleBulkPaper = async (paper: BulkPaper) => {
     const valid = paper.questions.filter((q) => q.question.trim().length >= 2);
-    if (!valid.length) return false;
+    if (!valid.length) {
+      showToast(bn('প্রকাশ করার মতো কোনো বৈধ প্রশ্ন নেই।', 'No valid questions to publish.'), 'error');
+      return false;
+    }
+    const wasPublished = Boolean(paper.published);
     setPublishingPaperId(paper.id);
     try {
       const validSegId = segments.some((s) => s.id === paper.segmentId)
@@ -1333,8 +1341,9 @@ a) 48  b) 58  c) 79  d) 100
         };
       });
 
+      const examId = paper.publishedExamId || `exam-bulk-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
       const exam: Exam = {
-        id: `exam-bulk-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        id: examId,
         titleBn: paper.examName,
         titleEn: paper.examName,
         segmentId: validSegId,
@@ -1354,9 +1363,15 @@ a) 48  b) 58  c) 79  d) 100
         featured: true,
       };
 
-      const ok = await publishQuestionsAndExam(qs, exam);
+      const ok = await publishQuestionsAndExam(qs, exam, { isRepublish: wasPublished });
       if (ok) {
-        setBulkPapers((prev) => prev.map((p) => (p.id === paper.id ? { ...p, segmentId: validSegId, published: true } : p)));
+        setBulkPapers((prev) =>
+          prev.map((p) =>
+            p.id === paper.id
+              ? { ...p, segmentId: validSegId, published: true, publishedExamId: exam.id }
+              : p
+          )
+        );
       }
       return ok;
     } finally {
@@ -1503,7 +1518,7 @@ a) 48  b) 58  c) 79  d) 100
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              {user.email} · {bn(`ক্লাউড প্রশ্ন: ${cloudSyncedCount.questions} | ক্লাউড পরীক্ষা: ${cloudSyncedCount.exams}`, `Cloud Questions: ${cloudSyncedCount.questions} | Cloud Exams: ${cloudSyncedCount.exams}`)}
+              {bn(`ক্লাউড প্রশ্ন: ${cloudSyncedCount.questions} | ক্লাউড পরীক্ষা: ${cloudSyncedCount.exams}`, `Cloud Questions: ${cloudSyncedCount.questions} | Cloud Exams: ${cloudSyncedCount.exams}`)}
             </p>
           </div>
         </div>
@@ -2484,14 +2499,19 @@ a) 48  b) 58  c) 79  d) 100
                           type="button"
                           disabled={isPublishingThis || publishingBulk || paper.questions.length === 0}
                           onClick={async () => {
+                            const wasAlreadyPublished = Boolean(paper.published);
                             const ok = await publishSingleBulkPaper(paper);
                             if (ok) {
                               const segName =
                                 segments.find((s) => s.id === paper.segmentId)?.nameBn || paper.segmentId;
                               showToast(
                                 bn(
-                                  `"${paper.examName}" (${segName}) সফলভাবে প্রকাশিত হয়েছে!`,
-                                  `"${paper.examName}" published!`
+                                  wasAlreadyPublished
+                                    ? `"${paper.examName}" (${segName}) সফলভাবে পুনরায় প্রকাশিত (আপডেট) হয়েছে!`
+                                    : `"${paper.examName}" (${segName}) সফলভাবে প্রকাশিত হয়েছে!`,
+                                  wasAlreadyPublished
+                                    ? `"${paper.examName}" republished!`
+                                    : `"${paper.examName}" published!`
                                 ),
                                 'success'
                               );
@@ -2643,7 +2663,7 @@ a) 48  b) 58  c) 79  d) 100
 
           {/* Filtered Questions List */}
           <div className="space-y-3">
-            {filteredQuestions.map((q, idx) => {
+            {filteredQuestions.slice(0, editVisibleCount).map((q, idx) => {
               const isEditing = editingQId === q.id && editQForm;
               return (
                 <div key={q.id} className="bg-[#0f1b33] border border-slate-800/80 rounded-2xl p-4 space-y-3">
@@ -2779,6 +2799,20 @@ a) 48  b) 58  c) 79  d) 100
                 </div>
               );
             })}
+            {editVisibleCount < filteredQuestions.length && (
+              <div className="pt-2 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setEditVisibleCount((prev) => prev + 50)}
+                  className="px-5 py-2.5 rounded-xl bg-[#132240] hover:bg-[#192c52] border border-indigo-500/40 text-xs font-bold text-indigo-200 transition-colors"
+                >
+                  {bn(
+                    `আরও প্রশ্ন দেখুন (${editVisibleCount}/${filteredQuestions.length})`,
+                    `Load More Questions (${editVisibleCount}/${filteredQuestions.length})`
+                  )}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

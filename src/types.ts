@@ -168,6 +168,7 @@ export interface BulkPaper extends PaperMeta {
   published: boolean;
   expanded: boolean;
   publishStatus?: 'live' | 'practice' | 'upcoming';
+  publishedExamId?: string;
 }
 
 export interface PdfPageDiagnostic {
