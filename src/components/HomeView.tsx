@@ -195,6 +195,7 @@ export const HomeView: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           {visibleSegs.map((s) => {
             const cnt = published.filter((q) => q.segmentId === s.id).length;
+            const eCnt = exams.filter((e) => e.segmentId === s.id).length;
             return (
               <button
                 key={s.id}
@@ -204,8 +205,8 @@ export const HomeView: React.FC = () => {
               >
                 <div className="min-w-0">
                   <div className="text-sm font-bold text-white truncate">{bn(s.nameBn, s.nameEn)}</div>
-                  <div className="text-xs text-slate-400 tabular-nums">
-                    {cnt} {bn('টি প্রশ্ন', 'Questions')}
+                  <div className="text-xs text-slate-400 tabular-nums mt-0.5">
+                    {cnt} {bn('টি প্রশ্ন', 'Qs')} · {eCnt} {bn('মডেল টেস্ট', 'Tests')}
                   </div>
                 </div>
                 <ChevronRight className="w-4 h-4 text-indigo-400 shrink-0" />

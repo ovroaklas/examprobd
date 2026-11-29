@@ -351,6 +351,7 @@ service cloud.firestore {
         && incoming().submittedAt == request.time
         && (
           exists(/databases/$(database)/documents/exams/$(incoming().examId)) ||
+          incoming().examId.matches('^exam-(bcs|primary|ntrca|bank|railway|govt|ministry|defence|previous|other)-mt-(0[1-9]|1[0-9]|20)$') ||
           incoming().examId in ['exam-bcs-live-1', 'exam-primary-live-1', 'exam-bank-practice-1', 'exam-prev-upcoming-1']
         );
       allow update, delete: if isValidId(entryId) && isAdmin();

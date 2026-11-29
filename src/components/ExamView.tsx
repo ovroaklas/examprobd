@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Flag, Lightbulb } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { extractModelTestSerial } from '../data/modelTestBuilder';
 import type { Exam, ExamAttempt, OptionKey, Question } from '../types';
 import { ExamCountdownTimer } from './ExamCountdownTimer';
 
@@ -34,6 +35,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
   const [confirmExit, setConfirmExit] = useState(false);
   const [lastAttempt, setLastAttempt] = useState<ExamAttempt | null>(null);
   const [resultExp, setResultExp] = useState<Record<string, boolean>>({});
+  const [openedExternally, setOpenedExternally] = useState(false);
   const submittingRef = useRef(false);
 
   // Sync if opened directly from Home / SegmentDetail
@@ -41,6 +43,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
     if (selectedExamForStart) {
       setActiveExam(selectedExamForStart);
       setPhase('instructions');
+      setOpenedExternally(true);
       setSelectedExamForStart(null);
     }
   }, [selectedExamForStart, setSelectedExamForStart]);
@@ -139,12 +142,20 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
 
   const filteredExams = useMemo(() => {
     const effectiveStatus = liveOnly ? 'live' : statusFilter;
-    return exams.filter((ex) => {
-      if (segFilter !== 'all' && ex.segmentId !== segFilter) return false;
-      if (effectiveStatus !== 'all' && ex.status !== effectiveStatus) return false;
-      return true;
-    });
-  }, [exams, liveOnly, statusFilter, segFilter]);
+    const segOrderMap = new Map(segments.map((s) => [s.id, Number(s.order) || 99]));
+    return exams
+      .filter((ex) => {
+        if (segFilter !== 'all' && ex.segmentId !== segFilter) return false;
+        if (effectiveStatus !== 'all' && ex.status !== effectiveStatus) return false;
+        return true;
+      })
+      .slice()
+      .sort((a, b) => {
+        const orderDiff = (segOrderMap.get(a.segmentId) ?? 99) - (segOrderMap.get(b.segmentId) ?? 99);
+        if (orderDiff !== 0) return orderDiff;
+        return extractModelTestSerial(a) - extractModelTestSerial(b);
+      });
+  }, [exams, segments, liveOnly, statusFilter, segFilter]);
 
   if (phase === 'instructions' && activeExam) {
     const seg = segments.find((s) => s.id === activeExam.segmentId);
@@ -153,12 +164,18 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
         <button
           type="button"
           onClick={() => {
-            setPhase('catalog');
-            setActiveExam(null);
+            if (openedExternally) {
+              setOpenedExternally(false);
+              setActiveExam(null);
+              goBack();
+            } else {
+              setPhase('catalog');
+              setActiveExam(null);
+            }
           }}
           className="px-3.5 py-2 rounded-xl bg-[#132240] border border-slate-700/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
         >
-          ← {bn('তালিকায় ফিরুন', 'Back to Catalog')}
+          ← {openedExternally ? bn('ক্যাটাগরিতে ফিরুন', 'Back to Category') : bn('তালিকায় ফিরুন', 'Back to Catalog')}
         </button>
 
         <div className="bg-[#0f1b33] border border-slate-800/80 rounded-2xl p-6 space-y-5">
@@ -349,13 +366,34 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
   if (phase === 'result' && lastAttempt) {
     return (
       <div className="my-5 space-y-4">
-        <button
-          type="button"
-          onClick={() => setPhase('catalog')}
-          className="px-3.5 py-2 rounded-xl bg-[#132240] border border-slate-700/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
-        >
-          ← {bn('পরীক্ষার তালিকায় ফিরুন', 'Back to Exams')}
-        </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => {
+              if (openedExternally) {
+                setOpenedExternally(false);
+                goBack();
+              } else {
+                setPhase('catalog');
+              }
+            }}
+            className="px-3.5 py-2 rounded-xl bg-[#132240] border border-slate-700/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
+          >
+            ← {openedExternally ? bn('ক্যাটাগরিতে ফিরুন', 'Back to Category') : bn('পরীক্ষার তালিকায় ফিরুন', 'Back to Exams')}
+          </button>
+          {openedExternally && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpenedExternally(false);
+                setPhase('catalog');
+              }}
+              className="px-3.5 py-2 rounded-xl bg-[#132240] border border-slate-700/60 text-sm font-semibold text-slate-300 hover:border-indigo-500 hover:text-white"
+            >
+              {bn('সকল মডেল টেস্ট', 'All Model Tests')}
+            </button>
+          )}
+        </div>
 
         <section className="rounded-3xl p-5 sm:p-6 bg-gradient-to-br from-[#101e3c] via-[#16264d] to-[#0f1b33] border border-slate-700/40 space-y-4">
           <div className="flex items-center justify-between flex-wrap gap-3">

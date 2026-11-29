@@ -399,9 +399,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [cloudQuestions, deletedIds]);
 
   const exams = useMemo(() => {
-    const cloudIds = new Set(cloudExams.map((e) => e.id));
+    const legacySmallSeedRe =
+      /^exam-(bcs|primary|ntrca|bank|railway|govt|ministry|defence|prev|previous|other)-(live|practice|upcoming)-\d+$/;
+    const filteredCloud = cloudExams.filter(
+      (e) =>
+        !deletedIds.has(e.id) &&
+        !(legacySmallSeedRe.test(e.id) && (Number(e.totalQuestions) || 0) < 100)
+    );
+    const cloudIds = new Set(filteredCloud.map((e) => e.id));
     const localSeed = SEED_EXAMS.filter((e) => !cloudIds.has(e.id) && !deletedIds.has(e.id));
-    return [...cloudExams.filter((e) => !deletedIds.has(e.id)), ...localSeed];
+    return [...filteredCloud, ...localSeed];
   }, [cloudExams, deletedIds]);
 
   const leaderboard = useMemo(() => {
