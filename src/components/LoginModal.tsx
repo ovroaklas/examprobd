@@ -31,12 +31,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({ open, mode, onClose }) =
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[#04150e]/85 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-md bg-[#0f1b33] border border-slate-700/60 rounded-2xl p-6 shadow-2xl space-y-5">
+      <div className="w-full max-w-md bg-[#0b3624] border border-[#1e5c42]/70 rounded-2xl p-6 shadow-2xl space-y-5">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <div
@@ -63,7 +63,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ open, mode, onClose }) =
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="w-8 h-8 rounded-lg bg-[#091122] border border-slate-700/60 text-slate-300 hover:text-white flex items-center justify-center"
+            className="w-8 h-8 rounded-lg bg-[#062317] border border-[#1e5c42]/60 text-slate-300 hover:text-white flex items-center justify-center"
           >
             <X className="w-4 h-4" />
           </button>
@@ -127,7 +127,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ open, mode, onClose }) =
           <button
             type="button"
             onClick={() => handleGoogleLogin(true)}
-            className="w-full py-2.5 px-4 rounded-xl bg-[#132240] hover:bg-[#182a4f] border border-slate-700/60 text-slate-200 font-semibold text-xs transition-colors"
+            className="w-full py-2.5 px-4 rounded-xl bg-[#10452f] hover:bg-[#15573c] border border-[#1e5c42]/70 text-slate-200 font-semibold text-xs transition-colors"
           >
             {bn('অন্য Google অ্যাকাউন্ট বেছে নিন', 'Choose Another Google Account')}
           </button>

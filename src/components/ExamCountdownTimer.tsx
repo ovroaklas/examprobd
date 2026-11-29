@@ -94,13 +94,13 @@ export const ExamCountdownTimer: React.FC<ExamCountdownTimerProps> = ({
             ? 'bg-rose-500/20 border-rose-500/60 text-rose-300 animate-pulse'
             : isWarning
               ? 'bg-amber-500/15 border-amber-500/50 text-amber-300'
-              : 'bg-[#091122] border-slate-700 text-emerald-300'
+              : 'bg-[#062317] border-[#1e5c42] text-emerald-300'
         }`}
       >
         <Clock className="w-3.5 h-3.5 shrink-0" />
         <span>{formatDuration(secondsLeft)}</span>
       </div>
-      <div className="w-full min-w-[84px] h-1 rounded-full bg-slate-800 overflow-hidden">
+      <div className="w-full min-w-[84px] h-1 rounded-full bg-[#10452f] overflow-hidden">
         <div
           className={`h-full transition-all duration-300 ${
             isCritical ? 'bg-rose-500' : isWarning ? 'bg-amber-400' : 'bg-emerald-500'

@@ -87,7 +87,7 @@ export const UserDashboardView: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Top User Auth / Profile Banner */}
-      <section className="bg-[#0f1b33] border border-slate-800/80 rounded-2xl p-5 sm:p-6">
+      <section className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-5 sm:p-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             {user?.photoURL ? (
@@ -144,7 +144,7 @@ export const UserDashboardView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => signInWithGoogle(true)}
-                  className="px-3.5 py-2.5 rounded-xl bg-[#132240] hover:bg-[#192c52] border border-slate-700/70 text-slate-200 font-semibold text-xs transition-colors"
+                  className="px-3.5 py-2.5 rounded-xl bg-[#10452f] hover:bg-[#15573c] border border-[#1e5c42]/70 text-slate-200 font-semibold text-xs transition-colors"
                 >
                   {bn('অ্যাকাউন্ট নির্বাচন', 'Choose Account')}
                 </button>
@@ -164,7 +164,7 @@ export const UserDashboardView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => signInWithGoogle(true)}
-                  className="px-3.5 py-2.5 rounded-xl bg-[#132240] hover:bg-[#192c52] border border-slate-700/70 text-slate-200 font-semibold text-xs transition-colors"
+                  className="px-3.5 py-2.5 rounded-xl bg-[#10452f] hover:bg-[#15573c] border border-[#1e5c42]/70 text-slate-200 font-semibold text-xs transition-colors"
                 >
                   {bn('অ্যাকাউন্ট পরিবর্তন', 'Switch Account')}
                 </button>
@@ -199,7 +199,7 @@ export const UserDashboardView: React.FC = () => {
 
       {/* 4-Column Activity Stats */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-[#0f1b33] border border-slate-800/80 rounded-2xl p-4">
+        <div className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-4">
           <div className="text-xs text-slate-400 flex items-center gap-1.5">
             <Award className="w-4 h-4 text-indigo-400" />
             <span>{bn('মোট পরীক্ষা', 'Total Exams')}</span>
@@ -210,7 +210,7 @@ export const UserDashboardView: React.FC = () => {
           </div>
         </div>
 
-        <div className="bg-[#0f1b33] border border-slate-800/80 rounded-2xl p-4">
+        <div className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-4">
           <div className="text-xs text-slate-400 flex items-center gap-1.5">
             <TrendingUp className="w-4 h-4 text-emerald-400" />
             <span>{bn('গড় নির্ভুলতা', 'Avg Accuracy')}</span>
@@ -221,7 +221,7 @@ export const UserDashboardView: React.FC = () => {
           </div>
         </div>
 
-        <div className="bg-[#0f1b33] border border-slate-800/80 rounded-2xl p-4">
+        <div className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-4">
           <div className="text-xs text-slate-400 flex items-center gap-1.5">
             <Bookmark className="w-4 h-4 text-amber-400" />
             <span>{bn('সংরক্ষিত প্রশ্ন', 'Saved Questions')}</span>
@@ -234,7 +234,7 @@ export const UserDashboardView: React.FC = () => {
           </div>
         </div>
 
-        <div className="bg-[#0f1b33] border border-slate-800/80 rounded-2xl p-4">
+        <div className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-4">
           <div className="text-xs text-slate-400 flex items-center gap-1.5">
             <BookOpen className="w-4 h-4 text-cyan-400" />
             <span>{bn('পঠিত প্রশ্ন', 'Studied Questions')}</span>
@@ -247,7 +247,7 @@ export const UserDashboardView: React.FC = () => {
       </section>
 
       {/* Profile Settings Card */}
-      <section className="bg-[#0f1b33] border border-slate-800/80 rounded-2xl p-5">
+      <section className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-5">
         <h2 className="text-base font-extrabold text-white mb-4">
           {bn('প্রোফাইল ও লক্ষ্য সেটিংস', 'Profile & Preparation Preferences')}
         </h2>
@@ -261,7 +261,7 @@ export const UserDashboardView: React.FC = () => {
               value={nameInput}
               onChange={(e) => setNameInput(e.target.value)}
               placeholder={bn('আপনার নাম লিখুন', 'Enter your name')}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#091122] border border-slate-700/70 text-sm text-white focus:outline-none focus:border-indigo-500"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-white focus:outline-none focus:border-indigo-500"
             />
           </div>
 
@@ -272,7 +272,7 @@ export const UserDashboardView: React.FC = () => {
             <select
               value={targetSegInput}
               onChange={(e) => setTargetSegInput(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#091122] border border-slate-700/70 text-sm text-white focus:outline-none focus:border-indigo-500"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-white focus:outline-none focus:border-indigo-500"
             >
               {segments.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -289,7 +289,7 @@ export const UserDashboardView: React.FC = () => {
             <button
               type="button"
               onClick={toggleLanguage}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#091122] border border-slate-700/70 text-sm text-slate-200 hover:border-indigo-500 text-left font-semibold transition-colors"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-slate-200 hover:border-indigo-500 text-left font-semibold transition-colors"
             >
               {lang === 'bn' ? 'বাংলা (English-এ পরিবর্তন)' : 'English (Switch to বাংলা)'}
             </button>
@@ -315,7 +315,7 @@ export const UserDashboardView: React.FC = () => {
             className={`px-4 py-2 rounded-xl text-xs font-bold border transition-colors ${
               activeTab === 'history'
                 ? 'bg-indigo-600 border-indigo-500 text-white'
-                : 'bg-[#0f1b33] border-slate-800 text-slate-300 hover:text-white'
+                : 'bg-[#0b3624] border-[#174a35] text-slate-300 hover:text-white'
             }`}
           >
             {bn(`পরীক্ষার ইতিহাস (${userAttempts.length})`, `Exam History (${userAttempts.length})`)}
@@ -326,7 +326,7 @@ export const UserDashboardView: React.FC = () => {
             className={`px-4 py-2 rounded-xl text-xs font-bold border transition-colors ${
               activeTab === 'bookmarks'
                 ? 'bg-amber-600 border-amber-500 text-white'
-                : 'bg-[#0f1b33] border-slate-800 text-slate-300 hover:text-white'
+                : 'bg-[#0b3624] border-[#174a35] text-slate-300 hover:text-white'
             }`}
           >
             {bn(`সংরক্ষিত প্রশ্ন (${bookmarkedQuestions.length})`, `Saved Questions (${bookmarkedQuestions.length})`)}
@@ -337,7 +337,7 @@ export const UserDashboardView: React.FC = () => {
             className={`px-4 py-2 rounded-xl text-xs font-bold border transition-colors ${
               activeTab === 'studied'
                 ? 'bg-emerald-600 border-emerald-500 text-white'
-                : 'bg-[#0f1b33] border-slate-800 text-slate-300 hover:text-white'
+                : 'bg-[#0b3624] border-[#174a35] text-slate-300 hover:text-white'
             }`}
           >
             {bn(`পঠিত প্রশ্ন (${studiedQuestions.length})`, `Studied Questions (${studiedQuestions.length})`)}
@@ -345,7 +345,7 @@ export const UserDashboardView: React.FC = () => {
         </div>
 
         {activeTab === 'history' && (
-          <div className="bg-[#0f1b33] border border-slate-800/80 rounded-2xl p-4 sm:p-5">
+          <div className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-4 sm:p-5">
             {userAttempts.length === 0 ? (
               <div className="text-center py-8 space-y-3">
                 <p className="text-sm text-slate-400">
@@ -364,7 +364,7 @@ export const UserDashboardView: React.FC = () => {
                 {userAttempts.map((att) => (
                   <div
                     key={att.id}
-                    className="p-4 rounded-xl bg-[#091122] border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    className="p-4 rounded-xl bg-[#062317] border border-[#174a35] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
@@ -411,7 +411,7 @@ export const UserDashboardView: React.FC = () => {
         {activeTab === 'bookmarks' && (
           <div className="space-y-3">
             {bookmarkedQuestions.length === 0 ? (
-              <div className="bg-[#0f1b33] border border-slate-800/80 rounded-2xl p-8 text-center space-y-3">
+              <div className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-8 text-center space-y-3">
                 <p className="text-sm text-slate-400">
                   {bn('আপনি এখনো কোনো প্রশ্ন সংরক্ষণ করেননি। রিডিং মোড থেকে গুরুত্বপূর্ণ প্রশ্ন বুকমার্ক করুন।', 'No bookmarked questions yet. Save important questions from Reading Mode.')}
                 </p>
@@ -440,7 +440,7 @@ export const UserDashboardView: React.FC = () => {
         {activeTab === 'studied' && (
           <div className="space-y-3">
             {studiedQuestions.length === 0 ? (
-              <div className="bg-[#0f1b33] border border-slate-800/80 rounded-2xl p-8 text-center space-y-3">
+              <div className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-8 text-center space-y-3">
                 <p className="text-sm text-slate-400">
                   {bn('রিডিং মোডে প্রশ্নের ব্যাখ্যা খুললেই সেগুলো আপনার পঠিত তালিকায় যুক্ত হবে।', 'Questions whose explanations you read in Reading Mode appear here.')}
                 </p>

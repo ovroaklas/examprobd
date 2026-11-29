@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
+import { sortExamsBySerial } from '../data/modelTestBuilder';
 
 export const LeaderboardView: React.FC<{ isLeaderboard?: boolean; onOpenLogin: () => void }> = ({
   isLeaderboard = true,
@@ -36,7 +37,7 @@ export const LeaderboardView: React.FC<{ isLeaderboard?: boolean; onOpenLogin: (
       <button
         type="button"
         onClick={goBack}
-        className="px-3.5 py-2 rounded-xl bg-[#132240] border border-slate-700/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
+        className="px-3.5 py-2 rounded-xl bg-[#10452f] border border-[#1e5c42]/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
       >
         ← {bn('পূর্বের পেজে ফিরে যান', 'Back')}
       </button>
@@ -60,7 +61,7 @@ export const LeaderboardView: React.FC<{ isLeaderboard?: boolean; onOpenLogin: (
               type="button"
               onClick={() => setRange(id)}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                range === id ? 'bg-indigo-600 text-white' : 'bg-[#132240] text-slate-300 hover:text-white'
+                range === id ? 'bg-indigo-600 text-white' : 'bg-[#10452f] text-slate-300 hover:text-white'
               }`}
             >
               {label}
@@ -76,7 +77,7 @@ export const LeaderboardView: React.FC<{ isLeaderboard?: boolean; onOpenLogin: (
             setSegFilter(e.target.value);
             setExamFilter('all');
           }}
-          className="px-3.5 py-2.5 rounded-xl bg-[#091122] border border-slate-700/70 text-sm text-white"
+          className="px-3.5 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-white"
         >
           <option value="all">{bn('সকল বিভাগ', 'All Segments')}</option>
           {segments.map((s) => (
@@ -89,16 +90,17 @@ export const LeaderboardView: React.FC<{ isLeaderboard?: boolean; onOpenLogin: (
         <select
           value={examFilter}
           onChange={(e) => setExamFilter(e.target.value)}
-          className="px-3.5 py-2.5 rounded-xl bg-[#091122] border border-slate-700/70 text-sm text-white"
+          className="px-3.5 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-white"
         >
           <option value="all">{bn('সকল পরীক্ষা', 'All Exams')}</option>
-          {exams
-            .filter((e) => segFilter === 'all' || e.segmentId === segFilter)
-            .map((e) => (
-              <option key={e.id} value={e.id}>
-                {bn(e.titleBn, e.titleEn)}
-              </option>
-            ))}
+          {sortExamsBySerial(
+            exams.filter((e) => segFilter === 'all' || e.segmentId === segFilter),
+            segments
+          ).map((e) => (
+            <option key={e.id} value={e.id}>
+              {bn(e.titleBn, e.titleEn)}
+            </option>
+          ))}
         </select>
       </div>
 
@@ -125,10 +127,10 @@ export const LeaderboardView: React.FC<{ isLeaderboard?: boolean; onOpenLogin: (
         )}
       </div>
 
-      <div className="overflow-x-auto rounded-2xl border border-slate-800/80 bg-[#0f1b33]">
+      <div className="overflow-x-auto rounded-2xl border border-[#174a35]/80 bg-[#0b3624]">
         <table className="w-full text-left text-sm border-collapse">
           <thead>
-            <tr className="bg-[#0b152a] text-xs text-slate-400 border-b border-slate-800">
+            <tr className="bg-[#082b1c] text-xs text-slate-400 border-b border-[#174a35]">
               <th className="py-3 px-4">#</th>
               <th className="py-3 px-4">{bn('শিক্ষার্থী', 'Student')}</th>
               <th className="py-3 px-4">{bn('পরীক্ষা', 'Exam')}</th>
@@ -138,7 +140,7 @@ export const LeaderboardView: React.FC<{ isLeaderboard?: boolean; onOpenLogin: (
               <th className="py-3 px-4">{bn('নম্বর', 'Score')}</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/60 tabular-nums">
+          <tbody className="divide-y divide-[#174a35]/60 tabular-nums">
             {rows.length === 0 ? (
               <tr>
                 <td colSpan={7} className="py-8 text-center text-slate-400 text-xs">
@@ -147,7 +149,7 @@ export const LeaderboardView: React.FC<{ isLeaderboard?: boolean; onOpenLogin: (
               </tr>
             ) : (
               rows.map((r, i) => (
-                <tr key={r.id} className="hover:bg-slate-800/20">
+                <tr key={r.id} className="hover:bg-[#15573c]/25">
                   <td className="py-3 px-4 font-bold text-slate-300">{i + 1}</td>
                   <td className="py-3 px-4 font-bold text-white">{r.studentName}</td>
                   <td className="py-3 px-4 text-slate-300">{r.examTitle}</td>

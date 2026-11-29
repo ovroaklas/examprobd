@@ -33,7 +33,7 @@ export const AdsterraSidebarBanner: React.FC = () => {
       aria-label="Advertisement"
       className="w-full xl:w-[176px] shrink-0 flex justify-center xl:sticky xl:top-24 mt-2 xl:mt-4"
     >
-      <div className="w-[160px] h-[300px] rounded-xl overflow-hidden bg-[#0f1b33]/50 border border-slate-800/60">
+      <div className="w-[160px] h-[300px] rounded-xl overflow-hidden bg-[#0b3624]/60 border border-[#174a35]/70">
         <iframe
           title="Advertisement Banner"
           srcDoc={BANNER_SRC_DOC}

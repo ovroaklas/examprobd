@@ -29,7 +29,7 @@ export const McqCard: React.FC<McqCardProps> = ({
   );
 
   return (
-    <article className="bg-[#0f1b33] border border-slate-800/80 hover:border-indigo-500/40 rounded-2xl p-4 sm:p-5 transition-colors">
+    <article className="bg-[#0b3624] border border-[#174a35]/90 hover:border-emerald-500/45 rounded-2xl p-4 sm:p-5 transition-colors">
       <div className="flex items-start justify-between gap-3 mb-2">
         <div className="text-xs font-semibold text-indigo-300 flex items-center gap-2 flex-wrap">
           <span>{sourceLabel}</span>
@@ -49,7 +49,7 @@ export const McqCard: React.FC<McqCardProps> = ({
             className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 border whitespace-nowrap shrink-0 transition-colors ${
               isSaved
                 ? 'bg-amber-500/20 border-amber-500/45 text-amber-200'
-                : 'bg-[#132240] border-slate-700/60 text-slate-300 hover:text-white'
+                : 'bg-[#10452f] border-[#1e5c42]/70 text-slate-300 hover:text-white'
             }`}
           >
             <Bookmark className={`w-3.5 h-3.5 ${isSaved ? 'fill-amber-300 text-amber-300' : ''}`} />
@@ -72,7 +72,7 @@ export const McqCard: React.FC<McqCardProps> = ({
               className={`px-3.5 py-2.5 rounded-xl border text-sm flex items-center justify-between gap-2 transition-colors ${
                 isRight
                   ? 'border-emerald-500 bg-emerald-500/15 text-emerald-200 font-semibold'
-                  : 'border-slate-800 bg-[#091122] text-slate-200'
+                  : 'border-[#174a35] bg-[#062317] text-slate-200'
               }`}
             >
               <span>

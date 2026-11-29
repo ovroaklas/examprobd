@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Flag, Lightbulb } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { extractModelTestSerial } from '../data/modelTestBuilder';
+import { sortExamsBySerial } from '../data/modelTestBuilder';
 import type { Exam, ExamAttempt, OptionKey, Question } from '../types';
 import { ExamCountdownTimer } from './ExamCountdownTimer';
 
@@ -142,19 +142,14 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
 
   const filteredExams = useMemo(() => {
     const effectiveStatus = liveOnly ? 'live' : statusFilter;
-    const segOrderMap = new Map(segments.map((s) => [s.id, Number(s.order) || 99]));
-    return exams
-      .filter((ex) => {
+    return sortExamsBySerial(
+      exams.filter((ex) => {
         if (segFilter !== 'all' && ex.segmentId !== segFilter) return false;
         if (effectiveStatus !== 'all' && ex.status !== effectiveStatus) return false;
         return true;
-      })
-      .slice()
-      .sort((a, b) => {
-        const orderDiff = (segOrderMap.get(a.segmentId) ?? 99) - (segOrderMap.get(b.segmentId) ?? 99);
-        if (orderDiff !== 0) return orderDiff;
-        return extractModelTestSerial(a) - extractModelTestSerial(b);
-      });
+      }),
+      segments
+    );
   }, [exams, segments, liveOnly, statusFilter, segFilter]);
 
   if (phase === 'instructions' && activeExam) {
@@ -173,39 +168,39 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
               setActiveExam(null);
             }
           }}
-          className="px-3.5 py-2 rounded-xl bg-[#132240] border border-slate-700/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
+          className="px-3.5 py-2 rounded-xl bg-[#10452f] border border-[#1e5c42]/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
         >
           ← {openedExternally ? bn('ক্যাটাগরিতে ফিরুন', 'Back to Category') : bn('তালিকায় ফিরুন', 'Back to Catalog')}
         </button>
 
-        <div className="bg-[#0f1b33] border border-slate-800/80 rounded-2xl p-6 space-y-5">
+        <div className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-6 space-y-5">
           <div>
             <div className="text-xs font-bold text-amber-300">{seg ? bn(seg.nameBn, seg.nameEn) : ''}</div>
             <h1 className="text-2xl font-extrabold text-white mt-1">{bn(activeExam.titleBn, activeExam.titleEn)}</h1>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="bg-[#132240] border border-slate-800 rounded-xl p-3 text-center">
+            <div className="bg-[#10452f] border border-[#174a35] rounded-xl p-3 text-center">
               <div className="text-xs text-slate-400">{bn('প্রশ্ন', 'Questions')}</div>
               <div className="text-lg font-extrabold text-white tabular-nums">{activeExam.totalQuestions}</div>
             </div>
-            <div className="bg-[#132240] border border-slate-800 rounded-xl p-3 text-center">
+            <div className="bg-[#10452f] border border-[#174a35] rounded-xl p-3 text-center">
               <div className="text-xs text-slate-400">{bn('সময়', 'Duration')}</div>
               <div className="text-lg font-extrabold text-white tabular-nums">
                 {activeExam.durationMinutes} {bn('মি.', 'm')}
               </div>
             </div>
-            <div className="bg-[#132240] border border-slate-800 rounded-xl p-3 text-center">
+            <div className="bg-[#10452f] border border-[#174a35] rounded-xl p-3 text-center">
               <div className="text-xs text-slate-400">{bn('নেগেটিভ', 'Negative')}</div>
               <div className="text-lg font-extrabold text-rose-300 tabular-nums">-{activeExam.negativeMarkPerWrong}</div>
             </div>
-            <div className="bg-[#132240] border border-slate-800 rounded-xl p-3 text-center">
+            <div className="bg-[#10452f] border border-[#174a35] rounded-xl p-3 text-center">
               <div className="text-xs text-slate-400">{bn('পাস মার্ক', 'Pass Mark')}</div>
               <div className="text-lg font-extrabold text-emerald-400 tabular-nums">{activeExam.passingMarks}</div>
             </div>
           </div>
 
-          <div className="p-4 rounded-xl bg-[#091122] border border-slate-800 text-sm text-slate-300 space-y-1.5">
+          <div className="p-4 rounded-xl bg-[#062317] border border-[#174a35] text-sm text-slate-300 space-y-1.5">
             <strong className="text-white">{bn('নির্দেশনাবলি:', 'Instructions:')}</strong>
             <p className="leading-relaxed">{bn(activeExam.instructionsBn, activeExam.instructionsEn)}</p>
           </div>
@@ -227,13 +222,13 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
     const flaggedCount = examQuestions.filter((q) => Boolean(flags[q.id])).length;
     return (
       <div className="my-5 max-w-4xl mx-auto space-y-4">
-        <div className="sticky top-[68px] z-30 bg-[#0f1b33]/95 backdrop-blur-md border border-slate-700/70 rounded-2xl p-3.5 shadow-xl space-y-2.5">
+        <div className="sticky top-[68px] z-30 bg-[#0b3624]/95 backdrop-blur-md border border-[#1e5c42]/70 rounded-2xl p-3.5 shadow-xl space-y-2.5">
           <div className="flex items-center justify-between flex-wrap gap-3">
             <div className="flex items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => setConfirmExit(true)}
-                className="px-2.5 py-1.5 rounded-lg bg-[#132240] border border-slate-700/60 text-xs font-bold"
+                className="px-2.5 py-1.5 rounded-lg bg-[#10452f] border border-[#1e5c42]/60 text-xs font-bold"
               >
                 ←
               </button>
@@ -277,7 +272,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
                 <button
                   type="button"
                   onClick={() => setConfirmExit(false)}
-                  className="px-3 py-1 rounded-lg bg-[#132240] border border-slate-700 text-white font-semibold"
+                  className="px-3 py-1 rounded-lg bg-[#10452f] border border-[#1e5c42] text-white font-semibold"
                 >
                   {bn('থাকুন', 'Stay')}
                 </button>
@@ -302,7 +297,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
             const flagged = Boolean(flags[q.id]);
             const optKeys = (['A', 'B', 'C', 'D'] as OptionKey[]).filter((k) => q.options?.[k] && q.options[k] !== '-');
             return (
-              <div key={q.id} className="bg-[#0f1b33] border border-slate-800/80 rounded-2xl p-4 sm:p-5 space-y-3">
+              <div key={q.id} className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-4 sm:p-5 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-indigo-300 tabular-nums">
                     {bn('প্রশ্ন', 'Question')} {idx + 1} / {examQuestions.length}
@@ -313,7 +308,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
                     className={`px-2.5 py-1 rounded-lg text-xs font-semibold border flex items-center gap-1.5 ${
                       flagged
                         ? 'bg-amber-500/20 border-amber-500/45 text-amber-200'
-                        : 'bg-[#132240] border-slate-700/60 text-slate-300'
+                        : 'bg-[#10452f] border-[#1e5c42]/60 text-slate-300'
                     }`}
                   >
                     <Flag className="w-3 h-3" />
@@ -334,7 +329,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
                       className={`p-3 rounded-xl border text-left text-sm transition-colors ${
                         picked === opt
                           ? 'border-indigo-500 bg-indigo-500/20 text-white font-semibold'
-                          : 'border-slate-800 bg-[#091122] text-slate-200 hover:border-slate-600'
+                          : 'border-[#174a35] bg-[#062317] text-slate-200 hover:border-[#267052]'
                       }`}
                     >
                       <strong className="mr-1.5">{opt})</strong>
@@ -347,7 +342,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
           })}
         </div>
 
-        <div className="bg-[#0f1b33] border border-slate-800/80 rounded-2xl p-4 flex items-center justify-between flex-wrap gap-3">
+        <div className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-4 flex items-center justify-between flex-wrap gap-3">
           <span className="text-sm text-slate-300 tabular-nums">
             {bn('উত্তর:', 'Answered:')} <strong className="text-white">{answeredCount}/{examQuestions.length}</strong>
           </span>
@@ -377,7 +372,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
                 setPhase('catalog');
               }
             }}
-            className="px-3.5 py-2 rounded-xl bg-[#132240] border border-slate-700/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
+            className="px-3.5 py-2 rounded-xl bg-[#10452f] border border-[#1e5c42]/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
           >
             ← {openedExternally ? bn('ক্যাটাগরিতে ফিরুন', 'Back to Category') : bn('পরীক্ষার তালিকায় ফিরুন', 'Back to Exams')}
           </button>
@@ -388,14 +383,14 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
                 setOpenedExternally(false);
                 setPhase('catalog');
               }}
-              className="px-3.5 py-2 rounded-xl bg-[#132240] border border-slate-700/60 text-sm font-semibold text-slate-300 hover:border-indigo-500 hover:text-white"
+              className="px-3.5 py-2 rounded-xl bg-[#10452f] border border-[#1e5c42]/60 text-sm font-semibold text-slate-300 hover:border-indigo-500 hover:text-white"
             >
               {bn('সকল মডেল টেস্ট', 'All Model Tests')}
             </button>
           )}
         </div>
 
-        <section className="rounded-3xl p-5 sm:p-6 bg-gradient-to-br from-[#101e3c] via-[#16264d] to-[#0f1b33] border border-slate-700/40 space-y-4">
+        <section className="rounded-3xl p-5 sm:p-6 bg-gradient-to-br from-[#0d3e2a] via-[#114c34] to-[#0b3624] border border-[#1e5c42]/50 space-y-4">
           <div className="flex items-center justify-between flex-wrap gap-3">
             <div>
               <div className="text-xs font-semibold text-indigo-300">{bn('পরীক্ষার ফলাফল ও বিশ্লেষণ', 'Result Summary')}</div>
@@ -413,25 +408,25 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-            <div className="bg-[#0f1b33] border border-slate-800 rounded-xl p-3">
+            <div className="bg-[#0b3624] border border-[#174a35] rounded-xl p-3">
               <div className="text-xs text-slate-400">{bn('প্রাপ্ত নম্বর', 'Score')}</div>
               <div className="text-xl font-extrabold text-white tabular-nums">
                 {lastAttempt.marksObtained}/{lastAttempt.totalMarks}
               </div>
             </div>
-            <div className="bg-[#0f1b33] border border-slate-800 rounded-xl p-3">
+            <div className="bg-[#0b3624] border border-[#174a35] rounded-xl p-3">
               <div className="text-xs text-slate-400">{bn('সঠিক', 'Correct')}</div>
               <div className="text-xl font-extrabold text-emerald-400 tabular-nums">{lastAttempt.correctCount}</div>
             </div>
-            <div className="bg-[#0f1b33] border border-slate-800 rounded-xl p-3">
+            <div className="bg-[#0b3624] border border-[#174a35] rounded-xl p-3">
               <div className="text-xs text-slate-400">{bn('ভুল', 'Wrong')}</div>
               <div className="text-xl font-extrabold text-rose-400 tabular-nums">{lastAttempt.wrongCount}</div>
             </div>
-            <div className="bg-[#0f1b33] border border-slate-800 rounded-xl p-3">
+            <div className="bg-[#0b3624] border border-[#174a35] rounded-xl p-3">
               <div className="text-xs text-slate-400">{bn('অনুত্তরিত', 'Skipped')}</div>
               <div className="text-xl font-extrabold text-amber-300 tabular-nums">{lastAttempt.unansweredCount}</div>
             </div>
-            <div className="bg-[#0f1b33] border border-slate-800 rounded-xl p-3">
+            <div className="bg-[#0b3624] border border-[#174a35] rounded-xl p-3">
               <div className="text-xs text-slate-400">{bn('সঠিকতা', 'Accuracy')}</div>
               <div className="text-xl font-extrabold text-indigo-300 tabular-nums">{lastAttempt.accuracyPercent}%</div>
             </div>
@@ -475,7 +470,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
             const isOpen = Boolean(resultExp[q.id]);
             const optKeys = (['A', 'B', 'C', 'D'] as OptionKey[]).filter((k) => q.options?.[k] && q.options[k] !== '-');
             return (
-              <div key={q.id} className="bg-[#0f1b33] border border-slate-800/80 rounded-2xl p-4 sm:p-5 space-y-3">
+              <div key={q.id} className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-4 sm:p-5 space-y-3">
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-slate-400">
                     #{idx + 1} {q.sourceName ? `· ${q.sourceName}` : ''}
@@ -502,7 +497,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
                           ? 'border-emerald-500 bg-emerald-500/15 text-emerald-200 font-semibold'
                           : picked === opt
                             ? 'border-rose-500 bg-rose-500/15 text-rose-200'
-                            : 'border-slate-800 bg-[#091122] text-slate-300'
+                            : 'border-[#174a35] bg-[#062317] text-slate-300'
                       }`}
                     >
                       <strong className="mr-1.5">{opt})</strong>
@@ -543,7 +538,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
       <button
         type="button"
         onClick={goBack}
-        className="px-3.5 py-2 rounded-xl bg-[#132240] border border-slate-700/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
+        className="px-3.5 py-2 rounded-xl bg-[#10452f] border border-[#1e5c42]/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
       >
         ← {bn('পূর্বের পেজে ফিরে যান', 'Back')}
       </button>
@@ -557,7 +552,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
           <select
             value={segFilter}
             onChange={(e) => setSegFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl bg-[#091122] border border-slate-700/70 text-xs sm:text-sm text-white"
+            className="px-3 py-2 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-xs sm:text-sm text-white"
           >
             <option value="all">{bn('সকল সেগমেন্ট', 'All Segments')}</option>
             {segments.map((s) => (
@@ -570,7 +565,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-[#091122] border border-slate-700/70 text-xs sm:text-sm text-white"
+              className="px-3 py-2 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-xs sm:text-sm text-white"
             >
               <option value="all">{bn('সকল অবস্থা', 'All Status')}</option>
               <option value="live">Live</option>
@@ -587,7 +582,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
           return (
             <div
               key={ex.id}
-              className="bg-[#0f1b33] border border-slate-800/80 hover:border-indigo-500/45 rounded-2xl p-5 flex flex-col justify-between gap-4 transition-colors"
+              className="bg-[#0b3624] border border-[#174a35]/80 hover:border-indigo-500/45 rounded-2xl p-5 flex flex-col justify-between gap-4 transition-colors"
             >
               <div>
                 <div className="text-xs text-slate-400">

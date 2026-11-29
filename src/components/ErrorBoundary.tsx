@@ -25,13 +25,13 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#091122] text-slate-100 flex items-center justify-center p-6">
-          <div className="max-w-lg w-full bg-[#0f1b33] border border-slate-700/60 rounded-2xl p-6 space-y-4">
+        <div className="min-h-screen bg-[#062317] text-slate-100 flex items-center justify-center p-6">
+          <div className="max-w-lg w-full bg-[#0b3624] border border-[#1e5c42]/70 rounded-2xl p-6 space-y-4">
             <h1 className="text-xl font-extrabold text-rose-300">অ্যাপ্লিকেশনে একটি ত্রুটি ঘটেছে</h1>
             <p className="text-sm text-slate-300 leading-relaxed">
               ডাটাবেজ বা পেজ লোড করার সময় সমস্যা হয়েছে। অনুগ্রহ করে পেজটি রিলোড করুন।
             </p>
-            <div className="p-3 rounded-xl bg-[#091122] border border-slate-800 text-xs font-mono text-slate-400 break-all max-h-40 overflow-y-auto">
+            <div className="p-3 rounded-xl bg-[#062317] border border-[#174a35] text-xs font-mono text-slate-400 break-all max-h-40 overflow-y-auto">
               {this.state.errorMessage}
             </div>
             <button

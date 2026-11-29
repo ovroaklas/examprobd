@@ -85,7 +85,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
     <>
       <header
         ref={headerRef}
-        className="sticky top-0 z-40 bg-[#091122]/95 backdrop-blur-md border-b border-slate-800/80"
+        className="sticky top-0 z-40 bg-[#062317]/95 backdrop-blur-md border-b border-[#174a35]/80"
       >
         <div className="max-w-[1360px] mx-auto px-4 h-[62px] flex items-center justify-between gap-4">
           {/* Zone 1: Brand (+ Back Button when away from Home) */}
@@ -95,7 +95,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
                 type="button"
                 aria-label={bn('ফিরে যান', 'Go Back')}
                 onClick={goBack}
-                className="w-8 h-8 rounded-full bg-[#0f172a] border border-slate-700/70 text-slate-200 hover:border-indigo-500 hover:text-white flex items-center justify-center transition-colors shrink-0"
+                className="w-8 h-8 rounded-full bg-[#082b1c] border border-[#1e5c42]/70 text-slate-200 hover:border-indigo-500 hover:text-white flex items-center justify-center transition-colors shrink-0"
               >
                 <ArrowLeft className="w-4 h-4" />
               </button>
@@ -121,7 +121,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
                   className={`py-2 text-sm font-semibold whitespace-nowrap shrink-0 border-b-2 transition-colors ${
                     active
                       ? 'text-white border-indigo-500'
-                      : 'text-slate-300 border-transparent hover:text-white hover:border-slate-600'
+                      : 'text-slate-300 border-transparent hover:text-white hover:border-[#267052]'
                   }`}
                 >
                   {item.label}
@@ -157,7 +157,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
               </button>
 
               {profileOpen && (
-                <div className="absolute right-0 top-11 w-72 bg-[#0f1b33] border border-slate-700/80 rounded-2xl p-3.5 shadow-2xl z-50 space-y-3">
+                <div className="absolute right-0 top-11 w-72 bg-[#0b3624] border border-[#1e5c42]/80 rounded-2xl p-3.5 shadow-2xl z-50 space-y-3">
                   <div>
                     <div className="text-[11px] font-bold text-emerald-400">
                       {user
@@ -171,15 +171,15 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
                   </div>
 
                   <div className="grid grid-cols-3 gap-1.5 text-center">
-                    <div className="bg-[#091122] rounded-lg p-2">
+                    <div className="bg-[#062317] rounded-lg p-2">
                       <div className="text-[11px] text-slate-400">{bn('পঠিত', 'Read')}</div>
                       <div className="text-sm font-bold tabular-nums">{profile.studiedIds.length}</div>
                     </div>
-                    <div className="bg-[#091122] rounded-lg p-2">
+                    <div className="bg-[#062317] rounded-lg p-2">
                       <div className="text-[11px] text-slate-400">{bn('সংরক্ষিত', 'Saved')}</div>
                       <div className="text-sm font-bold text-amber-300 tabular-nums">{profile.bookmarkedIds.length}</div>
                     </div>
-                    <div className="bg-[#091122] rounded-lg p-2">
+                    <div className="bg-[#062317] rounded-lg p-2">
                       <div className="text-[11px] text-slate-400">{bn('পরীক্ষা', 'Exams')}</div>
                       <div className="text-sm font-bold text-emerald-400 tabular-nums">{userAttempts.length}</div>
                     </div>
@@ -215,7 +215,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
                         setProfileOpen(false);
                         onOpenInfoModal('account');
                       }}
-                      className="w-full py-2 px-3 rounded-xl bg-[#132240] hover:bg-[#182a4f] border border-slate-700/60 text-slate-200 text-xs font-semibold transition-colors"
+                      className="w-full py-2 px-3 rounded-xl bg-[#10452f] hover:bg-[#15573c] border border-[#1e5c42]/60 text-slate-200 text-xs font-semibold transition-colors"
                     >
                       {bn('নাম ও লক্ষ্য সম্পাদনা', 'Edit Profile Settings')}
                     </button>
@@ -243,7 +243,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
               type="button"
               aria-label="Toggle Menu"
               onClick={() => setMobileDrawerOpen((v) => !v)}
-              className="lg:hidden w-9 h-9 rounded-xl bg-slate-900 border border-slate-700/60 text-slate-200 flex items-center justify-center"
+              className="lg:hidden w-9 h-9 rounded-xl bg-[#082b1c] border border-[#1e5c42]/60 text-slate-200 flex items-center justify-center"
             >
               {mobileDrawerOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
@@ -257,20 +257,20 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
                   setProfileOpen(false);
                   setMenuOpen((v) => !v);
                 }}
-                className="w-9 h-9 rounded-xl bg-slate-900 border border-slate-700/60 text-slate-200 hover:border-indigo-500 hover:text-white flex items-center justify-center transition-colors"
+                className="w-9 h-9 rounded-xl bg-[#082b1c] border border-[#1e5c42]/60 text-slate-200 hover:border-indigo-500 hover:text-white flex items-center justify-center transition-colors"
               >
                 <MoreVertical className="w-4 h-4" />
               </button>
 
               {menuOpen && (
-                <div className="absolute right-0 top-11 w-64 bg-[#0f1b33] border border-slate-700/80 rounded-2xl p-2 shadow-2xl z-50 space-y-1">
+                <div className="absolute right-0 top-11 w-64 bg-[#0b3624] border border-[#1e5c42]/80 rounded-2xl p-2 shadow-2xl z-50 space-y-1">
                   <button
                     type="button"
                     onClick={() => {
                       setMenuOpen(false);
                       onOpenInfoModal('about');
                     }}
-                    className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-slate-200 hover:bg-slate-800/70"
+                    className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-slate-200 hover:bg-[#15573c]/70"
                   >
                     {bn('ওয়েবসাইট সম্পর্কে', 'About Platform')}
                   </button>
@@ -280,7 +280,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
                       setMenuOpen(false);
                       onOpenInfoModal('contact');
                     }}
-                    className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-slate-200 hover:bg-slate-800/70"
+                    className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-slate-200 hover:bg-[#15573c]/70"
                   >
                     {bn('যোগাযোগ', 'Contact')}
                   </button>
@@ -290,18 +290,18 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
                       setMenuOpen(false);
                       onOpenInfoModal('help');
                     }}
-                    className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-slate-200 hover:bg-slate-800/70"
+                    className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-slate-200 hover:bg-[#15573c]/70"
                   >
                     {bn('সহায়তা কেন্দ্র', 'Help Center')}
                   </button>
-                  <hr className="border-slate-800 my-1" />
+                  <hr className="border-[#174a35] my-1" />
                   <button
                     type="button"
                     onClick={() => {
                       toggleLanguage();
                       setMenuOpen(false);
                     }}
-                    className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-slate-200 hover:bg-slate-800/70 flex items-center justify-between"
+                    className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-slate-200 hover:bg-[#15573c]/70 flex items-center justify-between"
                   >
                     <span className="flex items-center gap-2">
                       <Globe className="w-3.5 h-3.5 text-indigo-400" />
@@ -309,7 +309,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
                     </span>
                     <span className="text-[11px] text-slate-400">{lang.toUpperCase()}</span>
                   </button>
-                  <hr className="border-slate-800 my-1" />
+                  <hr className="border-[#174a35] my-1" />
                   <button
                     type="button"
                     onClick={() => {
@@ -335,7 +335,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
         </div>
 
         {/* Secondary Quick Links Strip (Desktop) */}
-        <div className="hidden lg:block bg-[#0b152a]/95 border-t border-slate-800/50">
+        <div className="hidden lg:block bg-[#082b1c]/95 border-t border-[#174a35]/50">
           <div className="max-w-[1360px] mx-auto px-4 py-1.5 flex items-center gap-5 overflow-x-auto">
             {secondaryNav.map((item) => (
               <button
@@ -354,14 +354,14 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
 
         {/* Mobile Drawer */}
         {mobileDrawerOpen && (
-          <div className="lg:hidden px-4 py-3 border-t border-slate-800 bg-[#0c172e] grid grid-cols-2 gap-2">
+          <div className="lg:hidden px-4 py-3 border-t border-[#174a35] bg-[#082b1c] grid grid-cols-2 gap-2">
             {secondaryNav.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => handleNav(item.id)}
                 className={`px-3 py-2.5 rounded-xl text-left text-xs font-semibold ${
-                  route === item.id ? 'bg-indigo-600 text-white' : 'bg-slate-900/80 text-slate-300'
+                  route === item.id ? 'bg-indigo-600 text-white' : 'bg-[#0b3624]/90 text-slate-300'
                 }`}
               >
                 {item.label}
@@ -384,7 +384,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
       {/* Mobile Bottom 5-Tab Bar */}
       <nav
         aria-label="Mobile Bottom Navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-[#091122]/95 backdrop-blur-md border-t border-slate-800 grid grid-cols-5"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-[#062317]/95 backdrop-blur-md border-t border-[#174a35] grid grid-cols-5"
       >
         {[
           { id: 'home' as AppRoute, label: bn('হোম', 'Home') },

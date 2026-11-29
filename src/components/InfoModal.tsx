@@ -36,12 +36,12 @@ export const InfoModal: React.FC<InfoModalProps> = ({ type, onClose, onOpenLogin
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[#04150e]/85 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-md bg-[#0f1b33] border border-slate-700/70 rounded-2xl p-6 shadow-2xl space-y-4">
+      <div className="w-full max-w-md bg-[#0b3624] border border-[#1e5c42]/70 rounded-2xl p-6 shadow-2xl space-y-4">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-indigo-500/20 text-indigo-300 flex items-center justify-center">
@@ -53,7 +53,7 @@ export const InfoModal: React.FC<InfoModalProps> = ({ type, onClose, onOpenLogin
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="w-8 h-8 rounded-lg bg-[#091122] border border-slate-700/60 text-slate-300 hover:text-white flex items-center justify-center"
+            className="w-8 h-8 rounded-lg bg-[#062317] border border-[#1e5c42]/60 text-slate-300 hover:text-white flex items-center justify-center"
           >
             <X className="w-4 h-4" />
           </button>
@@ -76,7 +76,7 @@ export const InfoModal: React.FC<InfoModalProps> = ({ type, onClose, onOpenLogin
                 'For questions, suggestions, or technical support, reach out via email:'
               )}
             </p>
-            <div className="p-3 rounded-xl bg-[#091122] border border-slate-800 font-mono text-xs text-indigo-300">
+            <div className="p-3 rounded-xl bg-[#062317] border border-[#174a35] font-mono text-xs text-indigo-300">
               {siteSettings.contactEmail}
             </div>
           </div>
@@ -119,7 +119,7 @@ export const InfoModal: React.FC<InfoModalProps> = ({ type, onClose, onOpenLogin
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#091122] border border-slate-700/70 text-sm text-white"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-white"
               />
             </div>
 
@@ -130,7 +130,7 @@ export const InfoModal: React.FC<InfoModalProps> = ({ type, onClose, onOpenLogin
               <select
                 value={targetSegmentId}
                 onChange={(e) => setTargetSegmentId(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#091122] border border-slate-700/70 text-sm text-white"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-white"
               >
                 {segments.map((s) => (
                   <option key={s.id} value={s.id}>

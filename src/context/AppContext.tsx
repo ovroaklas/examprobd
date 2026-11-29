@@ -32,6 +32,7 @@ import {
   toFirestoreQuestionPayload,
   type BatchOp,
 } from '../lib/firebase';
+import { sortExamsBySerial } from '../data/modelTestBuilder';
 import { DEFAULT_SITE_SETTINGS, SEED_EXAMS, SEED_QUESTIONS, SEED_SEGMENTS } from '../data/seedData';
 import type {
   AppRoute,
@@ -408,8 +409,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
     const cloudIds = new Set(filteredCloud.map((e) => e.id));
     const localSeed = SEED_EXAMS.filter((e) => !cloudIds.has(e.id) && !deletedIds.has(e.id));
-    return [...filteredCloud, ...localSeed];
-  }, [cloudExams, deletedIds]);
+    return sortExamsBySerial([...filteredCloud, ...localSeed], segments);
+  }, [cloudExams, deletedIds, segments]);
 
   const leaderboard = useMemo(() => {
     const map = new Map<string, ExamAttempt>();

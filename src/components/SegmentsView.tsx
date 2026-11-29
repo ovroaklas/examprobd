@@ -38,7 +38,11 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
     return exams
       .filter((e) => e.segmentId === seg.id)
       .slice()
-      .sort((a, b) => extractModelTestSerial(a) - extractModelTestSerial(b));
+      .sort((a, b) => {
+        const diff = extractModelTestSerial(a) - extractModelTestSerial(b);
+        if (diff !== 0) return diff;
+        return a.id.localeCompare(b.id, undefined, { numeric: true });
+      });
   }, [exams, seg]);
 
   const bestScoreByExamId = useMemo(() => {
@@ -63,14 +67,14 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
           <button
             type="button"
             onClick={goBack}
-            className="px-3.5 py-2 rounded-xl bg-[#132240] border border-slate-700/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
+            className="px-3.5 py-2 rounded-xl bg-[#10452f] border border-[#1e5c42]/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
           >
             ← {bn('পূর্বের পেজে ফিরে যান', 'Back')}
           </button>
           <button
             type="button"
             onClick={() => navigate('admin')}
-            className="px-3.5 py-2 rounded-xl bg-[#132240] border border-slate-700/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
+            className="px-3.5 py-2 rounded-xl bg-[#10452f] border border-[#1e5c42]/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
           >
             {bn('অ্যাডমিন কন্ট্রোল প্যানেল', 'Admin Panel')}
           </button>
@@ -85,14 +89,14 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
             return (
               <div
                 key={s.id}
-                className="bg-[#0f1b33] border border-slate-800/80 hover:border-indigo-500/45 rounded-2xl p-5 flex flex-col justify-between transition-colors"
+                className="bg-[#0b3624] border border-[#174a35]/80 hover:border-indigo-500/45 rounded-2xl p-5 flex flex-col justify-between transition-colors"
               >
                 <div>
                   <div className="text-xs font-semibold text-indigo-300">{s.nameEn}</div>
                   <h2 className="text-lg font-extrabold text-white mt-1 mb-2">{bn(s.nameBn, s.nameEn)}</h2>
                   <p className="text-xs text-slate-300 leading-relaxed">{bn(s.descriptionBn, s.descriptionEn)}</p>
                 </div>
-                <div className="flex items-center justify-between mt-4 pt-3 border-t border-slate-800">
+                <div className="flex items-center justify-between mt-4 pt-3 border-t border-[#174a35]">
                   <span className="text-xs text-slate-400 tabular-nums">
                     {bn(
                       `${toBnDigits(eCnt)}টি মডেল টেস্ট · ${toBnDigits(qCnt)}টি প্রশ্ন`,
@@ -124,21 +128,21 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
           <button
             type="button"
             onClick={goBack}
-            className="px-3.5 py-2 rounded-xl bg-[#132240] border border-slate-700/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
+            className="px-3.5 py-2 rounded-xl bg-[#10452f] border border-[#1e5c42]/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
           >
             ← {bn('ফিরে যান', 'Back')}
           </button>
           <button
             type="button"
             onClick={() => navigate('segments')}
-            className="px-3.5 py-2 rounded-xl bg-[#132240] border border-slate-700/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
+            className="px-3.5 py-2 rounded-xl bg-[#10452f] border border-[#1e5c42]/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
           >
             {bn('সকল বিভাগ', 'All Segments')}
           </button>
         </div>
       </div>
 
-      <section className="rounded-3xl p-5 sm:p-6 bg-gradient-to-br from-[#101e3c] via-[#16264d] to-[#0f1b33] border border-slate-700/40">
+      <section className="rounded-3xl p-5 sm:p-6 bg-gradient-to-br from-[#0d3e2a] via-[#114c34] to-[#0b3624] border border-[#1e5c42]/50">
         <div className="text-xs font-semibold text-amber-300">{seg.nameEn}</div>
         <h1 className="text-2xl font-extrabold text-white mt-1">{bn(seg.nameBn, seg.nameEn)}</h1>
         <p className="text-sm text-slate-300 mt-1.5 max-w-3xl">{bn(seg.descriptionBn, seg.descriptionEn)}</p>
@@ -171,7 +175,7 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
       </section>
 
       {/* Primary Switcher: Serial Model Tests shown first on category entry */}
-      <div className="flex items-center justify-between flex-wrap gap-3 border-b border-slate-800 pb-3">
+      <div className="flex items-center justify-between flex-wrap gap-3 border-b border-[#174a35] pb-3">
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -179,7 +183,7 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
             className={`px-4 py-2 rounded-xl text-sm font-bold transition-colors tabular-nums ${
               activeTab === 'tests'
                 ? 'bg-indigo-600 text-white shadow-sm'
-                : 'bg-[#132240] text-slate-300 hover:text-white border border-slate-700/60'
+                : 'bg-[#10452f] text-slate-300 hover:text-white border border-[#1e5c42]/60'
             }`}
           >
             {bn(`মডেল টেস্ট সিরিজ (${toBnDigits(segExams.length)})`, `Model Tests (${segExams.length})`)}
@@ -190,7 +194,7 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
             className={`px-4 py-2 rounded-xl text-sm font-bold transition-colors tabular-nums ${
               activeTab === 'questions'
                 ? 'bg-emerald-600 text-white shadow-sm'
-                : 'bg-[#132240] text-slate-300 hover:text-white border border-slate-700/60'
+                : 'bg-[#10452f] text-slate-300 hover:text-white border border-[#1e5c42]/60'
             }`}
           >
             {bn(`প্রশ্নব্যাংক (${toBnDigits(segQs.length)})`, `Question Bank (${segQs.length})`)}
@@ -226,8 +230,7 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {segExams.map((ex, idx) => {
-              const serialNum = extractModelTestSerial(ex);
-              const displaySerial = serialNum !== 999 ? serialNum : idx + 1;
+              const displaySerial = idx + 1;
               const serialStrEn = String(displaySerial).padStart(2, '0');
               const serialStrBn = toBnDigits(serialStrEn);
               const best = bestScoreByExamId.get(ex.id);
@@ -237,7 +240,7 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
                   key={ex.id}
                   type="button"
                   onClick={() => openExamInstructions(ex)}
-                  className="group text-left bg-[#0f1b33] hover:bg-[#132242] border border-slate-800/90 hover:border-indigo-500/60 rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4 transition-all active:scale-[0.99]"
+                  className="group text-left bg-[#0b3624] hover:bg-[#10452f] border border-[#174a35]/90 hover:border-indigo-500/60 rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4 transition-all active:scale-[0.99]"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
@@ -274,7 +277,7 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
                     ) : null}
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 text-xs text-slate-300 bg-[#091122]/80 border border-slate-800/80 rounded-xl px-3 py-2 tabular-nums">
+                  <div className="grid grid-cols-3 gap-2 text-xs text-slate-300 bg-[#062317]/85 border border-[#174a35]/80 rounded-xl px-3 py-2 tabular-nums">
                     <div className="flex items-center gap-1.5">
                       <FileCheck2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
                       <span>{bn(`${toBnDigits(ex.totalQuestions)} প্রশ্ন`, `${ex.totalQuestions} Qs`)}</span>

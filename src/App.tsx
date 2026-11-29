@@ -64,7 +64,7 @@ const AppShell: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#091122] text-slate-100 flex flex-col pb-16 lg:pb-0">
+    <div className="min-h-screen bg-[#062317] text-slate-100 flex flex-col pb-16 lg:pb-0">
       <Header
         onOpenLogin={(mode) => setLoginModalState({ open: true, mode })}
         onOpenInfoModal={(type) => setInfoModal(type)}
@@ -84,7 +84,7 @@ const AppShell: React.FC = () => {
         )}
       </main>
 
-      <footer className="border-t border-slate-800/80 bg-[#0b152a]/80 mt-8">
+      <footer className="border-t border-[#174a35]/80 bg-[#082b1c]/90 mt-8">
         <div className="max-w-[1360px] mx-auto px-4 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-400">
           <div>
             <strong className="text-slate-200">{siteSettings.siteName}</strong> ·{' '}
@@ -131,7 +131,7 @@ const AppShell: React.FC = () => {
               ? 'bg-emerald-950/95 border-emerald-500/50 text-emerald-100'
               : toast.type === 'error'
                 ? 'bg-rose-950/95 border-rose-500/50 text-rose-100'
-                : 'bg-[#0f1b33]/95 border-indigo-500/50 text-indigo-100'
+                : 'bg-[#0b3624]/95 border-emerald-500/50 text-emerald-100'
           }`}
         >
           {toast.text}

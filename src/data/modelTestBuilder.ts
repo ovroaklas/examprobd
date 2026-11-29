@@ -1,23 +1,75 @@
 import type { Exam, ExamSegment, Question } from '../types';
 
 const BN_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+const BN_TO_EN_MAP: Record<string, string> = {
+  '০': '0',
+  '১': '1',
+  '২': '2',
+  '৩': '3',
+  '৪': '4',
+  '৫': '5',
+  '৬': '6',
+  '৭': '7',
+  '৮': '8',
+  '৯': '9',
+};
 
 export function toBnDigits(value: string | number): string {
   return String(value).replace(/\d/g, (d) => BN_DIGITS[Number(d)] ?? d);
 }
 
+export function toEnDigits(value: string | number): string {
+  return String(value).replace(/[০-৯]/g, (d) => BN_TO_EN_MAP[d] ?? d);
+}
+
 export function extractModelTestSerial(exam: Pick<Exam, 'id' | 'titleBn' | 'titleEn'>): number {
-  const idMatch = exam.id.match(/-mt-(\d+)$/i) || exam.id.match(/-(\d+)$/);
-  if (idMatch) {
-    const n = Number(idMatch[1]);
+  const mtMatch = exam.id.match(/-mt-(\d+)/i);
+  if (mtMatch) {
+    const n = Number(mtMatch[1]);
     if (Number.isFinite(n) && n > 0) return n;
   }
-  const enMatch = (exam.titleEn || '').match(/(\d+)\s*$/);
-  if (enMatch) {
-    const n = Number(enMatch[1]);
-    if (Number.isFinite(n) && n > 0) return n;
+
+  for (const rawTitle of [exam.titleBn, exam.titleEn]) {
+    if (!rawTitle) continue;
+    const norm = toEnDigits(rawTitle);
+    const labeledMatch = norm.match(/(?:মডেল\s*টেস্ট|model\s*test|test|সেট|set|পর্ব|part)\s*[-–—:#]*\s*(\d+)/i);
+    if (labeledMatch) {
+      const n = Number(labeledMatch[1]);
+      if (Number.isFinite(n) && n > 0 && n <= 500) return n;
+    }
   }
-  return 999;
+
+  for (const rawTitle of [exam.titleEn, exam.titleBn]) {
+    if (!rawTitle) continue;
+    const norm = toEnDigits(rawTitle).trim();
+    const trailingMatch = norm.match(/(\d+)\s*$/);
+    if (trailingMatch) {
+      const n = Number(trailingMatch[1]);
+      if (Number.isFinite(n) && n > 0 && n <= 500) return n;
+    }
+  }
+
+  // Avoid matching random timestamp/salt suffixes like exam-1732859123456-482
+  if (!/-\d{10,}-\d+$/.test(exam.id)) {
+    const idMatch = exam.id.match(/-(\d+)$/);
+    if (idMatch) {
+      const n = Number(idMatch[1]);
+      if (Number.isFinite(n) && n > 0 && n <= 500) return n;
+    }
+  }
+
+  return 999999;
+}
+
+export function sortExamsBySerial(exams: Exam[], segments: ExamSegment[]): Exam[] {
+  const segOrderMap = new Map(segments.map((s, idx) => [s.id, Number(s.order) || idx + 1]));
+  return exams.slice().sort((a, b) => {
+    const segDiff = (segOrderMap.get(a.segmentId) ?? 999) - (segOrderMap.get(b.segmentId) ?? 999);
+    if (segDiff !== 0) return segDiff;
+    const serialDiff = extractModelTestSerial(a) - extractModelTestSerial(b);
+    if (serialDiff !== 0) return serialDiff;
+    return a.id.localeCompare(b.id, undefined, { numeric: true });
+  });
 }
 
 export function buildSegmentModelTests(
