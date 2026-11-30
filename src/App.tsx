@@ -10,6 +10,7 @@ import { HomeView } from './components/HomeView';
 import { InfoModal, type InfoModalType } from './components/InfoModal';
 import { LeaderboardView } from './components/LeaderboardView';
 import { LoginModal } from './components/LoginModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { ReadingView } from './components/ReadingView';
 import { SegmentsView } from './components/SegmentsView';
 import { UserDashboardView } from './components/UserDashboardView';
@@ -121,6 +122,8 @@ const AppShell: React.FC = () => {
         onClose={() => setInfoModal(null)}
         onOpenLogin={() => setLoginModalState({ open: true, mode: 'user' })}
       />
+
+      <OfflineIndicator />
 
       {toast && (
         <div

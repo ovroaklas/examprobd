@@ -50,6 +50,26 @@ import { MINISTRY_EXTRA_QUESTIONS_5 } from './banks/ministryBank5';
 import { DEFENCE_EXTRA_QUESTIONS_5 } from './banks/defenceBank5';
 import { PREVIOUS_EXTRA_QUESTIONS_5 } from './banks/previousBank5';
 import { OTHER_EXTRA_QUESTIONS_5 } from './banks/otherBank5';
+import { BCS_EXTRA_QUESTIONS_6 } from './banks/bcsBank6';
+import { PRIMARY_EXTRA_QUESTIONS_6 } from './banks/primaryBank6';
+import { NTRCA_EXTRA_QUESTIONS_6 } from './banks/ntrcaBank6';
+import { BANK_EXTRA_QUESTIONS_6 } from './banks/bankJobBank6';
+import { RAILWAY_EXTRA_QUESTIONS_6 } from './banks/railwayBank6';
+import { GOVT_EXTRA_QUESTIONS_6 } from './banks/govtBank6';
+import { MINISTRY_EXTRA_QUESTIONS_6 } from './banks/ministryBank6';
+import { DEFENCE_EXTRA_QUESTIONS_6 } from './banks/defenceBank6';
+import { PREVIOUS_EXTRA_QUESTIONS_6 } from './banks/previousBank6';
+import { OTHER_EXTRA_QUESTIONS_6 } from './banks/otherBank6';
+import { BCS_EXTRA_QUESTIONS_7 } from './banks/bcsBank7';
+import { PRIMARY_EXTRA_QUESTIONS_7 } from './banks/primaryBank7';
+import { NTRCA_EXTRA_QUESTIONS_7 } from './banks/ntrcaBank7';
+import { BANK_EXTRA_QUESTIONS_7 } from './banks/bankJobBank7';
+import { RAILWAY_EXTRA_QUESTIONS_7 } from './banks/railwayBank7';
+import { GOVT_EXTRA_QUESTIONS_7 } from './banks/govtBank7';
+import { MINISTRY_EXTRA_QUESTIONS_7 } from './banks/ministryBank7';
+import { DEFENCE_EXTRA_QUESTIONS_7 } from './banks/defenceBank7';
+import { PREVIOUS_EXTRA_QUESTIONS_7 } from './banks/previousBank7';
+import { OTHER_EXTRA_QUESTIONS_7 } from './banks/otherBank7';
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   siteName: 'JOB EXAM PRO',
@@ -551,6 +571,26 @@ export const SEED_QUESTIONS: Question[] = [
   ...DEFENCE_EXTRA_QUESTIONS_5,
   ...PREVIOUS_EXTRA_QUESTIONS_5,
   ...OTHER_EXTRA_QUESTIONS_5,
+  ...BCS_EXTRA_QUESTIONS_6,
+  ...PRIMARY_EXTRA_QUESTIONS_6,
+  ...NTRCA_EXTRA_QUESTIONS_6,
+  ...BANK_EXTRA_QUESTIONS_6,
+  ...RAILWAY_EXTRA_QUESTIONS_6,
+  ...GOVT_EXTRA_QUESTIONS_6,
+  ...MINISTRY_EXTRA_QUESTIONS_6,
+  ...DEFENCE_EXTRA_QUESTIONS_6,
+  ...PREVIOUS_EXTRA_QUESTIONS_6,
+  ...OTHER_EXTRA_QUESTIONS_6,
+  ...BCS_EXTRA_QUESTIONS_7,
+  ...PRIMARY_EXTRA_QUESTIONS_7,
+  ...NTRCA_EXTRA_QUESTIONS_7,
+  ...BANK_EXTRA_QUESTIONS_7,
+  ...RAILWAY_EXTRA_QUESTIONS_7,
+  ...GOVT_EXTRA_QUESTIONS_7,
+  ...MINISTRY_EXTRA_QUESTIONS_7,
+  ...DEFENCE_EXTRA_QUESTIONS_7,
+  ...PREVIOUS_EXTRA_QUESTIONS_7,
+  ...OTHER_EXTRA_QUESTIONS_7,
 ];
 
 export const SEED_EXAMS: Exam[] = buildSegmentModelTests(SEED_SEGMENTS, SEED_QUESTIONS, 100);

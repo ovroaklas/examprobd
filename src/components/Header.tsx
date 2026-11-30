@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import type { AppRoute } from '../types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeaderProps {
   onOpenLogin: (mode: 'user' | 'admin') => void;
@@ -130,8 +131,9 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
             })}
           </nav>
 
-          {/* Zone 3: User Auth / Profile + Menu */}
+          {/* Zone 3: Install App + User Auth / Profile + Menu */}
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton />
             <div className="relative">
               <button
                 type="button"

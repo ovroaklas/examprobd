@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#062317" />
+      <stop offset="55%" stop-color="#0b3b27" />
+      <stop offset="100%" stop-color="#115e3d" />
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#34d399" />
+      <stop offset="100%" stop-color="#10b981" />
+    </linearGradient>
+    <linearGradient id="goldGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fde68a" />
+      <stop offset="100%" stop-color="#f59e0b" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bgGrad)" />
+  <rect x="24" y="24" width="464" height="464" rx="92" fill="none" stroke="#10b981" stroke-opacity="0.28" stroke-width="6" />
+  <!-- Shield emblem safely inside central 70% zone -->
+  <path
+    d="M256 98 L374 146 V246 C374 324 324 384 256 414 C188 384 138 324 138 246 V146 Z"
+    fill="#07291b"
+    stroke="url(#accentGrad)"
+    stroke-width="14"
+    stroke-linejoin="round"
+  />
+  <!-- Inner exam card / book accent -->
+  <path
+    d="M196 190 H316 M196 226 H286"
+    stroke="#a7f3d0"
+    stroke-width="14"
+    stroke-linecap="round"
+    stroke-opacity="0.7"
+  />
+  <!-- Bold Checkmark badge -->
+  <circle cx="256" cy="294" r="56" fill="url(#accentGrad)" />
+  <path
+    d="M228 294 L248 314 L288 272"
+    fill="none"
+    stroke="#042115"
+    stroke-width="16"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Top crown star -->
+  <polygon
+    points="256,126 264,144 284,146 269,159 273,178 256,168 239,178 243,159 228,146 248,144"
+    fill="url(#goldGrad)"
+  />
+</svg>

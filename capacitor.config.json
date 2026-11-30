@@ -1,0 +1,10 @@
+{
+  "appId": "com.jobexampro.app",
+  "appName": "JOB EXAM PRO",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "android": {
+    "backgroundColor": "#062317",
+    "allowMixedContent": false
+  }
+}
