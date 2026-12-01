@@ -1,7 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Check,
-  CheckCircle2,
   Copy,
   Download,
   ExternalLink,
@@ -10,50 +9,20 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useApkDownload } from '../hooks/useApkDownload';
 import { usePWAInstall } from '../hooks/usePWAInstall';
-
-interface ApkInfo {
-  available: boolean;
-  sizeBytes: number;
-  filename: string;
-  downloadUrl: string;
-}
-
-function formatFileSize(bytes: number): string {
-  if (!bytes || bytes <= 0) return '';
-  const mb = bytes / (1024 * 1024);
-  return `${mb.toFixed(1)} MB`;
-}
 
 export const PWAInstallButton: React.FC = () => {
   const { bn } = useApp();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const { hasApk, isServerApk, downloadUrl, sizeLabel } = useApkDownload();
   const [showModal, setShowModal] = useState(false);
-  const [apkInfo, setApkInfo] = useState<ApkInfo | null>(null);
-  const [downloadStarted, setDownloadStarted] = useState(false);
   const [showTwaSetup, setShowTwaSetup] = useState(false);
   const [packageName, setPackageName] = useState('studio.ai.job_exam_pro_1.twa');
   const [sha256Input, setSha256Input] = useState(
     'A7:55:EB:1B:A9:9B:ED:77:74:1F:D0:A6:E2:9D:E2:08:3C:5C:B6:54:99:D5:4F:61:BF:20:DD:51:25:21:1C:E3'
   );
   const [copiedKey, setCopiedKey] = useState<'url' | 'json' | 'env' | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    fetch('/api/apk-info')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: ApkInfo | null) => {
-        if (active && data) {
-          setApkInfo(data);
-        }
-      })
-      .catch(() => {
-        // Ignore network error when offline
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const currentOrigin =
     typeof window !== 'undefined' ? window.location.origin : 'https://jobexampro.app';
@@ -72,7 +41,7 @@ export const PWAInstallButton: React.FC = () => {
           relation: ['delegate_permission/common.handle_all_urls'],
           target: {
             namespace: 'android_app',
-            package_name: packageName.trim() || 'com.jobexampro.app',
+            package_name: packageName.trim() || 'studio.ai.job_exam_pro_1.twa',
             sha256_cert_fingerprints: normalizedFingerprints,
           },
         },
@@ -102,23 +71,38 @@ export const PWAInstallButton: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
-  if (isInstalled) {
+  if (isInstalled && !hasApk) {
     return null;
   }
 
-  const sizeLabel = apkInfo?.available ? formatFileSize(apkInfo.sizeBytes) : '';
-
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setShowModal(true)}
-        className="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-sm transition-colors"
-        title={bn('অ্যাপ ইনস্টল ও Android APK সেটআপ', 'Install App & Android APK Setup')}
-      >
-        <Download className="w-3.5 h-3.5" />
-        <span className="hidden sm:inline">{bn('অ্যাপ / APK', 'App / APK')}</span>
-      </button>
+      {hasApk ? (
+        <a
+          href={downloadUrl}
+          {...(isServerApk
+            ? { download: 'JOB-EXAM-PRO.apk' }
+            : { target: '_blank', rel: 'noopener noreferrer' })}
+          className="h-9 px-2.5 sm:px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] sm:text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-sm transition-colors"
+          title={bn('সরাসরি Android APK ডাউনলোড করুন', 'Download Ready Android APK')}
+        >
+          <Download className="w-3.5 h-3.5 shrink-0" />
+          <span>
+            {bn('APK ডাউনলোড', 'Download APK')}
+            {sizeLabel ? ` (${sizeLabel})` : ''}
+          </span>
+        </a>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setShowModal(true)}
+          className="h-9 px-2.5 sm:px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] sm:text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-sm transition-colors"
+          title={bn('অ্যাপ ইনস্টল করুন', 'Install App')}
+        >
+          <Download className="w-3.5 h-3.5 shrink-0" />
+          <span>{bn('অ্যাপ / APK', 'App / APK')}</span>
+        </button>
+      )}
 
       {showModal && (
         <div
@@ -155,87 +139,48 @@ export const PWAInstallButton: React.FC = () => {
               </button>
             </div>
 
-            {apkInfo?.available && (
+            {!isInstalled && (
               <div className="rounded-xl bg-[#062317] border border-emerald-500/30 p-4 space-y-3">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-emerald-300 flex items-center gap-1.5">
-                    <ShieldCheck className="w-4 h-4" />
-                    {bn('রেডি ইনস্টলেবল .APK ফাইল', 'Ready Installable .APK Package')}
+                <div className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                  <span>
+                    {bn(
+                      'ব্রাউজার থেকে ইনস্টল করুন (লিংক বার ছাড়াই ফুল-স্ক্রিন PWA)',
+                      'Install via Browser (Full-Screen PWA Without URL Bar)'
+                    )}
                   </span>
-                  {sizeLabel && (
-                    <span className="px-2 py-0.5 rounded-md bg-[#0f452e] text-emerald-200 font-mono text-[11px]">
-                      {sizeLabel}
-                    </span>
-                  )}
                 </div>
 
-                <a
-                  href="/api/download-apk"
-                  download="JOB-EXAM-PRO.apk"
-                  onClick={() => setDownloadStarted(true)}
-                  className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-lg transition-colors"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>
-                    {bn('সরাসরি APK ডাউনলোড করুন', 'Download Ready APK Now')}
-                    {sizeLabel ? ` (${sizeLabel})` : ''}
-                  </span>
-                </a>
-
-                {downloadStarted && (
-                  <div className="flex items-center gap-2 text-xs text-emerald-300 bg-emerald-950/60 border border-emerald-500/30 rounded-lg px-3 py-2">
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>
+                {isInstallable ? (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const ok = await install();
+                      if (ok) setShowModal(false);
+                    }}
+                    className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <Smartphone className="w-4 h-4" />
+                    <span>{bn('১-ক্লিকে অ্যাপ ইনস্টল করুন', 'Install App in 1 Click')}</span>
+                  </button>
+                ) : (
+                  <ol className="list-decimal pl-4 space-y-1.5 text-xs text-slate-300 leading-relaxed">
+                    <li>
                       {bn(
-                        'ডাউনলোড শুরু হয়েছে! ডাউনলোড শেষ হলে ফাইলে ট্যাপ করে Install করুন।',
-                        'Download started! Open the downloaded APK file to install.'
+                        'Android Chrome ব্রাউজারে উপরে ডানের ⋮ মেনুতে ট্যাপ করুন।',
+                        'Open this site in Android Chrome and tap the ⋮ menu.'
                       )}
-                    </span>
-                  </div>
+                    </li>
+                    <li>
+                      {bn(
+                        '"Install app" (অথবা "Add to Home screen" → "Install") সিলেক্ট করুন।',
+                        'Tap "Install app" (or "Add to Home screen" → "Install").'
+                      )}
+                    </li>
+                  </ol>
                 )}
               </div>
             )}
-
-            <div className="rounded-xl bg-[#062317] border border-emerald-500/30 p-4 space-y-3">
-              <div className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 shrink-0" />
-                <span>
-                  {bn(
-                    'লিংক/URL বার ছাড়াই ফোনে অ্যাপ ইনস্টল করুন (PWA)',
-                    'Install Full-Screen App Without URL Bar (PWA)'
-                  )}
-                </span>
-              </div>
-
-              {isInstallable ? (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const ok = await install();
-                    if (ok) setShowModal(false);
-                  }}
-                  className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-lg transition-colors"
-                >
-                  <Smartphone className="w-4 h-4" />
-                  <span>{bn('১-ক্লিকে অ্যাপ ইনস্টল করুন', 'Install App in 1 Click')}</span>
-                </button>
-              ) : (
-                <ol className="list-decimal pl-4 space-y-1.5 text-xs text-slate-300 leading-relaxed">
-                  <li>
-                    {bn(
-                      'Android Chrome ব্রাউজারে উপরে ডানের ⋮ মেনুতে ট্যাপ করুন।',
-                      'Open this site in Android Chrome and tap the ⋮ menu.'
-                    )}
-                  </li>
-                  <li>
-                    {bn(
-                      '"Install app" (অথবা "Add to Home screen" → "Install") সিলেক্ট করুন। ("Create shortcut" নয় — "Install" দিলে কোনো ওয়েবসাইট লিংক দেখাবে না।)',
-                      'Tap "Install app" (choose "Install", not "Create shortcut", so no website URL bar appears).'
-                    )}
-                  </li>
-                </ol>
-              )}
-            </div>
 
             <div className="rounded-xl bg-[#062317] border border-[#1e5c42]/70 p-4 space-y-2.5">
               <button
@@ -245,8 +190,8 @@ export const PWAInstallButton: React.FC = () => {
               >
                 <span>
                   {bn(
-                    'ওয়েবসাইট লিংক দিয়ে APK বানালে URL বার বন্ধ করার সেটআপ',
-                    'Hide URL Bar in PWABuilder / Website-to-APK Builds'
+                    'অ্যাডমিন / ডেভেলপার TWA (assetlinks.json) তথ্য',
+                    'Admin / Developer TWA (assetlinks.json) Info'
                   )}
                 </span>
                 <span className="text-[11px] text-slate-300 underline">
@@ -256,13 +201,6 @@ export const PWAInstallButton: React.FC = () => {
 
               {showTwaSetup && (
                 <div className="space-y-3 pt-1 text-xs text-slate-300">
-                  <p className="leading-relaxed text-slate-300/90">
-                    {bn(
-                      'PWABuilder বা TWA দিয়ে বানানো APK-তে উপরের লিংক বার সরাতে আপনার APK-এর SHA-256 fingerprint এখানে দিন, তারপর সাইটের Settings > Secrets-এ ANDROID_SHA256_FINGERPRINTS হিসেবে সেট করুন (অথবা assetlinks.json ডাউনলোড করুন)।',
-                      'To hide the top URL bar in a PWABuilder/TWA APK, enter your APK signing SHA-256 fingerprint below and set it as ANDROID_SHA256_FINGERPRINTS in Settings > Secrets (or host assetlinks.json at /.well-known/assetlinks.json).'
-                    )}
-                  </p>
-
                   <div className="flex items-center gap-2">
                     <input
                       type="text"
@@ -294,7 +232,7 @@ export const PWAInstallButton: React.FC = () => {
                       type="text"
                       value={packageName}
                       onChange={(e) => setPackageName(e.target.value)}
-                      placeholder="com.jobexampro.app"
+                      placeholder="studio.ai.job_exam_pro_1.twa"
                       className="w-full px-3 py-2 rounded-lg bg-[#0b3624] border border-[#1e5c42] text-xs text-white font-mono placeholder:text-slate-500"
                     />
                     <input
@@ -334,13 +272,6 @@ export const PWAInstallButton: React.FC = () => {
                       </button>
                     </div>
                   )}
-
-                  <p className="text-[11px] text-emerald-300/90 leading-relaxed">
-                    {bn(
-                      'টিপস: প্রজেক্টের GitHub Actions Capacitor ওয়ার্কফ্লো দিয়ে APK বানালে সাইটটি অফলাইন ফাইলে চলে, তাই কোনো assetlinks.json ছাড়াই URL বার সম্পূর্ণ বন্ধ থাকে।',
-                      'Tip: Building via the included GitHub Actions Capacitor workflow bundles the site locally inside the APK, so no URL bar ever appears.'
-                    )}
-                  </p>
                 </div>
               )}
             </div>

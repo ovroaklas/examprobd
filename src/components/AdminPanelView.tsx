@@ -18,6 +18,7 @@ import {
   Plus,
   Search,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Trash2,
   Upload,
@@ -56,6 +57,7 @@ import {
   splitBulkPapers,
   stripLeadingQuestionNumber,
 } from '../utils/pdfExtractor';
+import { AdminApkManager } from './AdminApkManager';
 import { PdfDiagnosticPanel } from './PdfDiagnosticPanel';
 
 export const AdminPanelView: React.FC = () => {
@@ -80,7 +82,7 @@ export const AdminPanelView: React.FC = () => {
     showToast,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'create' | 'edit' | 'diagnostics'>('create');
+  const [activeTab, setActiveTab] = useState<'create' | 'edit' | 'diagnostics' | 'apk'>('create');
   const [createMode, setCreateMode] = useState<'single' | 'bulk'>('single');
   const [lastDiagnostic, setLastDiagnostic] = useState<ExtractionDiagnosticTrace | null>(null);
 
@@ -1597,6 +1599,19 @@ a) 48  b) 58  c) 79  d) 100
               : bn('PDF ডায়াগনস্টিক', 'PDF Diagnostics')}
           </span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('apk')}
+          className={`px-4 py-2.5 rounded-xl text-sm font-bold border transition-colors flex items-center gap-2 ${
+            activeTab === 'apk'
+              ? 'bg-emerald-600 border-emerald-500 text-white'
+              : 'bg-[#0b3624] border-[#174a35] text-slate-300 hover:text-white'
+          }`}
+        >
+          <Smartphone className="w-4 h-4" />
+          <span>{bn('APK আপলোড / ডাউনলোড সেটিংস', 'APK Upload & Download')}</span>
+        </button>
       </div>
 
       {/* TAB 1: CREATE QUESTION PAPER */}
@@ -2829,6 +2844,9 @@ a) 48  b) 58  c) 79  d) 100
           onSyncColMode={setPdfColMode}
         />
       )}
+
+      {/* TAB 4: APK UPLOAD & DOWNLOAD SETTINGS */}
+      {activeTab === 'apk' && <AdminApkManager />}
 
       {/* Verify Segment & Publish Modal */}
       {verifyModalOpen && (

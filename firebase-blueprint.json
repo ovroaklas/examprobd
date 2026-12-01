@@ -531,6 +531,9 @@
         "helpBn": { "type": "string", "maxLength": 2000 },
         "helpEn": { "type": "string", "maxLength": 2000 },
         "defaultLanguage": { "type": "string", "enum": ["bn", "en"] },
+        "apkDownloadUrl": { "type": "string", "maxLength": 1000 },
+        "apkVersion": { "type": "string", "maxLength": 40 },
+        "apkSizeLabel": { "type": "string", "maxLength": 40 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["siteName", "defaultLanguage"]

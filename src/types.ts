@@ -24,6 +24,9 @@ export interface SiteSettings {
   helpBn: string;
   helpEn: string;
   defaultLanguage: 'bn' | 'en';
+  apkDownloadUrl?: string;
+  apkVersion?: string;
+  apkSizeLabel?: string;
 }
 
 export interface ExamSegment {

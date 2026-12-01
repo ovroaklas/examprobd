@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
 import http from 'http';
@@ -14,6 +15,99 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const isProd = process.env.NODE_ENV === 'production';
+const AUTHORIZED_ADMIN_EMAIL = 'aklashossain1@gmail.com';
+
+let cachedProjectId = '';
+function getFirebaseProjectId(): string {
+  if (cachedProjectId) return cachedProjectId;
+  try {
+    const raw = fs.readFileSync(path.resolve(__dirname, 'firebase-applet-config.json'), 'utf8');
+    const parsed = JSON.parse(raw) as { projectId?: string };
+    cachedProjectId = String(parsed.projectId || '').trim();
+  } catch {
+    cachedProjectId = '';
+  }
+  return cachedProjectId;
+}
+
+let cachedCerts: { keys: Record<string, string>; expiresAt: number } = { keys: {}, expiresAt: 0 };
+async function getFirebasePublicCerts(): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (now < cachedCerts.expiresAt && Object.keys(cachedCerts.keys).length > 0) {
+    return cachedCerts.keys;
+  }
+  const resp = await fetch(
+    'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
+  );
+  if (!resp.ok) {
+    throw new Error('Failed to fetch Firebase auth certificates');
+  }
+  const cc = resp.headers.get('cache-control') || '';
+  const maxAgeMatch = cc.match(/max-age=(\d+)/i);
+  const maxAgeMs = maxAgeMatch ? Number(maxAgeMatch[1]) * 1000 : 3600 * 1000;
+  const keys = (await resp.json()) as Record<string, string>;
+  cachedCerts = { keys, expiresAt: now + maxAgeMs };
+  return keys;
+}
+
+async function verifyAdminBearerToken(authHeader: string | undefined): Promise<{ uid: string; email: string }> {
+  const match = String(authHeader || '').match(/^Bearer\s+(.+)$/i);
+  if (!match) {
+    throw new Error('Missing Authorization Bearer token');
+  }
+  const token = match[1].trim();
+  const parts = token.split('.');
+  if (parts.length !== 3) {
+    throw new Error('Malformed Firebase ID token');
+  }
+  const [headerB64, payloadB64, sigB64] = parts;
+  const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8')) as {
+    alg?: string;
+    kid?: string;
+  };
+  const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
+    aud?: string;
+    iss?: string;
+    sub?: string;
+    exp?: number;
+    iat?: number;
+    email?: string;
+    email_verified?: boolean;
+  };
+  if (header.alg !== 'RS256' || !header.kid) {
+    throw new Error('Unsupported token algorithm');
+  }
+  const projectId = getFirebaseProjectId();
+  if (!projectId) {
+    throw new Error('Firebase projectId is not configured');
+  }
+  const certs = await getFirebasePublicCerts();
+  const certPem = certs[header.kid];
+  if (!certPem) {
+    throw new Error('Unknown signing certificate');
+  }
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const sigValid = verifier.verify(certPem, Buffer.from(sigB64, 'base64url'));
+  if (!sigValid) {
+    throw new Error('Invalid token signature');
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (
+    payload.aud !== projectId ||
+    payload.iss !== `https://securetoken.google.com/${projectId}` ||
+    !payload.sub ||
+    typeof payload.exp !== 'number' ||
+    payload.exp <= nowSec
+  ) {
+    throw new Error('Expired or invalid Firebase token claims');
+  }
+  if (!payload.email_verified || String(payload.email || '').toLowerCase() !== AUTHORIZED_ADMIN_EMAIL) {
+    throw new Error('Admin privileges required');
+  }
+  return { uid: payload.sub, email: String(payload.email) };
+}
 
 interface BatchQuestionInput {
   id: string;
@@ -117,6 +211,70 @@ async function startServer() {
 
   app.get('/api/download-apk', handleApkDownload);
   app.get('/job-exam-pro.apk', handleApkDownload);
+
+  const requireAdminAuth: express.RequestHandler = async (req, res, next) => {
+    try {
+      await verifyAdminBearerToken(req.headers.authorization);
+      next();
+    } catch (err) {
+      res.status(403).json({
+        error: err instanceof Error ? err.message : 'Admin authentication required',
+      });
+    }
+  };
+
+  app.post(
+    '/api/admin/upload-apk',
+    requireAdminAuth,
+    express.raw({
+      type: ['application/vnd.android.package-archive', 'application/octet-stream'],
+      limit: '150mb',
+    }),
+    (req, res) => {
+      try {
+        const buf = req.body;
+        if (!Buffer.isBuffer(buf) || buf.length < 1024) {
+          res.status(400).json({ error: 'সঠিক .apk ফাইল পাঠানো হয়নি।' });
+          return;
+        }
+        // Android APK files are ZIP archives starting with PK\x03\x04
+        if (buf[0] !== 0x50 || buf[1] !== 0x4b || buf[2] !== 0x03 || buf[3] !== 0x04) {
+          res.status(400).json({ error: 'ফাইলটি বৈধ Android .apk প্যাকেজ নয়।' });
+          return;
+        }
+        const apkPath = getApkFilePath();
+        fs.mkdirSync(path.dirname(apkPath), { recursive: true });
+        const tmpPath = `${apkPath}.tmp-${Date.now()}`;
+        fs.writeFileSync(tmpPath, buf);
+        fs.renameSync(tmpPath, apkPath);
+        res.json({
+          ok: true,
+          available: true,
+          sizeBytes: buf.length,
+          filename: 'JOB-EXAM-PRO.apk',
+          downloadUrl: '/api/download-apk',
+        });
+      } catch (err) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : 'APK সংরক্ষণ ব্যর্থ হয়েছে।',
+        });
+      }
+    }
+  );
+
+  app.delete('/api/admin/apk', requireAdminAuth, (_req, res) => {
+    try {
+      const apkPath = getApkFilePath();
+      if (fs.existsSync(apkPath)) {
+        fs.unlinkSync(apkPath);
+      }
+      res.json({ ok: true, available: false });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'APK মুছতে সমস্যা হয়েছে।',
+      });
+    }
+  });
 
   function formatGeminiErrorMsg(err: unknown): string {
     const raw = err instanceof Error ? err.message : String(err || '');

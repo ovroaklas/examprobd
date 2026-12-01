@@ -19,7 +19,7 @@ import {
   type Timestamp,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import type { Exam, ExamAttempt, ExamSegment, Question } from '../types';
+import type { Exam, ExamAttempt, ExamSegment, Question, SiteSettings } from '../types';
 
 const AUTHORIZED_ADMIN_EMAIL = 'aklashossain1@gmail.com';
 
@@ -508,4 +508,28 @@ export async function seedDefaultsToFirestore(
     });
   }
   await commitBatchOps(ops);
+}
+
+export async function saveSiteSettingsToFirestore(settings: SiteSettings) {
+  const path = 'settings/site';
+  const payload = {
+    siteName: truncStr(settings.siteName || 'JOB EXAM PRO', 120) || 'JOB EXAM PRO',
+    taglineBn: truncStr(settings.taglineBn || '', 300),
+    taglineEn: truncStr(settings.taglineEn || '', 300),
+    contactEmail: truncStr(settings.contactEmail || '', 200),
+    aboutBn: truncStr(settings.aboutBn || '', 2000),
+    aboutEn: truncStr(settings.aboutEn || '', 2000),
+    helpBn: truncStr(settings.helpBn || '', 2000),
+    helpEn: truncStr(settings.helpEn || '', 2000),
+    defaultLanguage: settings.defaultLanguage === 'en' ? 'en' : 'bn',
+    apkDownloadUrl: truncStr(settings.apkDownloadUrl || '', 1000),
+    apkVersion: truncStr(settings.apkVersion || '', 40),
+    apkSizeLabel: truncStr(settings.apkSizeLabel || '', 40),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'settings', 'site'), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
 }

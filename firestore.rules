@@ -231,7 +231,8 @@ service cloud.firestore {
       return data.keys().hasAll(['siteName', 'defaultLanguage'])
         && data.keys().hasOnly([
           'siteName', 'taglineBn', 'taglineEn', 'contactEmail',
-          'aboutBn', 'aboutEn', 'helpBn', 'helpEn', 'defaultLanguage', 'updatedAt'
+          'aboutBn', 'aboutEn', 'helpBn', 'helpEn', 'defaultLanguage',
+          'apkDownloadUrl', 'apkVersion', 'apkSizeLabel', 'updatedAt'
         ])
         && data.siteName is string && data.siteName.size() >= 1 && data.siteName.size() <= 120
         && (!('taglineBn' in data) || (data.taglineBn is string && data.taglineBn.size() <= 300))
@@ -242,6 +243,9 @@ service cloud.firestore {
         && (!('helpBn' in data) || (data.helpBn is string && data.helpBn.size() <= 2000))
         && (!('helpEn' in data) || (data.helpEn is string && data.helpEn.size() <= 2000))
         && data.defaultLanguage in ['bn', 'en']
+        && (!('apkDownloadUrl' in data) || (data.apkDownloadUrl is string && data.apkDownloadUrl.size() <= 1000 && (data.apkDownloadUrl == '' || data.apkDownloadUrl.matches('^https?://.+'))))
+        && (!('apkVersion' in data) || (data.apkVersion is string && data.apkVersion.size() <= 40))
+        && (!('apkSizeLabel' in data) || (data.apkSizeLabel is string && data.apkSizeLabel.size() <= 40))
         && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 

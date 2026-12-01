@@ -24,6 +24,7 @@ import {
   OperationType,
   sanitizeDocId,
   saveAttemptAndLeaderboardToFirestore,
+  saveSiteSettingsToFirestore,
   seedDefaultsToFirestore,
   signInWithGooglePopup,
   signOutFirebase,
@@ -132,6 +133,7 @@ interface AppContextValue {
   deleteQuestion: (questionId: string) => Promise<boolean>;
   updateExamAndQuestions: (exam: Exam, updatedQuestions: Question[]) => Promise<boolean>;
   batchUpdateQuestionExplanations: (updatedQuestions: Question[]) => Promise<boolean>;
+  updateSiteSettings: (next: Partial<SiteSettings>) => Promise<boolean>;
   seedDefaults: () => Promise<boolean>;
   toast: ToastMessage | null;
   showToast: (text: string, type?: 'success' | 'error' | 'info') => void;
@@ -162,6 +164,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [cloudExams, setCloudExams] = useState<Exam[]>([]);
   const [cloudLeaderboard, setCloudLeaderboard] = useState<ExamAttempt[]>([]);
   const [cloudUserAttempts, setCloudUserAttempts] = useState<ExamAttempt[]>([]);
+  const [siteSettings, setSiteSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
   const [deletedIds, setDeletedIds] = useState<Set<string>>(() => new Set());
   const [pendingLeaderboardAttempt, setPendingLeaderboardAttempt] = useState<ExamAttempt | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -350,6 +353,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           },
           (err) => {
             console.warn('Leaderboard snapshot:', err);
+          }
+        )
+      );
+    } catch {
+      // ignore
+    }
+
+    try {
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'settings', 'site'),
+          (snap) => {
+            if (snap.exists()) {
+              const d = snap.data() as Partial<SiteSettings>;
+              setSiteSettings({
+                ...DEFAULT_SITE_SETTINGS,
+                ...d,
+              });
+            }
+          },
+          (err) => {
+            console.warn('Site settings snapshot:', err);
           }
         )
       );
@@ -827,6 +852,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const updateSiteSettings = async (next: Partial<SiteSettings>): Promise<boolean> => {
+    if (!user || !isAdmin) return false;
+    const merged: SiteSettings = { ...siteSettings, ...next };
+    try {
+      await saveSiteSettingsToFirestore(merged);
+      setSiteSettings(merged);
+      showToast(bn('APK ও সাইট সেটিংস সংরক্ষিত হয়েছে!', 'APK & site settings saved!'), 'success');
+      return true;
+    } catch (err) {
+      showToast(formatFriendlyFirestoreError(err, lang), 'error');
+      return false;
+    }
+  };
+
   const seedDefaults = async (): Promise<boolean> => {
     if (!user || !isAdmin) return false;
     try {
@@ -861,7 +900,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     authErrorHint,
     signInWithGoogle,
     signOutUser,
-    siteSettings: DEFAULT_SITE_SETTINGS,
+    siteSettings,
     segments,
     questions,
     exams,
@@ -879,6 +918,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     deleteQuestion,
     updateExamAndQuestions,
     batchUpdateQuestionExplanations,
+    updateSiteSettings,
     seedDefaults,
     toast,
     showToast,
