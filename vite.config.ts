@@ -18,6 +18,7 @@ export default defineConfig(() => {
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
+          '.well-known/assetlinks.json',
         ],
         manifest: {
           id: '/',
@@ -28,6 +29,8 @@ export default defineConfig(() => {
           theme_color: '#062317',
           background_color: '#062317',
           display: 'standalone',
+          display_override: ['standalone', 'fullscreen'],
+          prefer_related_applications: false,
           orientation: 'portrait-primary',
           start_url: '/',
           scope: '/',
@@ -55,6 +58,8 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 25 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          navigateFallbackDenylist: [/^\/\.well-known\//, /^\/api\//],
+          globIgnores: ['**/*.apk'],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "studio.ai.job_exam_pro_1.twa",
+      "sha256_cert_fingerprints": [
+        "A7:55:EB:1B:A9:9B:ED:77:74:1F:D0:A6:E2:9D:E2:08:3C:5C:B6:54:99:D5:4F:61:BF:20:DD:51:25:21:1C:E3"
+      ]
+    }
+  }
+]

@@ -1,4 +1,6 @@
 import express from 'express';
+import fs from 'fs';
+import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
@@ -23,6 +25,7 @@ interface BatchQuestionInput {
 
 async function startServer() {
   const app = express();
+  const httpServer = http.createServer(app);
   app.use(express.json({ limit: '25mb' }));
 
   // Serve local pdfjs-dist CMaps, standard fonts, and WASM decoders (no external CDN dependency)
@@ -33,6 +36,87 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'job-exam-pro', hasGeminiKey: Boolean(process.env.GEMINI_API_KEY) });
   });
+
+  app.get('/.well-known/assetlinks.json', (_req, res) => {
+    const pkg = String(process.env.ANDROID_PACKAGE_NAME || 'studio.ai.job_exam_pro_1.twa').trim();
+    const rawFingerprints = String(process.env.ANDROID_SHA256_FINGERPRINTS || '').trim();
+    const fingerprints = rawFingerprints
+      ? rawFingerprints
+          .split(/[\s,]+/)
+          .map((fp) => fp.trim().toUpperCase())
+          .filter((fp) => /^[0-9A-F]{2}(:[0-9A-F]{2}){31}$/.test(fp))
+      : [];
+
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+
+    if (fingerprints.length > 0) {
+      res.json([
+        {
+          relation: ['delegate_permission/common.handle_all_urls'],
+          target: {
+            namespace: 'android_app',
+            package_name: pkg,
+            sha256_cert_fingerprints: fingerprints,
+          },
+        },
+      ]);
+      return;
+    }
+
+    const staticAssetLinks = path.resolve(
+      __dirname,
+      isProd ? 'dist/.well-known/assetlinks.json' : 'public/.well-known/assetlinks.json'
+    );
+    if (fs.existsSync(staticAssetLinks)) {
+      res.sendFile(staticAssetLinks);
+      return;
+    }
+
+    res.json([
+      {
+        relation: ['delegate_permission/common.handle_all_urls'],
+        target: {
+          namespace: 'android_app',
+          package_name: pkg,
+          sha256_cert_fingerprints: [],
+        },
+      },
+    ]);
+  });
+
+  const getApkFilePath = () => path.resolve(__dirname, 'downloads/job-exam-pro.apk');
+
+  app.get('/api/apk-info', (_req, res) => {
+    const apkPath = getApkFilePath();
+    if (!fs.existsSync(apkPath)) {
+      res.json({ available: false, sizeBytes: 0, filename: 'JOB-EXAM-PRO.apk', downloadUrl: '/api/download-apk' });
+      return;
+    }
+    const stat = fs.statSync(apkPath);
+    res.json({
+      available: stat.isFile() && stat.size > 0,
+      sizeBytes: stat.size,
+      filename: 'JOB-EXAM-PRO.apk',
+      downloadUrl: '/api/download-apk',
+    });
+  });
+
+  const handleApkDownload: express.RequestHandler = (_req, res) => {
+    const apkPath = getApkFilePath();
+    if (!fs.existsSync(apkPath)) {
+      res.status(404).json({ error: 'APK ফাইলটি এখনো তৈরি করা হয়নি।' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', 'attachment; filename="JOB-EXAM-PRO.apk"');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.download(apkPath, 'JOB-EXAM-PRO.apk');
+  };
+
+  app.get('/api/download-apk', handleApkDownload);
+  app.get('/job-exam-pro.apk', handleApkDownload);
 
   function formatGeminiErrorMsg(err: unknown): string {
     const raw = err instanceof Error ? err.message : String(err || '');
@@ -497,19 +581,22 @@ Rules:
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
+    app.use(express.static(distPath, { dotfiles: 'allow' }));
     app.get('/{*splat}', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`JOB EXAM PRO server listening on http://0.0.0.0:${PORT}`);
   });
 }
