@@ -22,6 +22,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  Users,
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
@@ -58,6 +59,7 @@ import {
   stripLeadingQuestionNumber,
 } from '../utils/pdfExtractor';
 import { AdminApkManager } from './AdminApkManager';
+import { AdminTeamManager } from './AdminTeamManager';
 import { PdfDiagnosticPanel } from './PdfDiagnosticPanel';
 
 export const AdminPanelView: React.FC = () => {
@@ -78,11 +80,12 @@ export const AdminPanelView: React.FC = () => {
     deleteQuestion,
     updateExamAndQuestions,
     batchUpdateQuestionExplanations,
+    adminEmails,
     seedDefaults,
     showToast,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'create' | 'edit' | 'diagnostics' | 'apk'>('create');
+  const [activeTab, setActiveTab] = useState<'create' | 'edit' | 'diagnostics' | 'apk' | 'admins'>('create');
   const [createMode, setCreateMode] = useState<'single' | 'bulk'>('single');
   const [lastDiagnostic, setLastDiagnostic] = useState<ExtractionDiagnosticTrace | null>(null);
 
@@ -1612,6 +1615,19 @@ a) 48  b) 58  c) 79  d) 100
           <Smartphone className="w-4 h-4" />
           <span>{bn('APK আপলোড', 'Upload APK')}</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('admins')}
+          className={`px-4 py-2.5 rounded-xl text-sm font-bold border transition-colors flex items-center gap-2 ${
+            activeTab === 'admins'
+              ? 'bg-emerald-600 border-emerald-500 text-white'
+              : 'bg-[#0b3624] border-[#174a35] text-slate-300 hover:text-white'
+          }`}
+        >
+          <Users className="w-4 h-4" />
+          <span>{bn(`অ্যাডমিন টিম (${1 + adminEmails.length})`, `Admin Team (${1 + adminEmails.length})`)}</span>
+        </button>
       </div>
 
       {/* TAB 1: CREATE QUESTION PAPER */}
@@ -2847,6 +2863,9 @@ a) 48  b) 58  c) 79  d) 100
 
       {/* TAB 4: APK UPLOAD & DOWNLOAD SETTINGS */}
       {activeTab === 'apk' && <AdminApkManager />}
+
+      {/* TAB 5: ADMIN TEAM MANAGEMENT */}
+      {activeTab === 'admins' && <AdminTeamManager />}
 
       {/* Verify Segment & Publish Modal */}
       {verifyModalOpen && (

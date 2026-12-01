@@ -29,6 +29,14 @@ export interface SiteSettings {
   apkSizeLabel?: string;
 }
 
+export interface AdminEmailRecord {
+  email: string;
+  displayName: string;
+  addedByUid: string;
+  addedByEmail: string;
+  createdAt: string;
+}
+
 export interface ExamSegment {
   id: string;
   slug: string;

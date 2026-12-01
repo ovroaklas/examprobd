@@ -17,17 +17,20 @@ const PORT = Number(process.env.PORT) || 3000;
 const isProd = process.env.NODE_ENV === 'production';
 const AUTHORIZED_ADMIN_EMAIL = 'aklashossain1@gmail.com';
 
-let cachedProjectId = '';
-function getFirebaseProjectId(): string {
-  if (cachedProjectId) return cachedProjectId;
+let cachedFirebaseConfig: { projectId: string; firestoreDatabaseId: string } | null = null;
+function getFirebaseAppletConfig(): { projectId: string; firestoreDatabaseId: string } {
+  if (cachedFirebaseConfig) return cachedFirebaseConfig;
   try {
     const raw = fs.readFileSync(path.resolve(__dirname, 'firebase-applet-config.json'), 'utf8');
-    const parsed = JSON.parse(raw) as { projectId?: string };
-    cachedProjectId = String(parsed.projectId || '').trim();
+    const parsed = JSON.parse(raw) as { projectId?: string; firestoreDatabaseId?: string };
+    cachedFirebaseConfig = {
+      projectId: String(parsed.projectId || '').trim(),
+      firestoreDatabaseId: String(parsed.firestoreDatabaseId || '(default)').trim() || '(default)',
+    };
   } catch {
-    cachedProjectId = '';
+    cachedFirebaseConfig = { projectId: '', firestoreDatabaseId: '(default)' };
   }
-  return cachedProjectId;
+  return cachedFirebaseConfig;
 }
 
 let cachedCerts: { keys: Record<string, string>; expiresAt: number } = { keys: {}, expiresAt: 0 };
@@ -48,6 +51,40 @@ async function getFirebasePublicCerts(): Promise<Record<string, string>> {
   const keys = (await resp.json()) as Record<string, string>;
   cachedCerts = { keys, expiresAt: now + maxAgeMs };
   return keys;
+}
+
+async function isFirestoreCoAdminByToken(
+  token: string,
+  projectId: string,
+  databaseId: string,
+  emailLower: string,
+  uid: string
+): Promise<boolean> {
+  const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    projectId
+  )}/databases/${encodeURIComponent(databaseId)}/documents`;
+
+  if (emailLower) {
+    try {
+      const resp = await fetch(`${baseUrl}/admin_emails/${encodeURIComponent(emailLower)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (resp.ok) return true;
+    } catch {
+      // ignore network probe errors and check uid doc next
+    }
+  }
+
+  try {
+    const resp = await fetch(`${baseUrl}/admins/${encodeURIComponent(uid)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (resp.ok) return true;
+  } catch {
+    // ignore
+  }
+
+  return false;
 }
 
 async function verifyAdminBearerToken(authHeader: string | undefined): Promise<{ uid: string; email: string }> {
@@ -77,7 +114,7 @@ async function verifyAdminBearerToken(authHeader: string | undefined): Promise<{
   if (header.alg !== 'RS256' || !header.kid) {
     throw new Error('Unsupported token algorithm');
   }
-  const projectId = getFirebaseProjectId();
+  const { projectId, firestoreDatabaseId } = getFirebaseAppletConfig();
   if (!projectId) {
     throw new Error('Firebase projectId is not configured');
   }
@@ -103,8 +140,21 @@ async function verifyAdminBearerToken(authHeader: string | undefined): Promise<{
   ) {
     throw new Error('Expired or invalid Firebase token claims');
   }
-  if (!payload.email_verified || String(payload.email || '').toLowerCase() !== AUTHORIZED_ADMIN_EMAIL) {
+  const emailLower = String(payload.email || '').trim().toLowerCase();
+  if (!payload.email_verified || !emailLower) {
     throw new Error('Admin privileges required');
+  }
+  if (emailLower !== AUTHORIZED_ADMIN_EMAIL) {
+    const isCoAdmin = await isFirestoreCoAdminByToken(
+      token,
+      projectId,
+      firestoreDatabaseId,
+      emailLower,
+      payload.sub
+    );
+    if (!isCoAdmin) {
+      throw new Error('Admin privileges required');
+    }
   }
   return { uid: payload.sub, email: String(payload.email) };
 }
@@ -738,10 +788,29 @@ Rules:
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
+      plugins: hmrDisabled
+        ? [
+            {
+              name: 'disable-hmr-websocket',
+              enforce: 'pre',
+              transform(code, id) {
+                if (id.includes('vite/dist/client/client.mjs')) {
+                  return code.replace(
+                    'transport.connect(createHMRHandler(handleMessage));',
+                    '/* HMR disabled */'
+                  );
+                }
+              },
+            },
+          ]
+        : [],
       server: {
         middlewareMode: true,
-        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+        allowedHosts: true,
+        hmr: hmrDisabled ? false : { server: httpServer },
+        ws: hmrDisabled ? false : { server: httpServer },
       },
       appType: 'spa',
     });

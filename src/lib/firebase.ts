@@ -19,9 +19,9 @@ import {
   type Timestamp,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import type { Exam, ExamAttempt, ExamSegment, Question, SiteSettings } from '../types';
+import type { AdminEmailRecord, Exam, ExamAttempt, ExamSegment, Question, SiteSettings } from '../types';
 
-const AUTHORIZED_ADMIN_EMAIL = 'aklashossain1@gmail.com';
+export const AUTHORIZED_ADMIN_EMAIL = 'aklashossain1@gmail.com';
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -120,6 +120,27 @@ export function isFirebaseAdminUser(user: User | null): boolean {
       user.email &&
       user.email.toLowerCase() === AUTHORIZED_ADMIN_EMAIL.toLowerCase()
   );
+}
+
+export async function checkUserIsFirestoreAdmin(user: User | null): Promise<boolean> {
+  if (!user || !user.emailVerified) return false;
+  if (isFirebaseAdminUser(user)) return true;
+  const emailLower = String(user.email || '').trim().toLowerCase();
+  if (emailLower) {
+    try {
+      const emailSnap = await getDoc(doc(db, 'admin_emails', emailLower));
+      if (emailSnap.exists()) return true;
+    } catch {
+      // ignore
+    }
+  }
+  try {
+    const uidSnap = await getDoc(doc(db, 'admins', user.uid));
+    if (uidSnap.exists()) return true;
+  } catch {
+    // ignore
+  }
+  return false;
 }
 
 export async function signInWithGooglePopup(selectAccount = false): Promise<User> {
@@ -531,5 +552,67 @@ export async function saveSiteSettingsToFirestore(settings: SiteSettings) {
     await setDoc(doc(db, 'settings', 'site'), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export function normalizeAdminEmail(raw: string): string {
+  return String(raw || '').trim().toLowerCase();
+}
+
+export function isValidAdminEmailFormat(email: string): boolean {
+  return (
+    email.length >= 5 &&
+    email.length <= 200 &&
+    /^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/.test(email)
+  );
+}
+
+export function hydrateFirestoreAdminEmail(d: Record<string, unknown>): AdminEmailRecord {
+  const ts = d.createdAt as Timestamp | string | undefined;
+  const createdIso =
+    ts && typeof ts === 'object' && typeof ts.toDate === 'function'
+      ? ts.toDate().toISOString()
+      : typeof ts === 'string'
+        ? ts
+        : new Date().toISOString();
+  return {
+    email: String(d.email || ''),
+    displayName: String(d.displayName || ''),
+    addedByUid: String(d.addedByUid || ''),
+    addedByEmail: String(d.addedByEmail || ''),
+    createdAt: createdIso,
+  };
+}
+
+export async function addAdminEmailDoc(emailRaw: string, displayNameRaw: string, actor: User) {
+  const email = normalizeAdminEmail(emailRaw);
+  if (!isValidAdminEmailFormat(email)) {
+    throw new Error('সঠিক ইমেইল ঠিকানা দিন।');
+  }
+  const cleanName = truncStr(displayNameRaw || email.split('@')[0] || 'Admin', 120) || 'Admin';
+  const path = `admin_emails/${email}`;
+  try {
+    await setDoc(doc(db, 'admin_emails', email), {
+      email,
+      displayName: cleanName,
+      addedByUid: String(actor.uid).slice(0, 128),
+      addedByEmail: normalizeAdminEmail(actor.email || AUTHORIZED_ADMIN_EMAIL).slice(0, 200),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function removeAdminEmailDoc(emailRaw: string) {
+  const email = normalizeAdminEmail(emailRaw);
+  if (!email || email === AUTHORIZED_ADMIN_EMAIL) {
+    throw new Error('প্রধান অ্যাডমিনকে সরানো যাবে না।');
+  }
+  const path = `admin_emails/${email}`;
+  try {
+    await deleteDoc(doc(db, 'admin_emails', email));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
   }
 }

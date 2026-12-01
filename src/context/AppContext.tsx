@@ -11,17 +11,24 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  addAdminEmailDoc,
   auth,
+  AUTHORIZED_ADMIN_EMAIL,
+  checkUserIsFirestoreAdmin,
   commitBatchOps,
   db,
   deleteQuestionDoc,
   formatFriendlyFirestoreError,
   handleFirestoreError,
+  hydrateFirestoreAdminEmail,
   hydrateFirestoreAttempt,
   hydrateFirestoreExam,
   hydrateFirestoreQuestion,
   isFirebaseAdminUser,
+  isValidAdminEmailFormat,
+  normalizeAdminEmail,
   OperationType,
+  removeAdminEmailDoc,
   sanitizeDocId,
   saveAttemptAndLeaderboardToFirestore,
   saveSiteSettingsToFirestore,
@@ -36,6 +43,7 @@ import {
 import { sortExamsBySerial } from '../data/modelTestBuilder';
 import { DEFAULT_SITE_SETTINGS, SEED_EXAMS, SEED_QUESTIONS, SEED_SEGMENTS } from '../data/seedData';
 import type {
+  AdminEmailRecord,
   AppRoute,
   Exam,
   ExamAttempt,
@@ -134,6 +142,9 @@ interface AppContextValue {
   updateExamAndQuestions: (exam: Exam, updatedQuestions: Question[]) => Promise<boolean>;
   batchUpdateQuestionExplanations: (updatedQuestions: Question[]) => Promise<boolean>;
   updateSiteSettings: (next: Partial<SiteSettings>) => Promise<boolean>;
+  adminEmails: AdminEmailRecord[];
+  addAdminByEmail: (email: string, displayName?: string) => Promise<boolean>;
+  removeAdminByEmail: (email: string) => Promise<boolean>;
   seedDefaults: () => Promise<boolean>;
   toast: ToastMessage | null;
   showToast: (text: string, type?: 'success' | 'error' | 'info') => void;
@@ -157,6 +168,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
+  const [isCloudAdmin, setIsCloudAdmin] = useState<boolean>(false);
   const [authErrorHint, setAuthErrorHint] = useState<string>('');
 
   const [cloudSegments, setCloudSegments] = useState<ExamSegment[]>([]);
@@ -164,12 +176,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [cloudExams, setCloudExams] = useState<Exam[]>([]);
   const [cloudLeaderboard, setCloudLeaderboard] = useState<ExamAttempt[]>([]);
   const [cloudUserAttempts, setCloudUserAttempts] = useState<ExamAttempt[]>([]);
+  const [adminEmails, setAdminEmails] = useState<AdminEmailRecord[]>([]);
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
   const [deletedIds, setDeletedIds] = useState<Set<string>>(() => new Set());
   const [pendingLeaderboardAttempt, setPendingLeaderboardAttempt] = useState<ExamAttempt | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
-  const isAdmin = useMemo(() => isFirebaseAdminUser(user), [user]);
+  const isAdmin = useMemo(() => isFirebaseAdminUser(user) || isCloudAdmin, [user, isCloudAdmin]);
 
   const bn = (bnText: string, enText: string) => (lang === 'en' ? enText : bnText);
 
@@ -273,6 +286,85 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => unsub();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Verify live co-admin status via Firestore admin_emails/{email} / admins/{uid}
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified) {
+      setIsCloudAdmin(false);
+      return;
+    }
+    if (isFirebaseAdminUser(user)) {
+      setIsCloudAdmin(true);
+      return;
+    }
+
+    let cancelled = false;
+    checkUserIsFirestoreAdmin(user)
+      .then((ok) => {
+        if (!cancelled) setIsCloudAdmin(ok);
+      })
+      .catch(() => {
+        if (!cancelled) setIsCloudAdmin(false);
+      });
+
+    const emailLower = normalizeAdminEmail(user.email || '');
+    if (!emailLower) return () => { cancelled = true; };
+
+    const unsubEmail = onSnapshot(
+      doc(db, 'admin_emails', emailLower),
+      (snap) => {
+        if (snap.exists()) {
+          setIsCloudAdmin(true);
+        } else {
+          checkUserIsFirestoreAdmin(user)
+            .then((ok) => {
+              if (!cancelled) setIsCloudAdmin(ok);
+            })
+            .catch(() => {
+              if (!cancelled) setIsCloudAdmin(false);
+            });
+        }
+      },
+      () => {
+        // Non-admin users or missing doc: safely keep false unless UID doc exists
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      unsubEmail();
+    };
+  }, [authReady, user]);
+
+  // Keep profile.role synced with live isAdmin status
+  useEffect(() => {
+    if (!user) return;
+    setProfile((prev) => {
+      const nextRole = isAdmin ? 'Admin' : 'Student';
+      if (prev.role === nextRole) return prev;
+      return { ...prev, role: nextRole };
+    });
+  }, [user, isAdmin]);
+
+  // Subscribe to co-admin list for verified admins
+  useEffect(() => {
+    if (!authReady || !isAdmin) {
+      setAdminEmails([]);
+      return;
+    }
+    const unsub = onSnapshot(
+      collection(db, 'admin_emails'),
+      (snap) => {
+        const list = snap.docs.map((d) => hydrateFirestoreAdminEmail(d.data()));
+        list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        setAdminEmails(list);
+      },
+      (err) => {
+        console.warn('Admin emails snapshot:', err);
+      }
+    );
+    return () => unsub();
+  }, [authReady, isAdmin]);
 
   // Public Firestore real-time listeners (segments, questions, exams, leaderboards)
   useEffect(() => {
@@ -866,6 +958,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const addAdminByEmail = async (emailRaw: string, displayNameRaw?: string): Promise<boolean> => {
+    if (!user || !isAdmin) {
+      showToast(bn('অ্যাডমিন Google অ্যাকাউন্ট দিয়ে সাইন-ইন করুন।', 'Sign in with an authorized admin Google account.'), 'error');
+      return false;
+    }
+    const email = normalizeAdminEmail(emailRaw);
+    if (!isValidAdminEmailFormat(email)) {
+      showToast(bn('সঠিক ইমেইল ঠিকানা লিখুন।', 'Please enter a valid email address.'), 'error');
+      return false;
+    }
+    if (email === AUTHORIZED_ADMIN_EMAIL) {
+      showToast(bn('এই ইমেইলটি আগে থেকেই প্রধান অ্যাডমিন।', 'This email is already the primary admin.'), 'info');
+      return false;
+    }
+    if (adminEmails.some((a) => normalizeAdminEmail(a.email) === email)) {
+      showToast(bn('এই ইমেইলটি ইতিমধ্যে অ্যাডমিন তালিকায় রয়েছে।', 'This email is already in the admin list.'), 'info');
+      return false;
+    }
+    try {
+      await addAdminEmailDoc(email, displayNameRaw || '', user);
+      showToast(bn(`${email} কে অ্যাডমিন হিসেবে যুক্ত করা হয়েছে!`, `Added ${email} as admin!`), 'success');
+      return true;
+    } catch (err) {
+      showToast(formatFriendlyFirestoreError(err, lang), 'error');
+      return false;
+    }
+  };
+
+  const removeAdminByEmail = async (emailRaw: string): Promise<boolean> => {
+    if (!user || !isAdmin) return false;
+    const email = normalizeAdminEmail(emailRaw);
+    if (email === AUTHORIZED_ADMIN_EMAIL) {
+      showToast(bn('প্রধান অ্যাডমিনকে সরানো যাবে না।', 'Primary admin cannot be removed.'), 'error');
+      return false;
+    }
+    try {
+      await removeAdminEmailDoc(email);
+      showToast(bn(`${email} কে অ্যাডমিন তালিকা থেকে সরানো হয়েছে।`, `Removed ${email} from admin team.`), 'info');
+      return true;
+    } catch (err) {
+      showToast(formatFriendlyFirestoreError(err, lang), 'error');
+      return false;
+    }
+  };
+
   const seedDefaults = async (): Promise<boolean> => {
     if (!user || !isAdmin) return false;
     try {
@@ -919,6 +1056,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateExamAndQuestions,
     batchUpdateQuestionExplanations,
     updateSiteSettings,
+    adminEmails,
+    addAdminByEmail,
+    removeAdminByEmail,
     seedDefaults,
     toast,
     showToast,

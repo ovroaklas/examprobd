@@ -537,6 +537,39 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["siteName", "defaultLanguage"]
+    },
+    "AdminEmail": {
+      "title": "AdminEmail",
+      "description": "Authorized co-admin Google email record allowing verified users to access admin privileges.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 200,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "addedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "addedByEmail": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "displayName", "addedByUid", "addedByEmail", "createdAt"]
     }
   },
   "firestore": {
@@ -567,6 +600,10 @@
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/SiteSettings" },
       "description": "Platform metadata and site settings; publicly readable, writable only by admin."
+    },
+    "/admin_emails/{emailId}": {
+      "schema": { "$ref": "#/entities/AdminEmail" },
+      "description": "Co-admin email allowlist; individual user can check their own email doc, full list and management restricted to verified admins."
     }
   }
 }
