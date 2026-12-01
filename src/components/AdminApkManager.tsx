@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
-  Download,
   Globe,
   HardDrive,
   Loader2,
@@ -205,8 +204,8 @@ export const AdminApkManager: React.FC = () => {
             <div className="text-xs text-slate-300 mt-0.5">
               {hasActiveDownload
                 ? bn(
-                    'হেডারের "APK ডাউনলোড" বাটনে ক্লিক করে যেকোনো ব্যবহারকারী সরাসরি আপনার APK ডাউনলোড করতে পারবে।',
-                    'Visitors can tap "Download APK" in the top bar to download your Android app.'
+                    'উপরের বারের "APK" বাটনে ক্লিক করে যেকোনো ব্যবহারকারী সরাসরি আপনার APK ডাউনলোড করতে পারবে।',
+                    'Visitors can tap the "APK" button in the top bar to download your Android app.'
                   )
                 : bn(
                     'নিচে আপনার বানানো .apk ফাইল আপলোড করুন অথবা Google Drive / GitHub Releases ডাউনলোড লিংক সেভ করুন।',
@@ -258,14 +257,6 @@ export const AdminApkManager: React.FC = () => {
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <a
-                    href="/api/download-apk"
-                    download="JOB-EXAM-PRO.apk"
-                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>{bn('টেস্ট', 'Test')}</span>
-                  </a>
                   <button
                     type="button"
                     disabled={deleting}

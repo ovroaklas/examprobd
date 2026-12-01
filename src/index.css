@@ -5,11 +5,21 @@
     color-scheme: dark;
   }
 
+  html,
+  body,
+  #root {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: clip;
+    overscroll-behavior-x: none;
+    touch-action: pan-y;
+    -webkit-text-size-adjust: 100%;
+  }
+
   body {
     font-family: 'Plus Jakarta Sans', 'Hind Siliguri', system-ui, -apple-system, sans-serif;
     background-color: #062317;
     color: #f8fafc;
-    overflow-x: hidden;
   }
 
   .font-mono {

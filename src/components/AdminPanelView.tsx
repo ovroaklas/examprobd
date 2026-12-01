@@ -1610,7 +1610,7 @@ a) 48  b) 58  c) 79  d) 100
           }`}
         >
           <Smartphone className="w-4 h-4" />
-          <span>{bn('APK আপলোড / ডাউনলোড সেটিংস', 'APK Upload & Download')}</span>
+          <span>{bn('APK আপলোড', 'Upload APK')}</span>
         </button>
       </div>
 

@@ -65,7 +65,7 @@ const AppShell: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#062317] text-slate-100 flex flex-col pb-16 lg:pb-0">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#062317] text-slate-100 flex flex-col pb-16 lg:pb-0">
       <Header
         onOpenLogin={(mode) => setLoginModalState({ open: true, mode })}
         onOpenInfoModal={(type) => setInfoModal(type)}

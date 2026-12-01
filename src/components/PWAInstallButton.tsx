@@ -83,24 +83,23 @@ export const PWAInstallButton: React.FC = () => {
           {...(isServerApk
             ? { download: 'JOB-EXAM-PRO.apk' }
             : { target: '_blank', rel: 'noopener noreferrer' })}
+          aria-label="APK"
           className="h-9 px-2.5 sm:px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] sm:text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-sm transition-colors"
-          title={bn('সরাসরি Android APK ডাউনলোড করুন', 'Download Ready Android APK')}
         >
           <Download className="w-3.5 h-3.5 shrink-0" />
-          <span>
-            {bn('APK ডাউনলোড', 'Download APK')}
-            {sizeLabel ? ` (${sizeLabel})` : ''}
+          <span className="tabular-nums">
+            APK{sizeLabel ? ` (${sizeLabel})` : ''}
           </span>
         </a>
       ) : (
         <button
           type="button"
           onClick={() => setShowModal(true)}
+          aria-label="APK"
           className="h-9 px-2.5 sm:px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] sm:text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-sm transition-colors"
-          title={bn('অ্যাপ ইনস্টল করুন', 'Install App')}
         >
           <Download className="w-3.5 h-3.5 shrink-0" />
-          <span>{bn('অ্যাপ / APK', 'App / APK')}</span>
+          <span>APK</span>
         </button>
       )}
 

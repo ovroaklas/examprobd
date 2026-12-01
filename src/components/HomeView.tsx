@@ -1,26 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import {
-  BookOpen,
-  ChevronRight,
-  Download,
-  FolderArchive,
-  Play,
-  Search,
-  Smartphone,
-  Trophy,
-  Upload,
-  X,
-} from 'lucide-react';
+import { BookOpen, ChevronRight, FolderArchive, Play, Search, Trophy } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { sortExamsBySerial } from '../data/modelTestBuilder';
-import { useApkDownload } from '../hooks/useApkDownload';
-import { usePWAInstall } from '../hooks/usePWAInstall';
-import { AdminApkManager } from './AdminApkManager';
 
 export const HomeView: React.FC = () => {
   const {
     bn,
-    isAdmin,
     segments,
     questions,
     exams,
@@ -28,12 +13,7 @@ export const HomeView: React.FC = () => {
     navigate,
     launchReadingForSegment,
     openExamInstructions,
-    showToast,
   } = useApp();
-
-  const { hasApk, isServerApk, downloadUrl, sizeLabel, versionLabel } = useApkDownload();
-  const { isInstallable, isInstalled, install } = usePWAInstall();
-  const [apkUploadModalOpen, setApkUploadModalOpen] = useState(false);
 
   const [homeSearch, setHomeSearch] = useState('');
   const [feedTab, setFeedTab] = useState<'latest' | 'previous'>('latest');
@@ -157,123 +137,7 @@ export const HomeView: React.FC = () => {
             </div>
           </button>
         </div>
-
-        {/* Direct Android APK Download (+ Admin Quick Upload) Bar */}
-        {(hasApk || !isInstalled || isAdmin) && (
-          <div className="mt-4 rounded-2xl bg-[#062317]/85 border border-emerald-500/35 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-300 flex items-center justify-center shrink-0">
-                <Smartphone className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-xs sm:text-sm font-extrabold text-white flex items-center gap-2 flex-wrap">
-                  <span>{bn('JOB EXAM PRO — Android App', 'JOB EXAM PRO — Android App')}</span>
-                  {versionLabel && (
-                    <span className="px-2 py-0.5 rounded-md bg-indigo-500/20 text-indigo-200 font-mono text-[10px]">
-                      {versionLabel}
-                    </span>
-                  )}
-                  {sizeLabel && (
-                    <span className="px-2 py-0.5 rounded-md bg-[#0f452e] text-emerald-200 font-mono text-[10px]">
-                      {sizeLabel}
-                    </span>
-                  )}
-                </div>
-                <p className="text-[11px] text-slate-300 truncate">
-                  {hasApk
-                    ? bn(
-                        'বাটনে চাপলেই সরাসরি অফিশিয়াল .APK ফাইল ডাউনলোড শুরু হবে।',
-                        'Tap Download to immediately download the official .APK installer.'
-                      )
-                    : bn(
-                        'ফোনে দ্রুত ব্যবহার ও অফলাইন প্রস্তুতির জন্য অ্যাপ ইনস্টল করুন।',
-                        'Install the mobile app for fast full-screen & offline practice.'
-                      )}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 flex-wrap shrink-0">
-              {hasApk ? (
-                <a
-                  href={downloadUrl}
-                  {...(isServerApk
-                    ? { download: 'JOB-EXAM-PRO.apk' }
-                    : { target: '_blank', rel: 'noopener noreferrer' })}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center gap-2 shadow-md transition-colors"
-                >
-                  <Download className="w-4 h-4 shrink-0" />
-                  <span>
-                    {bn('APK ডাউনলোড করুন', 'Download APK')}
-                    {sizeLabel ? ` (${sizeLabel})` : ''}
-                  </span>
-                </a>
-              ) : (
-                !isInstalled && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      if (isInstallable) {
-                        await install();
-                      } else {
-                        showToast(
-                          bn(
-                            'Android Chrome মেনু (⋮) থেকে "Install app" চাপুন অথবা অ্যাডমিন প্যানেল থেকে APK আপলোড করুন।',
-                            'Tap "Install app" in Chrome menu (⋮), or upload an APK from Admin.'
-                          ),
-                          'info'
-                        );
-                      }
-                    }}
-                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center gap-2 shadow-md transition-colors"
-                  >
-                    <Download className="w-4 h-4 shrink-0" />
-                    <span>{bn('অ্যাপ ডাউনলোড করুন', 'Download App')}</span>
-                  </button>
-                )
-              )}
-
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={() => setApkUploadModalOpen(true)}
-                  className="px-3.5 py-2 rounded-xl bg-[#0b3624] hover:bg-[#10452f] border border-emerald-400/40 text-emerald-200 text-xs font-bold flex items-center gap-1.5 transition-colors"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>{hasApk ? bn('APK পরিবর্তন', 'Update APK') : bn('APK আপলোড করুন', 'Upload APK')}</span>
-                </button>
-              )}
-            </div>
-          </div>
-        )}
       </section>
-
-      {apkUploadModalOpen && isAdmin && (
-        <div
-          className="fixed inset-0 z-50 bg-[#04150e]/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setApkUploadModalOpen(false);
-          }}
-        >
-          <div className="w-full max-w-3xl bg-[#082b1c] border border-[#1e5c42] rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4 my-auto max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="text-base font-extrabold text-white flex items-center gap-2">
-                <Upload className="w-4 h-4 text-emerald-400" />
-                <span>{bn('APK আপলোড ও ডাউনলোড ম্যানেজার', 'APK Upload & Download Manager')}</span>
-              </h2>
-              <button
-                type="button"
-                onClick={() => setApkUploadModalOpen(false)}
-                aria-label="Close"
-                className="w-8 h-8 rounded-lg bg-[#062317] border border-[#1e5c42]/60 text-slate-300 hover:text-white flex items-center justify-center"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <AdminApkManager />
-          </div>
-        </div>
-      )}
 
       {/* Active Live Exams */}
       <section>
