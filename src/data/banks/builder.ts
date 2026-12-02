@@ -11,7 +11,8 @@ export type RawMcqTuple = [
   subject: string,
   topic: string,
   difficulty?: 'easy' | 'medium' | 'hard',
-  examYear?: string
+  examYear?: string,
+  noSingleAnswer?: boolean
 ];
 
 export function buildBankQuestions(
@@ -19,7 +20,8 @@ export function buildBankQuestions(
   idPrefix: string,
   sourceName: string,
   rows: RawMcqTuple[],
-  isPreviousYear = false
+  isPreviousYear = false,
+  previousArchiveOnly = false
 ): Question[] {
   return rows.map((r, idx) => {
     const n = idx + 1;
@@ -40,7 +42,9 @@ export function buildBankQuestions(
       verificationStatus: 'approved',
       publicationStatus: 'published',
       isPreviousYear,
+      ...(previousArchiveOnly ? { previousArchiveOnly: true } : {}),
       ...(r[10] ? { examYear: r[10] } : {}),
+      ...(r[11] ? { noSingleAnswer: true } : {}),
     };
   });
 }

@@ -79,7 +79,7 @@ export function isPreviousYearQuestion(
 }
 
 export function isPreviousYearExam(e: Pick<Exam, 'id'>): boolean {
-  return e.id === 'exam-previous-50th-bcs';
+  return e.id.startsWith('exam-previous-');
 }
 
 export function buildSegmentModelTests(

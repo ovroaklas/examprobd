@@ -2,6 +2,7 @@ import React from 'react';
 import { Bookmark, Check, Lightbulb } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import type { OptionKey, Question } from '../types';
+import { RichText } from './RichText';
 
 interface McqCardProps {
   question: Question;
@@ -60,12 +61,12 @@ export const McqCard: React.FC<McqCardProps> = ({
 
       <h3 className="text-base font-bold text-white leading-relaxed whitespace-pre-line">
         <span className="text-indigo-400 mr-1.5 tabular-nums">{index + 1}.</span>
-        {question.question}
+        <RichText text={question.question} />
       </h3>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-3">
         {optionKeys.map((k) => {
-          const isRight = expanded && question.correctAnswer === k;
+          const isRight = expanded && !question.noSingleAnswer && question.correctAnswer === k;
           return (
             <div
               key={k}
@@ -77,7 +78,7 @@ export const McqCard: React.FC<McqCardProps> = ({
             >
               <span>
                 <strong className="mr-1.5">{k})</strong>
-                {question.options[k]}
+                <RichText text={question.options[k]} compact />
               </span>
               {isRight && <Check className="w-4 h-4 text-emerald-400 shrink-0" />}
             </div>
@@ -99,9 +100,11 @@ export const McqCard: React.FC<McqCardProps> = ({
           {expanded && (
             <div className="mt-3 p-3.5 rounded-xl bg-emerald-950/35 border border-emerald-500/30 text-sm text-emerald-100 leading-relaxed whitespace-pre-line">
               <strong className="text-emerald-300">
-                {bn('সঠিক উত্তর:', 'Correct Answer:')} {question.correctAnswer}
+                {question.noSingleAnswer
+                  ? bn('তথ্য হালনাগাদ / বাতিলকৃত প্রশ্ন', 'Updated / Cancelled Question')
+                  : `${bn('সঠিক উত্তর:', 'Correct Answer:')} ${question.correctAnswer}`}
               </strong>{' '}
-              — {question.explanation}
+              — <RichText text={question.explanation} />
             </div>
           )}
         </div>

@@ -1,15 +1,31 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, ChevronRight, FolderArchive, Layers, Play, Sparkles } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { isPreviousYearQuestion, toBnDigits } from '../data/modelTestBuilder';
+import { isPreviousYearQuestion, toBnDigits, toEnDigits } from '../data/modelTestBuilder';
 import type { Exam, Question } from '../types';
 import { McqCard } from './McqCard';
 
 function getPreviousCategoryId(q: Question): string {
-  if (q.id.startsWith('bcs50-q-') || (q.segmentId === 'seg-previous' && /বিসিএস|\bbcs\b/i.test(q.sourceName || ''))) {
+  if (
+    q.id.startsWith('bcs50-q-') ||
+    /^bcs\d+[a-z]*-q-/.test(q.id) ||
+    (q.segmentId === 'seg-previous' && /বিসিএস|\bbcs\b/i.test(q.sourceName || ''))
+  ) {
     return 'seg-bcs';
   }
   return q.segmentId;
+}
+
+function getBcsSortScore(name: string): number {
+  const en = toEnDigits(name);
+  const m = en.match(/^(\d+)/);
+  if (!m) return -1;
+  const num = Number(m[1]) || 0;
+  let penalty = 0;
+  if (/মেডিকেল|medical/i.test(name)) penalty = 0.2;
+  else if (/ডেন্টাল|dental/i.test(name)) penalty = 0.3;
+  else if (/বাতিলকৃত|cancelled/i.test(name)) penalty = 0.4;
+  return num - penalty;
 }
 
 export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 'previous_year' }> = ({
@@ -38,6 +54,7 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
   const [prevCategoryId, setPrevCategoryId] = useState<string | null>(null);
   const [prevPaperFilter, setPrevPaperFilter] = useState<string | null>(null);
   const [prevSubjectFilter, setPrevSubjectFilter] = useState<string>('all');
+  const [paperSearch, setPaperSearch] = useState('');
 
   const prevCategoryIdRef = useRef<string | null>(null);
   const prevPaperFilterRef = useRef<string | null>(null);
@@ -133,9 +150,11 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
             papersMap.set(name, { name, count: 1, latestYear: yr });
           }
         }
-        const papers = Array.from(papersMap.values()).sort(
-          (a, b) => b.latestYear - a.latestYear || b.count - a.count
-        );
+        const papers = Array.from(papersMap.values()).sort((a, b) => {
+          const bcsDiff = getBcsSortScore(b.name) - getBcsSortScore(a.name);
+          if (bcsDiff !== 0) return bcsDiff;
+          return b.latestYear - a.latestYear || b.count - a.count;
+        });
         return {
           segment: seg,
           questions: catQs,
@@ -222,16 +241,20 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
     const durationMinutes =
       totalQuestions >= 200
         ? 120
-        : Math.max(seg.defaultDurationMinutes || 60, Math.ceil(totalQuestions * 0.6));
+        : totalQuestions >= 100
+          ? 60
+          : Math.max(30, Math.ceil(totalQuestions * 0.6));
     const negativeMarkPerWrong = seg.defaultNegativeMark ?? 0.5;
     const passingMarks = Math.max(1, Math.round(totalMarks * 0.5));
     const is50th = paperName.includes('৫০তম বিসিএস');
-    const slug = paperName.replace(/[^a-zA-Z0-9\u0980-\u09FF]+/g, '-').slice(0, 40);
+    const bcsMatch = toEnDigits(paperName).match(/^(\d+)/);
+    const bcsSlug = bcsMatch ? `bcs-${bcsMatch[1]}` : 'paper';
+    const slug = `${bcsSlug}-${paperName.length}-${totalQuestions}`;
 
     const prevExam: Exam = {
       id: is50th ? 'exam-previous-50th-bcs' : `exam-previous-${seg.id}-${slug}`,
-      titleBn: is50th ? `৫০তম বিসিএস (${toBnDigits(totalQuestions)} প্রশ্ন)` : paperName,
-      titleEn: is50th ? `50th BCS Preliminary (${totalQuestions} Questions)` : paperName,
+      titleBn: is50th ? `৫০তম বিসিএস (${toBnDigits(totalQuestions)} প্রশ্ন)` : `${paperName} (${toBnDigits(totalQuestions)} প্রশ্ন)`,
+      titleEn: is50th ? `50th BCS Preliminary (${totalQuestions} Questions)` : `${paperName} (${totalQuestions} Questions)`,
       segmentId: seg.id,
       questionIds: paperQs.map((q) => q.id),
       totalQuestions,
@@ -391,7 +414,12 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
           <div className="text-xs font-bold text-amber-300">
             {bn('বিগত প্রশ্ন › ক্যাটেগরি', 'Previous Questions › Category')}
           </div>
-          <h1 className="text-2xl font-extrabold text-white mt-1">{catTitle}</h1>
+          <h1 className="text-2xl font-extrabold text-white mt-1">
+            {catTitle}{' '}
+            <span className="text-base font-bold text-amber-300 tabular-nums">
+              ({bn(`${toBnDigits(activePrevCategory.papers.length)}টি প্রশ্নপত্র · ${toBnDigits(activePrevCategory.count)} প্রশ্ন`, `${activePrevCategory.papers.length} Papers · ${activePrevCategory.count} Qs`)})
+            </span>
+          </h1>
             <p className="text-xs sm:text-sm text-slate-300 mt-1.5">
             {bn(
               'প্রশ্নপত্রে প্রবেশের পূর্বে আপনার পছন্দের পদ্ধতি বেছে নিন — পরীক্ষা দিন অথবা উত্তরসহ প্রশ্ন পড়ুন।',
@@ -400,26 +428,47 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
           </p>
         </section>
 
+        {activePrevCategory.papers.length > 6 && (
+          <div>
+            <input
+              type="search"
+              value={paperSearch}
+              onChange={(e) => setPaperSearch(e.target.value)}
+              placeholder={bn('বিসিএস প্রশ্নপত্র খুঁজুন (যেমন: ৫০তম, ৪৫তম, ৩৮তম, মেডিকেল, ১০ম)...', 'Search BCS paper (e.g. 50th, 45th, 38th, Medical, 10th)...')}
+              className="w-full sm:w-96 px-4 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-white placeholder:text-slate-400"
+            />
+          </div>
+        )}
+
         {activePrevCategory.papers.length === 0 ? (
           <div className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-8 text-center">
             <p className="text-sm text-slate-300">
               {bn(
-                'এই ক্যাটেগরিতে এখনো কোনো বিগত বছরের প্রশ্ন যুক্ত করা হয়নি। ৫০তম বিসিএসের ২০০টি প্রশ্ন বিগত বিসিএসের প্রশ্ন ক্যাটেগরিতে রয়েছে।',
-                'No past-year paper has been added to this category yet. The 200 questions of 50th BCS are available under Previous BCS Questions.'
+                'এই ক্যাটেগরিতে এখনো কোনো বিগত বছরের প্রশ্ন যুক্ত করা হয়নি। ৫০তম থেকে ১০ম বিসিএসের সকল প্রশ্ন বিগত বিসিএসের প্রশ্ন ক্যাটেগরিতে রয়েছে।',
+                'No past-year paper has been added to this category yet. All 10th to 50th BCS papers are available under Previous BCS Questions.'
               )}
             </p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {activePrevCategory.papers.map((paper) => {
+            {activePrevCategory.papers
+              .filter((paper) => {
+                const q = paperSearch.trim().toLowerCase();
+                if (!q) return true;
+                return (
+                  paper.name.toLowerCase().includes(q) ||
+                  toEnDigits(paper.name).toLowerCase().includes(q) ||
+                  String(paper.latestYear).includes(toEnDigits(q))
+                );
+              })
+              .map((paper) => {
               const is50th = paper.name.includes('৫০তম বিসিএস');
               const estMinutes =
                 paper.count >= 200
                   ? 120
-                  : Math.max(
-                      activePrevCategory.segment.defaultDurationMinutes || 60,
-                      Math.ceil(paper.count * 0.6)
-                    );
+                  : paper.count >= 100
+                    ? 60
+                    : Math.max(30, Math.ceil(paper.count * 0.6));
               const negMark = activePrevCategory.segment.defaultNegativeMark ?? 0.5;
               return (
                 <div

@@ -9,6 +9,10 @@ import { GOVT_EXTRA_QUESTIONS } from './banks/govtBank';
 import { MINISTRY_EXTRA_QUESTIONS } from './banks/ministryBank';
 import { DEFENCE_EXTRA_QUESTIONS } from './banks/defenceBank';
 import { BCS_50TH_QUESTIONS } from './banks/bcs50thBank';
+import { BCS_PREV_40_49_QUESTIONS } from './banks/bcsPrev40to49Bank';
+import { BCS_PREV_30_39_QUESTIONS } from './banks/bcsPrev30to39Bank';
+import { BCS_PREV_20_29_QUESTIONS } from './banks/bcsPrev20to29Bank';
+import { BCS_PREV_10_19_QUESTIONS } from './banks/bcsPrev10to19Bank';
 import { PREVIOUS_EXTRA_QUESTIONS } from './banks/previousBank';
 import { OTHER_EXTRA_QUESTIONS } from './banks/otherBank';
 import { BCS_EXTRA_QUESTIONS_2 } from './banks/bcsBank2';
@@ -531,6 +535,10 @@ export const SEED_QUESTIONS: Question[] = [
   ...MINISTRY_EXTRA_QUESTIONS,
   ...DEFENCE_EXTRA_QUESTIONS,
   ...BCS_50TH_QUESTIONS,
+  ...BCS_PREV_40_49_QUESTIONS,
+  ...BCS_PREV_30_39_QUESTIONS,
+  ...BCS_PREV_20_29_QUESTIONS,
+  ...BCS_PREV_10_19_QUESTIONS,
   ...PREVIOUS_EXTRA_QUESTIONS,
   ...OTHER_EXTRA_QUESTIONS,
   ...BCS_EXTRA_QUESTIONS_2,

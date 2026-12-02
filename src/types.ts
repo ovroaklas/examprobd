@@ -82,6 +82,7 @@ export interface Question {
   publicationStatus: 'published' | 'draft';
   isPreviousYear?: boolean;
   previousArchiveOnly?: boolean;
+  noSingleAnswer?: boolean;
   examYear?: string;
   fromFirestore?: boolean;
   _fbAuthorUid?: string;

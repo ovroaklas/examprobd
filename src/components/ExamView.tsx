@@ -4,6 +4,7 @@ import { useApp } from '../context/AppContext';
 import { isPreviousYearExam, isPreviousYearQuestion, sortExamsBySerial, toBnDigits } from '../data/modelTestBuilder';
 import type { Exam, ExamAttempt, OptionKey, Question } from '../types';
 import { ExamCountdownTimer } from './ExamCountdownTimer';
+import { RichText } from './RichText';
 
 function getBelow50Feedback(
   pct: number,
@@ -188,6 +189,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
     examQuestions.forEach((q) => {
       const p = answers[q.id];
       if (!p) u++;
+      else if (q.noSingleAnswer) c++;
       else if (p === q.correctAnswer) c++;
       else w++;
     });
@@ -453,7 +455,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
                 </div>
 
                 <h3 className="text-base font-bold text-white leading-relaxed whitespace-pre-line">
-                  {idx + 1}. {q.question}
+                  {idx + 1}. <RichText text={q.question} />
                 </h3>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -469,7 +471,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
                       }`}
                     >
                       <strong className="mr-1.5">{opt})</strong>
-                      {q.options[opt]}
+                      <RichText text={q.options[opt]} compact />
                     </button>
                   ))}
                 </div>
@@ -636,23 +638,33 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
                   </span>
                   <span
                     className={`font-bold ${
-                      !picked ? 'text-amber-300' : picked === q.correctAnswer ? 'text-emerald-400' : 'text-rose-400'
+                      !picked
+                        ? 'text-amber-300'
+                        : q.noSingleAnswer
+                          ? 'text-sky-300'
+                          : picked === q.correctAnswer
+                            ? 'text-emerald-400'
+                            : 'text-rose-400'
                     }`}
                   >
                     {!picked
                       ? bn('অনুত্তরিত', 'Skipped')
-                      : picked === q.correctAnswer
-                        ? bn('সঠিক', 'Correct')
-                        : bn('ভুল', 'Wrong')}
+                      : q.noSingleAnswer
+                        ? bn('হালনাগাদ/বাতিলকৃত', 'Updated/Cancelled')
+                        : picked === q.correctAnswer
+                          ? bn('সঠিক', 'Correct')
+                          : bn('ভুল', 'Wrong')}
                   </span>
                 </div>
-                <h3 className="text-base font-bold text-white whitespace-pre-line">{q.question}</h3>
+                <h3 className="text-base font-bold text-white whitespace-pre-line">
+                  <RichText text={q.question} />
+                </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {optKeys.map((opt) => (
                     <div
                       key={opt}
                       className={`px-3.5 py-2.5 rounded-xl border text-sm ${
-                        opt === q.correctAnswer
+                        !q.noSingleAnswer && opt === q.correctAnswer
                           ? 'border-emerald-500 bg-emerald-500/15 text-emerald-200 font-semibold'
                           : picked === opt
                             ? 'border-rose-500 bg-rose-500/15 text-rose-200'
@@ -660,7 +672,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
                       }`}
                     >
                       <strong className="mr-1.5">{opt})</strong>
-                      {q.options[opt]}
+                      <RichText text={q.options[opt]} compact />
                     </div>
                   ))}
                 </div>
@@ -677,9 +689,11 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
                     {isOpen && (
                       <div className="mt-2.5 p-3.5 rounded-xl bg-emerald-950/35 border border-emerald-500/30 text-sm text-emerald-100 leading-relaxed whitespace-pre-line">
                         <strong className="text-emerald-300">
-                          {bn('সঠিক উত্তর:', 'Correct:')} {q.correctAnswer}
+                          {q.noSingleAnswer
+                            ? bn('তথ্য হালনাগাদ / বাতিলকৃত প্রশ্ন', 'Updated / Cancelled Question')
+                            : `${bn('সঠিক উত্তর:', 'Correct:')} ${q.correctAnswer}`}
                         </strong>{' '}
-                        — {q.explanation}
+                        — <RichText text={q.explanation} />
                       </div>
                     )}
                   </div>
