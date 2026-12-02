@@ -313,7 +313,13 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
 
         <div className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-6 space-y-5">
           <div>
-            <div className="text-xs font-bold text-amber-300">{seg ? bn(seg.nameBn, seg.nameEn) : ''}</div>
+            <div className="text-xs font-bold text-amber-300">
+              {seg
+                ? bn(seg.nameBn, seg.nameEn)
+                : activeExam.segmentId === 'seg-primary-head'
+                  ? bn('প্রাইমারি প্রধান শিক্ষক নিয়োগ পরীক্ষার বিগত প্রশ্ন', 'Previous Primary Head Teacher Questions')
+                  : ''}
+            </div>
             <h1 className="text-2xl font-extrabold text-white mt-1">{bn(activeExam.titleBn, activeExam.titleEn)}</h1>
           </div>
 

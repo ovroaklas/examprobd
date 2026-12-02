@@ -75,6 +75,12 @@ import { MINISTRY_EXTRA_QUESTIONS_7 } from './banks/ministryBank7';
 import { DEFENCE_EXTRA_QUESTIONS_7 } from './banks/defenceBank7';
 import { PREVIOUS_EXTRA_QUESTIONS_7 } from './banks/previousBank7';
 import { OTHER_EXTRA_QUESTIONS_7 } from './banks/otherBank7';
+import { HM_2012_SET1_QUESTIONS } from './banks/hm2012Set1Bank';
+import { HM_2012_SET2_QUESTIONS } from './banks/hm2012Set2Bank';
+import { HM_2012_SET3_QUESTIONS } from './banks/hm2012Set3Bank';
+import { HM_2009_SET1_QUESTIONS } from './banks/hm2009Set1Bank';
+import { HM_2009_SET2_QUESTIONS } from './banks/hm2009Set2Bank';
+import { HM_2009_SET3_QUESTIONS } from './banks/hm2009Set3Bank';
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   siteName: 'JOB EXAM PRO',
@@ -601,6 +607,12 @@ export const SEED_QUESTIONS: Question[] = [
   ...DEFENCE_EXTRA_QUESTIONS_7,
   ...PREVIOUS_EXTRA_QUESTIONS_7,
   ...OTHER_EXTRA_QUESTIONS_7,
+  ...HM_2012_SET1_QUESTIONS,
+  ...HM_2012_SET2_QUESTIONS,
+  ...HM_2012_SET3_QUESTIONS,
+  ...HM_2009_SET1_QUESTIONS,
+  ...HM_2009_SET2_QUESTIONS,
+  ...HM_2009_SET3_QUESTIONS,
 ];
 
 export const SEED_EXAMS: Exam[] = [

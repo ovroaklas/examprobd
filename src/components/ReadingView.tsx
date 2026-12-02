@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, ChevronRight, FolderArchive, Layers, Play, Sparkles } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { isPreviousYearQuestion, toBnDigits, toEnDigits } from '../data/modelTestBuilder';
-import type { Exam, Question } from '../types';
+import type { Exam, ExamSegment, Question } from '../types';
 import { McqCard } from './McqCard';
 
 function getPreviousCategoryId(q: Question): string {
@@ -13,7 +13,30 @@ function getPreviousCategoryId(q: Question): string {
   ) {
     return 'seg-bcs';
   }
+  if (q.segmentId === 'seg-primary-head' || q.id.startsWith('hm-')) {
+    return 'seg-primary-head';
+  }
   return q.segmentId;
+}
+
+const HM_PAPER_ORDER_KEYWORDS = [
+  'নাগলিঙ্গম',
+  'ড্যাফোডিল',
+  'ডালিয়া',
+  'বাগানবিলাস',
+  'ক্যামেলিয়া',
+  'ক্রিসানথিমাম',
+  'গোলাপ',
+  'শাপলা',
+  'জবা',
+  'বেলি',
+  'শিউলি',
+  'পদ্ম',
+];
+
+function getHmPaperOrder(name: string): number {
+  const idx = HM_PAPER_ORDER_KEYWORDS.findIndex((kw) => name.includes(kw));
+  return idx >= 0 ? idx : 999;
 }
 
 function getBcsSortScore(name: string): number {
@@ -72,6 +95,12 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
   const getPrevCategoryLabel = (segId: string, nameBn: string, nameEn: string) => {
     if (segId === 'seg-bcs') {
       return bn('বিগত বিসিএসের প্রশ্ন', 'Previous BCS Questions');
+    }
+    if (segId === 'seg-primary-head') {
+      return bn(
+        'প্রাইমারি প্রধান শিক্ষক নিয়োগ পরীক্ষার বিগত প্রশ্ন',
+        'Previous Primary Head Teacher Questions'
+      );
     }
     return bn(nameBn, nameEn);
   };
@@ -134,34 +163,67 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
       arr.push(q);
       grouped.set(cid, arr);
     }
-    return segments
-      .filter((seg) => seg.id !== 'seg-previous')
-      .map((seg) => {
-        const catQs = grouped.get(seg.id) || [];
-        const papersMap = new Map<string, { name: string; count: number; latestYear: number }>();
-        for (const q of catQs) {
-          const name = (q.sourceName || '').trim() || bn('অন্যান্য প্রশ্নপত্র', 'Other Papers');
-          const yr = Number(q.examYear || 0);
-          const existing = papersMap.get(name);
-          if (existing) {
-            existing.count += 1;
-            if (yr > existing.latestYear) existing.latestYear = yr;
-          } else {
-            papersMap.set(name, { name, count: 1, latestYear: yr });
-          }
+
+    const primaryHeadSegment: ExamSegment = {
+      id: 'seg-primary-head',
+      slug: 'previous-primary-head-teacher',
+      nameBn: 'প্রাইমারি প্রধান শিক্ষক নিয়োগ পরীক্ষার বিগত প্রশ্ন',
+      nameEn: 'Previous Primary Head Teacher Questions',
+      descriptionBn:
+        'প্রাথমিক বিদ্যালয় প্রধান শিক্ষক নিয়োগ পরীক্ষার বিগত সালের সকল প্রশ্ন ও নির্ভুল ব্যাখ্যাসহ সমাধান (২০১২ ও ২০০৯)।',
+      descriptionEn:
+        'All previous-year Primary Head Teacher recruitment exam papers with accurate explanations (2012 & 2009).',
+      icon: 'BookOpen',
+      color: 'emerald',
+      order: 2,
+      enabled: true,
+      defaultDurationMinutes: 80,
+      defaultNegativeMark: 0.25,
+      defaultPassMarks: 50,
+    };
+
+    const nonPrevSegments = segments.filter((seg) => seg.id !== 'seg-previous');
+    const bcsSeg = nonPrevSegments.find((seg) => seg.id === 'seg-bcs');
+    const otherSegs = nonPrevSegments.filter((seg) => seg.id !== 'seg-bcs');
+    const orderedSegments = [
+      ...(bcsSeg ? [bcsSeg] : []),
+      primaryHeadSegment,
+      ...otherSegs,
+    ];
+
+    return orderedSegments.map((seg) => {
+      const catQs = grouped.get(seg.id) || [];
+      const papersMap = new Map<string, { name: string; count: number; latestYear: number }>();
+      for (const q of catQs) {
+        const name = (q.sourceName || '').trim() || bn('অন্যান্য প্রশ্নপত্র', 'Other Papers');
+        const yr = Number(q.examYear || 0);
+        const existing = papersMap.get(name);
+        if (existing) {
+          existing.count += 1;
+          if (yr > existing.latestYear) existing.latestYear = yr;
+        } else {
+          papersMap.set(name, { name, count: 1, latestYear: yr });
         }
-        const papers = Array.from(papersMap.values()).sort((a, b) => {
-          const bcsDiff = getBcsSortScore(b.name) - getBcsSortScore(a.name);
-          if (bcsDiff !== 0) return bcsDiff;
-          return b.latestYear - a.latestYear || b.count - a.count;
-        });
-        return {
-          segment: seg,
-          questions: catQs,
-          count: catQs.length,
-          papers,
-        };
+      }
+      const papers = Array.from(papersMap.values()).sort((a, b) => {
+        if (seg.id === 'seg-primary-head') {
+          return (
+            b.latestYear - a.latestYear ||
+            getHmPaperOrder(a.name) - getHmPaperOrder(b.name) ||
+            b.count - a.count
+          );
+        }
+        const bcsDiff = getBcsSortScore(b.name) - getBcsSortScore(a.name);
+        if (bcsDiff !== 0) return bcsDiff;
+        return b.latestYear - a.latestYear || b.count - a.count;
       });
+      return {
+        segment: seg,
+        questions: catQs,
+        count: catQs.length,
+        papers,
+      };
+    });
   }, [prevOnly, allPreviousQuestions, segments, bn]);
 
   const activePrevCategory = useMemo(() => {
@@ -239,20 +301,27 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
     const totalQuestions = paperQs.length;
     const totalMarks = totalQuestions;
     const durationMinutes =
-      totalQuestions >= 200
-        ? 120
-        : totalQuestions >= 100
-          ? 60
-          : Math.max(30, Math.ceil(totalQuestions * 0.6));
+      seg.id === 'seg-primary-head'
+        ? 80
+        : totalQuestions >= 200
+          ? 120
+          : totalQuestions >= 100
+            ? 60
+            : Math.max(30, Math.ceil(totalQuestions * 0.6));
     const negativeMarkPerWrong = seg.defaultNegativeMark ?? 0.5;
     const passingMarks = Math.max(1, Math.round(totalMarks * 0.5));
     const is50th = paperName.includes('৫০তম বিসিএস');
     const bcsMatch = toEnDigits(paperName).match(/^(\d+)/);
-    const bcsSlug = bcsMatch ? `bcs-${bcsMatch[1]}` : 'paper';
-    const slug = `${bcsSlug}-${paperName.length}-${totalQuestions}`;
+    const firstIdPrefix = (paperQs[0]?.id || '').replace(/-q-\d+$/, '');
+    const paperSlug =
+      seg.id === 'seg-primary-head' && firstIdPrefix
+        ? firstIdPrefix
+        : bcsMatch
+          ? `bcs-${bcsMatch[1]}-${paperName.length}-${totalQuestions}`
+          : `paper-${paperName.length}-${totalQuestions}`;
 
     const prevExam: Exam = {
-      id: is50th ? 'exam-previous-50th-bcs' : `exam-previous-${seg.id}-${slug}`,
+      id: is50th ? 'exam-previous-50th-bcs' : `exam-previous-${seg.id}-${paperSlug}`,
       titleBn: is50th ? `৫০তম বিসিএস (${toBnDigits(totalQuestions)} প্রশ্ন)` : `${paperName} (${toBnDigits(totalQuestions)} প্রশ্ন)`,
       titleEn: is50th ? `50th BCS Preliminary (${totalQuestions} Questions)` : `${paperName} (${totalQuestions} Questions)`,
       segmentId: seg.id,
@@ -329,7 +398,11 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
                 <div>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold text-emerald-300 truncate">
-                      {segment.id === 'seg-bcs' ? 'Previous BCS Questions' : segment.nameEn}
+                      {segment.id === 'seg-bcs'
+                        ? 'Previous BCS Questions'
+                        : segment.id === 'seg-primary-head'
+                          ? 'Previous Primary Head Teacher Questions'
+                          : segment.nameEn}
                     </span>
                     {has50th && (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-400/20 border border-amber-400/50 text-[10px] font-extrabold text-amber-200 shrink-0">
@@ -434,7 +507,17 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
               type="search"
               value={paperSearch}
               onChange={(e) => setPaperSearch(e.target.value)}
-              placeholder={bn('বিসিএস প্রশ্নপত্র খুঁজুন (যেমন: ৫০তম, ৪৫তম, ৩৮তম, মেডিকেল, ১০ম)...', 'Search BCS paper (e.g. 50th, 45th, 38th, Medical, 10th)...')}
+              placeholder={
+                activePrevCategory.segment.id === 'seg-primary-head'
+                  ? bn(
+                      'প্রশ্নপত্র খুঁজুন (যেমন: ২০১২, ২০০৯, নাগলিঙ্গম, গোলাপ, পদ্ম)...',
+                      'Search paper (e.g. 2012, 2009, Golap, Padma)...'
+                    )
+                  : bn(
+                      'বিসিএস প্রশ্নপত্র খুঁজুন (যেমন: ৫০তম, ৪৫তম, ৩৮তম, মেডিকেল, ১০ম)...',
+                      'Search BCS paper (e.g. 50th, 45th, 38th, Medical, 10th)...'
+                    )
+              }
               className="w-full sm:w-96 px-4 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-white placeholder:text-slate-400"
             />
           </div>
@@ -464,11 +547,13 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
               .map((paper) => {
               const is50th = paper.name.includes('৫০তম বিসিএস');
               const estMinutes =
-                paper.count >= 200
-                  ? 120
-                  : paper.count >= 100
-                    ? 60
-                    : Math.max(30, Math.ceil(paper.count * 0.6));
+                activePrevCategory.segment.id === 'seg-primary-head'
+                  ? 80
+                  : paper.count >= 200
+                    ? 120
+                    : paper.count >= 100
+                      ? 60
+                      : Math.max(30, Math.ceil(paper.count * 0.6));
               const negMark = activePrevCategory.segment.defaultNegativeMark ?? 0.5;
               return (
                 <div

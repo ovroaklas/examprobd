@@ -75,7 +75,7 @@ export function sortExamsBySerial(exams: Exam[], segments: ExamSegment[]): Exam[
 export function isPreviousYearQuestion(
   q: Pick<Question, 'id' | 'previousArchiveOnly'>
 ): boolean {
-  return Boolean(q.previousArchiveOnly) || q.id.startsWith('bcs50-q-');
+  return Boolean(q.previousArchiveOnly) || q.id.startsWith('bcs50-q-') || q.id.startsWith('hm-');
 }
 
 export function isPreviousYearExam(e: Pick<Exam, 'id'>): boolean {
