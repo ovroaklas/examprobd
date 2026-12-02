@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { sortExamsBySerial } from '../data/modelTestBuilder';
+import { isPreviousYearExam, sortExamsBySerial } from '../data/modelTestBuilder';
 
 export const LeaderboardView: React.FC<{ isLeaderboard?: boolean; onOpenLogin: () => void }> = ({
   isLeaderboard = true,
@@ -94,7 +94,7 @@ export const LeaderboardView: React.FC<{ isLeaderboard?: boolean; onOpenLogin: (
         >
           <option value="all">{bn('সকল পরীক্ষা', 'All Exams')}</option>
           {sortExamsBySerial(
-            exams.filter((e) => segFilter === 'all' || e.segmentId === segFilter),
+            exams.filter((e) => !isPreviousYearExam(e) && (segFilter === 'all' || e.segmentId === segFilter)),
             segments
           ).map((e) => (
             <option key={e.id} value={e.id}>

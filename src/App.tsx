@@ -72,17 +72,14 @@ const AppShell: React.FC = () => {
       />
 
       <main className="flex-1 w-full max-w-[1360px] mx-auto px-4 py-6 sm:py-8">
-        {route === 'admin' ? (
-          renderView()
-        ) : (
-          <div className="flex flex-col xl:flex-row items-start gap-6">
-            <div className="flex-1 min-w-0 w-full">
-              {renderView()}
-              <AdsterraNativeBanner />
-            </div>
-            <AdsterraSidebarBanner />
+        {route === 'admin' && renderView()}
+        <div className={route === 'admin' ? 'hidden' : 'flex flex-col xl:flex-row items-start gap-6'}>
+          <div className="flex-1 min-w-0 w-full">
+            {route !== 'admin' && renderView()}
+            <AdsterraNativeBanner />
           </div>
-        )}
+          <AdsterraSidebarBanner />
+        </div>
       </main>
 
       <footer className="border-t border-[#174a35]/80 bg-[#082b1c]/90 mt-8">
@@ -105,7 +102,7 @@ const AppShell: React.FC = () => {
               {bn('শিক্ষার্থী অ্যাকাউন্ট', 'Student Account')}
             </button>
             <button type="button" onClick={() => navigate('admin')} className="text-indigo-300 hover:text-indigo-200 font-semibold">
-              {bn('অ্যাডমিন প্যানেল', 'Admin Panel')}
+              {bn('সুপার ইউজার', 'Super User')}
             </button>
           </div>
         </div>

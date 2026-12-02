@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, BookOpen, CheckCircle2, Clock, FileCheck2, Play } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { extractModelTestSerial, toBnDigits } from '../data/modelTestBuilder';
+import { extractModelTestSerial, isPreviousYearExam, isPreviousYearQuestion, toBnDigits } from '../data/modelTestBuilder';
 import { McqCard } from './McqCard';
 
 export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = false }) => {
@@ -20,7 +20,11 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
 
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [activeTab, setActiveTab] = useState<'tests' | 'questions'>('tests');
-  const published = useMemo(() => questions.filter((q) => q.publicationStatus !== 'draft'), [questions]);
+  const published = useMemo(
+    () => questions.filter((q) => q.publicationStatus !== 'draft' && !isPreviousYearQuestion(q)),
+    [questions]
+  );
+  const nonPreviousExams = useMemo(() => exams.filter((e) => !isPreviousYearExam(e)), [exams]);
 
   const seg = segments.find((s) => s.id === activeSegmentId) || segments[0];
 
@@ -35,7 +39,7 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
 
   const segExams = useMemo(() => {
     if (!seg) return [];
-    return exams
+    return nonPreviousExams
       .filter((e) => e.segmentId === seg.id)
       .slice()
       .sort((a, b) => {
@@ -43,7 +47,7 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
         if (diff !== 0) return diff;
         return a.id.localeCompare(b.id, undefined, { numeric: true });
       });
-  }, [exams, seg]);
+  }, [nonPreviousExams, seg]);
 
   const bestScoreByExamId = useMemo(() => {
     const map = new Map<string, { marksObtained: number; totalMarks: number; passed: boolean }>();
@@ -76,7 +80,7 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
             onClick={() => navigate('admin')}
             className="px-3.5 py-2 rounded-xl bg-[#10452f] border border-[#1e5c42]/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
           >
-            {bn('অ্যাডমিন কন্ট্রোল প্যানেল', 'Admin Panel')}
+            {bn('সুপার ইউজার', 'Super User')}
           </button>
         </div>
 
@@ -85,7 +89,7 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {segments.map((s) => {
             const qCnt = published.filter((q) => q.segmentId === s.id).length;
-            const eCnt = exams.filter((e) => e.segmentId === s.id).length;
+            const eCnt = nonPreviousExams.filter((e) => e.segmentId === s.id).length;
             return (
               <div
                 key={s.id}

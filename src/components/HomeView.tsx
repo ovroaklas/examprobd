@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { BookOpen, ChevronRight, FolderArchive, Play, Search, Trophy } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { sortExamsBySerial } from '../data/modelTestBuilder';
+import { isPreviousYearExam, isPreviousYearQuestion, sortExamsBySerial } from '../data/modelTestBuilder';
 
 export const HomeView: React.FC = () => {
   const {
@@ -16,13 +16,16 @@ export const HomeView: React.FC = () => {
   } = useApp();
 
   const [homeSearch, setHomeSearch] = useState('');
-  const [feedTab, setFeedTab] = useState<'latest' | 'previous'>('latest');
 
-  const published = useMemo(() => questions.filter((q) => q.publicationStatus !== 'draft'), [questions]);
+  const published = useMemo(
+    () => questions.filter((q) => q.publicationStatus !== 'draft' && !isPreviousYearQuestion(q)),
+    [questions]
+  );
   const enabledSegs = useMemo(() => segments.filter((s) => s.enabled !== false), [segments]);
+  const nonPreviousExams = useMemo(() => exams.filter((e) => !isPreviousYearExam(e)), [exams]);
   const liveExams = useMemo(
-    () => sortExamsBySerial(exams.filter((e) => e.status === 'live' || e.featured), segments),
-    [exams, segments]
+    () => sortExamsBySerial(nonPreviousExams.filter((e) => e.status === 'live' || e.featured), segments),
+    [nonPreviousExams, segments]
   );
 
   const qLower = homeSearch.trim().toLowerCase();
@@ -32,12 +35,11 @@ export const HomeView: React.FC = () => {
   );
 
   const feedList = useMemo(() => {
-    const base = feedTab === 'previous' ? published.filter((q) => q.isPreviousYear) : published;
     const filtered = qLower
-      ? base.filter((q) => `${q.question} ${q.sourceName || ''}`.toLowerCase().includes(qLower))
-      : base;
+      ? published.filter((q) => `${q.question} ${q.sourceName || ''}`.toLowerCase().includes(qLower))
+      : published;
     return filtered.slice(0, 5);
-  }, [feedTab, published, qLower]);
+  }, [published, qLower]);
 
   const topRanks = useMemo(
     () =>
@@ -199,7 +201,7 @@ export const HomeView: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           {visibleSegs.map((s) => {
             const cnt = published.filter((q) => q.segmentId === s.id).length;
-            const eCnt = exams.filter((e) => e.segmentId === s.id).length;
+            const eCnt = nonPreviousExams.filter((e) => e.segmentId === s.id).length;
             return (
               <button
                 key={s.id}
@@ -224,30 +226,7 @@ export const HomeView: React.FC = () => {
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <div className="lg:col-span-7 bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-4 sm:p-5">
           <div className="flex items-center justify-between gap-2 mb-3">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setFeedTab('latest')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                  feedTab === 'latest'
-                    ? 'bg-indigo-600 text-white'
-                    : 'bg-[#10452f] text-slate-300 hover:text-white'
-                }`}
-              >
-                {bn('সাম্প্রতিক প্রশ্ন', 'Latest')}
-              </button>
-              <button
-                type="button"
-                onClick={() => setFeedTab('previous')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                  feedTab === 'previous'
-                    ? 'bg-amber-500/20 border border-amber-500/45 text-amber-200'
-                    : 'bg-[#10452f] text-slate-300 hover:text-white'
-                }`}
-              >
-                {bn('বিগত প্রশ্ন', 'Past Papers')}
-              </button>
-            </div>
+            <h3 className="text-base font-extrabold text-white">{bn('সাম্প্রতিক প্রশ্ন', 'Latest Questions')}</h3>
             <button
               type="button"
               onClick={() => navigate('reading')}

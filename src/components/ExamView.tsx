@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Flag, Lightbulb } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { sortExamsBySerial } from '../data/modelTestBuilder';
+import { isPreviousYearExam, isPreviousYearQuestion, sortExamsBySerial } from '../data/modelTestBuilder';
 import type { Exam, ExamAttempt, OptionKey, Question } from '../types';
 import { ExamCountdownTimer } from './ExamCountdownTimer';
 
@@ -111,7 +111,11 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
     }
 
     const pool = activeExam.questionIds.map((id) => questions.find((q) => q.id === id)).filter(Boolean) as Question[];
-    let qs = (pool.length ? pool : questions.filter((q) => q.segmentId === activeExam.segmentId)).map((q) => {
+    let qs = (
+      pool.length
+        ? pool
+        : questions.filter((q) => q.segmentId === activeExam.segmentId && !isPreviousYearQuestion(q))
+    ).map((q) => {
       if (!activeExam.randomOptionOrder || !q.options) return q;
       const keys = (['A', 'B', 'C', 'D'] as OptionKey[]).filter((k) => q.options[k] && q.options[k] !== '-');
       const vals = keys.map((k) => ({ origKey: k, text: q.options[k] })).sort(() => Math.random() - 0.5);
@@ -144,6 +148,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
     const effectiveStatus = liveOnly ? 'live' : statusFilter;
     return sortExamsBySerial(
       exams.filter((ex) => {
+        if (isPreviousYearExam(ex)) return false;
         if (segFilter !== 'all' && ex.segmentId !== segFilter) return false;
         if (effectiveStatus !== 'all' && ex.status !== effectiveStatus) return false;
         return true;

@@ -8,6 +8,7 @@ import { RAILWAY_EXTRA_QUESTIONS } from './banks/railwayBank';
 import { GOVT_EXTRA_QUESTIONS } from './banks/govtBank';
 import { MINISTRY_EXTRA_QUESTIONS } from './banks/ministryBank';
 import { DEFENCE_EXTRA_QUESTIONS } from './banks/defenceBank';
+import { BCS_50TH_QUESTIONS } from './banks/bcs50thBank';
 import { PREVIOUS_EXTRA_QUESTIONS } from './banks/previousBank';
 import { OTHER_EXTRA_QUESTIONS } from './banks/otherBank';
 import { BCS_EXTRA_QUESTIONS_2 } from './banks/bcsBank2';
@@ -529,6 +530,7 @@ export const SEED_QUESTIONS: Question[] = [
   ...GOVT_EXTRA_QUESTIONS,
   ...MINISTRY_EXTRA_QUESTIONS,
   ...DEFENCE_EXTRA_QUESTIONS,
+  ...BCS_50TH_QUESTIONS,
   ...PREVIOUS_EXTRA_QUESTIONS,
   ...OTHER_EXTRA_QUESTIONS,
   ...BCS_EXTRA_QUESTIONS_2,
@@ -593,4 +595,6 @@ export const SEED_QUESTIONS: Question[] = [
   ...OTHER_EXTRA_QUESTIONS_7,
 ];
 
-export const SEED_EXAMS: Exam[] = buildSegmentModelTests(SEED_SEGMENTS, SEED_QUESTIONS, 100);
+export const SEED_EXAMS: Exam[] = [
+  ...buildSegmentModelTests(SEED_SEGMENTS, SEED_QUESTIONS, 100),
+];

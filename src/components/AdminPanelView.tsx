@@ -209,12 +209,12 @@ export const AdminPanelView: React.FC = () => {
           </div>
           <div>
             <h1 className="text-xl font-extrabold text-white">
-              {bn('অ্যাডমিন কন্ট্রোল প্যানেল লগইন', 'Admin Control Panel Sign-In')}
+              {bn('সুপার ইউজার প্যানেল লগইন', 'Super User Panel Sign-In')}
             </h1>
             <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
               {bn(
-                'প্রশ্নপত্র তৈরি, PDF থেকে MCQ এক্সট্র্যাক্ট, 1-Click AI ব্যাখ্যা এবং Firebase-এ পরীক্ষা প্রকাশ করতে অনুমোদিত অ্যাডমিন Google অ্যাকাউন্ট দিয়ে সাইন-ইন করুন।',
-                'Sign in with an authorized admin Google account to convert PDFs, generate AI explanations, and publish exams.'
+                'প্রশ্নপত্র তৈরি, PDF থেকে MCQ এক্সট্র্যাক্ট, 1-Click AI ব্যাখ্যা এবং Firebase-এ পরীক্ষা প্রকাশ করতে অনুমোদিত সুপার ইউজার Google অ্যাকাউন্ট দিয়ে সাইন-ইন করুন।',
+                'Sign in with an authorized Super User Google account to convert PDFs, generate AI explanations, and publish exams.'
               )}
             </p>
           </div>
@@ -223,8 +223,8 @@ export const AdminPanelView: React.FC = () => {
             <div className="p-3.5 rounded-xl bg-rose-950/50 border border-rose-500/40 text-xs text-rose-200 text-left space-y-2">
               <div>
                 {bn(
-                  `বর্তমান অ্যাকাউন্ট (${user.email}) শিক্ষার্থী হিসেবে লগইন করা আছে, অ্যাডমিন অনুমোদিত নয়।`,
-                  `Signed in as ${user.email}, which is a student account without admin privileges.`
+                  `বর্তমান অ্যাকাউন্ট (${user.email}) শিক্ষার্থী হিসেবে লগইন করা আছে, সুপার ইউজার অনুমোদিত নয়।`,
+                  `Signed in as ${user.email}, which is a student account without Super User privileges.`
                 )}
               </div>
               <button
@@ -249,7 +249,7 @@ export const AdminPanelView: React.FC = () => {
               onClick={() => signInWithGoogle(false)}
               className="w-full py-3 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-sm flex items-center justify-center gap-3 transition-colors"
             >
-              <span>{bn('Google দিয়ে অ্যাডমিন লগইন করুন', 'Continue with Google (Admin)')}</span>
+              <span>{bn('Google দিয়ে সুপার ইউজার লগইন করুন', 'Continue with Google (Super User)')}</span>
             </button>
             <button
               type="button"
@@ -1516,7 +1516,7 @@ a) 48  b) 58  c) 79  d) 100
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-lg font-extrabold text-white">
-                {bn('অ্যাডমিন কন্ট্রোল প্যানেল', 'Admin Control Panel')}
+                {bn('সুপার ইউজার', 'Super User')}
               </h1>
               <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/35">
                 Firebase Cloud Live
@@ -1626,7 +1626,7 @@ a) 48  b) 58  c) 79  d) 100
           }`}
         >
           <Users className="w-4 h-4" />
-          <span>{bn(`অ্যাডমিন টিম (${1 + adminEmails.length})`, `Admin Team (${1 + adminEmails.length})`)}</span>
+          <span>{bn(`সুপার ইউজার টিম (${1 + adminEmails.length})`, `Super User Team (${1 + adminEmails.length})`)}</span>
         </button>
       </div>
 

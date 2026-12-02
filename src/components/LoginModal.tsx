@@ -49,12 +49,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({ open, mode, onClose }) =
             <div>
               <h2 className="text-lg font-extrabold text-white">
                 {mode === 'admin'
-                  ? bn('অ্যাডমিন Google লগইন', 'Admin Google Sign-In')
+                  ? bn('সুপার ইউজার Google লগইন', 'Super User Google Sign-In')
                   : bn('শিক্ষার্থী Google লগইন', 'Student Google Sign-In')}
               </h2>
               <p className="text-xs text-slate-400">
                 {mode === 'admin'
-                  ? bn('প্রশ্নপত্র ও পরীক্ষা পরিচালনার জন্য অনুমোদিত লগইন', 'Authorized login for Admin Control Panel')
+                  ? bn('প্রশ্নপত্র ও পরীক্ষা পরিচালনার জন্য অনুমোদিত লগইন', 'Authorized login for Super User Panel')
                   : bn('প্রোফাইল, সংরক্ষিত প্রশ্ন ও পরীক্ষার ইতিহাস সিংক করুন', 'Sync profile, bookmarks & exam activity')}
               </p>
             </div>
@@ -72,8 +72,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({ open, mode, onClose }) =
         {mode === 'admin' && (
           <div className="p-3.5 rounded-xl bg-indigo-950/40 border border-indigo-500/30 text-xs text-indigo-200 leading-relaxed">
             {bn(
-              'অ্যাডমিন কন্ট্রোল প্যানেল ব্যবহার করতে অনুমোদিত অ্যাডমিন Google অ্যাকাউন্ট দিয়ে সাইন-ইন করুন।',
-              'Sign in with an authorized admin Google account to manage and publish exams.'
+              'সুপার ইউজার প্যানেল ব্যবহার করতে অনুমোদিত সুপার ইউজার Google অ্যাকাউন্ট দিয়ে সাইন-ইন করুন।',
+              'Sign in with an authorized Super User Google account to manage and publish exams.'
             )}
           </div>
         )}
@@ -81,8 +81,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({ open, mode, onClose }) =
         {user && mode === 'admin' && !isAdmin && (
           <div className="p-3 rounded-xl bg-rose-950/50 border border-rose-500/40 text-xs text-rose-200">
             {bn(
-              'বর্তমান অ্যাকাউন্টে অ্যাডমিন অ্যাক্সেস নেই। অনুগ্রহ করে অনুমোদিত অ্যাডমিন Google অ্যাকাউন্ট নির্বাচন করুন।',
-              'Current account does not have Admin access. Please select an authorized admin Google account.'
+              'বর্তমান অ্যাকাউন্টে সুপার ইউজার অ্যাক্সেস নেই। অনুগ্রহ করে অনুমোদিত সুপার ইউজার Google অ্যাকাউন্ট নির্বাচন করুন।',
+              'Current account does not have Super User access. Please select an authorized Super User Google account.'
             )}
           </div>
         )}
@@ -119,7 +119,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ open, mode, onClose }) =
             </svg>
             <span>
               {mode === 'admin'
-                ? bn('Google দিয়ে অ্যাডমিন লগইন করুন', 'Continue with Google (Admin)')
+                ? bn('Google দিয়ে সুপার ইউজার লগইন করুন', 'Continue with Google (Super User)')
                 : bn('Google দিয়ে সাইন-ইন করুন', 'Continue with Google')}
             </span>
           </button>

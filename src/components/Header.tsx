@@ -326,7 +326,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
                   >
                     <span className="flex items-center gap-2">
                       <ShieldCheck className="w-4 h-4 text-indigo-300" />
-                      {bn('অ্যাডমিন কন্ট্রোল প্যানেল', 'Admin Control Panel')}
+                      {bn('সুপার ইউজার', 'Super User')}
                     </span>
                     <ChevronRight className="w-3.5 h-3.5" />
                   </button>
@@ -376,7 +376,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
                 route === 'admin' ? 'bg-indigo-600 text-white' : 'bg-indigo-500/20 text-indigo-200'
               }`}
             >
-              <span>{bn('অ্যাডমিন কন্ট্রোল প্যানেল', 'Admin Control Panel')}</span>
+              <span>{bn('সুপার ইউজার', 'Super User')}</span>
               <ShieldCheck className="w-4 h-4" />
             </button>
           </div>
@@ -386,7 +386,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
       {/* Mobile Bottom 5-Tab Bar */}
       <nav
         aria-label="Mobile Bottom Navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-[#062317]/95 backdrop-blur-md border-t border-[#174a35] grid grid-cols-5"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-[#062317]/95 backdrop-blur-md border-t border-[#174a35] px-2 py-2 grid grid-cols-5 gap-1.5"
       >
         {[
           { id: 'home' as AppRoute, label: bn('হোম', 'Home') },
@@ -394,18 +394,23 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
           { id: 'reading' as AppRoute, label: bn('রিডিং', 'Reading') },
           { id: 'exam' as AppRoute, label: bn('এক্সাম', 'Exam') },
           { id: 'dashboard' as AppRoute, label: bn('প্রোফাইল', 'Profile') },
-        ].map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => handleNav(tab.id)}
-            className={`flex items-center justify-center text-[11px] font-semibold ${
-              route === tab.id ? 'text-indigo-400' : 'text-slate-400'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+        ].map((tab) => {
+          const active = route === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => handleNav(tab.id)}
+              className={`flex items-center justify-center rounded-xl px-1 text-[11px] font-bold whitespace-nowrap transition-all active:scale-95 ${
+                active
+                  ? 'bg-yellow-300 text-slate-950 border-2 border-white shadow-md shadow-yellow-950/60'
+                  : 'bg-yellow-400/90 hover:bg-yellow-300 text-slate-950 border border-yellow-200/70 shadow-sm shadow-yellow-950/40'
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </nav>
     </>
   );

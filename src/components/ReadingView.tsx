@@ -1,6 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, ChevronRight, FolderArchive, Layers, Sparkles } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { isPreviousYearQuestion, toBnDigits } from '../data/modelTestBuilder';
+import type { Question } from '../types';
 import { McqCard } from './McqCard';
+
+function getPreviousCategoryId(q: Question): string {
+  if (q.id.startsWith('bcs50-q-') || (q.segmentId === 'seg-previous' && /বিসিএস|\bbcs\b/i.test(q.sourceName || ''))) {
+    return 'seg-bcs';
+  }
+  return q.segmentId;
+}
 
 export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 'previous_year' }> = ({
   modeType,
@@ -22,22 +32,138 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
   const [visibleCount, setVisibleCount] = useState(50);
 
-  React.useEffect(() => {
-    setVisibleCount(50);
-  }, [modeType, readingSegFilter, bookmarkedOnly, search]);
+  // 3-step state for Previous Year Questions: Category -> Exam Paper -> Questions
+  const [prevCategoryId, setPrevCategoryId] = useState<string | null>(null);
+  const [prevPaperFilter, setPrevPaperFilter] = useState<string | null>(null);
+  const [prevSubjectFilter, setPrevSubjectFilter] = useState<string>('all');
 
   const prevOnly = modeType === 'previous_year';
 
+  const getPrevCategoryLabel = (segId: string, nameBn: string, nameEn: string) => {
+    if (segId === 'seg-bcs') {
+      return bn('বিগত বিসিএসের প্রশ্ন', 'Previous BCS Questions');
+    }
+    return bn(nameBn, nameEn);
+  };
+
+  useEffect(() => {
+    setVisibleCount(50);
+  }, [modeType, readingSegFilter, bookmarkedOnly, search, prevCategoryId, prevPaperFilter, prevSubjectFilter]);
+
+  useEffect(() => {
+    if (prevOnly) {
+      setPrevCategoryId(readingSegFilter !== 'all' ? readingSegFilter : null);
+      setPrevPaperFilter(null);
+      setPrevSubjectFilter('all');
+      setSearch('');
+      setBookmarkedOnly(false);
+    }
+  }, [prevOnly, modeType, readingSegFilter]);
+
+  const allPreviousQuestions = useMemo(() => {
+    if (!prevOnly) return [];
+    return questions
+      .filter((q) => q.publicationStatus !== 'draft' && isPreviousYearQuestion(q))
+      .slice()
+      .sort((a, b) => Number(b.examYear || 0) - Number(a.examYear || 0));
+  }, [questions, prevOnly]);
+
+  // Build category cards for Previous Year mode (exam categories)
+  const previousCategories = useMemo(() => {
+    if (!prevOnly) return [];
+    const grouped = new Map<string, Question[]>();
+    for (const q of allPreviousQuestions) {
+      const cid = getPreviousCategoryId(q);
+      const arr = grouped.get(cid) || [];
+      arr.push(q);
+      grouped.set(cid, arr);
+    }
+    return segments
+      .filter((seg) => seg.id !== 'seg-previous')
+      .map((seg) => {
+        const catQs = grouped.get(seg.id) || [];
+        const papersMap = new Map<string, { name: string; count: number; latestYear: number }>();
+        for (const q of catQs) {
+          const name = (q.sourceName || '').trim() || bn('অন্যান্য প্রশ্নপত্র', 'Other Papers');
+          const yr = Number(q.examYear || 0);
+          const existing = papersMap.get(name);
+          if (existing) {
+            existing.count += 1;
+            if (yr > existing.latestYear) existing.latestYear = yr;
+          } else {
+            papersMap.set(name, { name, count: 1, latestYear: yr });
+          }
+        }
+        const papers = Array.from(papersMap.values()).sort(
+          (a, b) => b.latestYear - a.latestYear || b.count - a.count
+        );
+        return {
+          segment: seg,
+          questions: catQs,
+          count: catQs.length,
+          papers,
+        };
+      });
+  }, [prevOnly, allPreviousQuestions, segments, bn]);
+
+  const activePrevCategory = useMemo(() => {
+    if (!prevOnly || !prevCategoryId) return null;
+    return previousCategories.find((c) => c.segment.id === prevCategoryId) || null;
+  }, [prevOnly, prevCategoryId, previousCategories]);
+
+  const activeCategorySubjects = useMemo(() => {
+    if (!prevOnly || !activePrevCategory || !prevPaperFilter) return [];
+    const byPaper = activePrevCategory.questions.filter(
+      (q) => (q.sourceName || '').trim() === prevPaperFilter
+    );
+    const subjCounts = new Map<string, number>();
+    for (const q of byPaper) {
+      const s = (q.subject || '').trim();
+      if (s) subjCounts.set(s, (subjCounts.get(s) || 0) + 1);
+    }
+    return Array.from(subjCounts.entries()).map(([name, count]) => ({ name, count }));
+  }, [prevOnly, activePrevCategory, prevPaperFilter]);
+
   const list = useMemo(() => {
-    const base = questions.filter((q) => q.publicationStatus !== 'draft' && (!prevOnly || q.isPreviousYear));
     const ql = search.trim().toLowerCase();
+    if (prevOnly) {
+      if (!activePrevCategory || !prevPaperFilter) return [];
+      const pool = activePrevCategory.questions.filter(
+        (q) => (q.sourceName || '').trim() === prevPaperFilter
+      );
+      return pool.filter((q) => {
+        if (prevSubjectFilter !== 'all' && (q.subject || '').trim() !== prevSubjectFilter) return false;
+        if (bookmarkedOnly && !profile.bookmarkedIds.includes(q.id)) return false;
+        if (
+          ql &&
+          !`${q.question} ${q.sourceName || ''} ${q.subject || ''} ${q.explanation || ''}`
+            .toLowerCase()
+            .includes(ql)
+        ) {
+          return false;
+        }
+        return true;
+      });
+    }
+
+    const base = questions.filter((q) => q.publicationStatus !== 'draft' && !isPreviousYearQuestion(q));
     return base.filter((q) => {
       if (readingSegFilter !== 'all' && q.segmentId !== readingSegFilter) return false;
       if (bookmarkedOnly && !profile.bookmarkedIds.includes(q.id)) return false;
       if (ql && !`${q.question} ${q.sourceName || ''}`.toLowerCase().includes(ql)) return false;
       return true;
     });
-  }, [questions, prevOnly, readingSegFilter, bookmarkedOnly, profile.bookmarkedIds, search]);
+  }, [
+    questions,
+    prevOnly,
+    activePrevCategory,
+    prevPaperFilter,
+    prevSubjectFilter,
+    readingSegFilter,
+    bookmarkedOnly,
+    profile.bookmarkedIds,
+    search,
+  ]);
 
   const handleToggleExp = (qId: string) => {
     const cur = expandedMap[qId] !== undefined ? expandedMap[qId] : showAllExp;
@@ -45,23 +171,285 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
     if (!cur) markStudied(qId);
   };
 
+  // --- PREVIOUS YEAR: STEP 1 (CATEGORY DIRECTORY FIRST) ---
+  if (prevOnly && prevCategoryId === null) {
+    return (
+      <div className="my-5 space-y-5">
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <button
+            type="button"
+            onClick={goBack}
+            className="px-3.5 py-2 rounded-xl bg-[#10452f] border border-[#1e5c42]/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
+          >
+            ← {bn('পূর্বের পেজে ফিরে যান', 'Back')}
+          </button>
+        </div>
+
+        <section className="rounded-3xl p-5 sm:p-6 bg-gradient-to-br from-[#0d3e2a] via-[#114c34] to-[#0b3624] border border-[#1e5c42]/60">
+          <div className="flex items-center gap-2 text-xs font-bold text-amber-300">
+            <FolderArchive className="w-4 h-4" />
+            <span>{bn('বিগত বছরের প্রশ্ন ও সমাধান', 'Previous Year Questions')}</span>
+          </div>
+          <h1 className="text-2xl font-extrabold text-white mt-1">
+            {bn('সকল পরীক্ষার ক্যাটেগরি নির্বাচন করুন', 'Select Previous Question Category')}
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-300 mt-1.5 max-w-2xl">
+            {bn(
+              'ক্যাটেগরি বেছে নিন এবং তার ভেতরে থাকা বিগত পরীক্ষার প্রশ্নপত্রে (যেমন: বিগত বিসিএসের প্রশ্ন → ৫০তম বিসিএস) প্রবেশ করুন।',
+              'Choose a category to browse exam papers inside it (e.g., Previous BCS Questions → 50th BCS).'
+            )}
+          </p>
+        </section>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {previousCategories.map(({ segment, count, papers }) => {
+            const has50th = papers.some((p) => p.name.includes('৫০তম বিসিএস'));
+            const topPaper = papers[0];
+            const catTitle = getPrevCategoryLabel(segment.id, segment.nameBn, segment.nameEn);
+            return (
+              <button
+                key={segment.id}
+                type="button"
+                onClick={() => {
+                  setPrevCategoryId(segment.id);
+                  setPrevPaperFilter(null);
+                  setPrevSubjectFilter('all');
+                  setSearch('');
+                }}
+                className={`group text-left rounded-2xl p-4 sm:p-5 border transition-all flex flex-col justify-between gap-3 active:scale-[0.99] ${
+                  has50th
+                    ? 'bg-[#0e432d] border-amber-400/50 hover:border-amber-300 shadow-lg shadow-emerald-950/50'
+                    : 'bg-[#0b3624] border-[#174a35]/85 hover:border-emerald-400/50 hover:bg-[#0e402b]'
+                }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-emerald-300 truncate">
+                      {segment.id === 'seg-bcs' ? 'Previous BCS Questions' : segment.nameEn}
+                    </span>
+                    {has50th && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-400/20 border border-amber-400/50 text-[10px] font-extrabold text-amber-200 shrink-0">
+                        <Sparkles className="w-3 h-3" />
+                        {bn('৫০তম বিসিএস', '50th BCS')}
+                      </span>
+                    )}
+                  </div>
+
+                  <h2 className="text-base sm:text-lg font-extrabold text-white mt-1 group-hover:text-emerald-200 transition-colors">
+                    {catTitle}
+                  </h2>
+
+                  {topPaper ? (
+                    <p className="text-xs text-slate-300 mt-1.5 line-clamp-2">
+                      {bn(
+                        `ভেতরে রয়েছে: ${topPaper.name}${papers.length > 1 ? ` (+ আরও ${toBnDigits(papers.length - 1)}টি)` : ''}`,
+                        `Includes: ${topPaper.name}${papers.length > 1 ? ` (+${papers.length - 1} more)` : ''}`
+                      )}
+                    </p>
+                  ) : (
+                    <p className="text-xs text-slate-400 mt-1.5 line-clamp-2">
+                      {bn(segment.descriptionBn, segment.descriptionEn)}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between pt-3 border-t border-[#174a35]/80 text-xs">
+                  <span className="font-bold text-slate-200 tabular-nums inline-flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5 text-emerald-400" />
+                    {count > 0
+                      ? bn(`${toBnDigits(papers.length)}টি প্রশ্নপত্র · ${toBnDigits(count)} প্রশ্ন`, `${papers.length} Paper · ${count} Qs`)
+                      : bn('০টি প্রশ্ন', '0 Questions')}
+                  </span>
+                  <span className="font-bold text-amber-300 group-hover:text-white inline-flex items-center gap-1">
+                    {bn('প্রবেশ করুন', 'Open')}
+                    <ChevronRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  // --- PREVIOUS YEAR: STEP 2 (EXAM PAPER LIST INSIDE CATEGORY, e.g. ৫০তম বিসিএস) ---
+  if (prevOnly && activePrevCategory && prevPaperFilter === null) {
+    const catTitle = getPrevCategoryLabel(
+      activePrevCategory.segment.id,
+      activePrevCategory.segment.nameBn,
+      activePrevCategory.segment.nameEn
+    );
+    return (
+      <div className="my-5 space-y-5">
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => {
+              setPrevCategoryId(null);
+              setPrevPaperFilter(null);
+              setPrevSubjectFilter('all');
+              setReadingSegFilter('all');
+              setSearch('');
+            }}
+            className="px-3.5 py-2 rounded-xl bg-[#10452f] border border-[#1e5c42]/60 text-sm font-semibold text-slate-100 hover:border-indigo-500 inline-flex items-center gap-1.5"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>{bn('সকল ক্যাটেগরি', 'All Categories')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={goBack}
+            className="px-3.5 py-2 rounded-xl bg-[#0b3624] border border-[#1e5c42]/60 text-xs font-semibold text-slate-300 hover:text-white"
+          >
+            {bn('হোমে যান', 'Home')}
+          </button>
+        </div>
+
+        <section className="rounded-3xl p-5 sm:p-6 bg-gradient-to-br from-[#0d3e2a] via-[#114c34] to-[#0b3624] border border-[#1e5c42]/60">
+          <div className="text-xs font-bold text-amber-300">
+            {bn('বিগত প্রশ্ন › ক্যাটেগরি', 'Previous Questions › Category')}
+          </div>
+          <h1 className="text-2xl font-extrabold text-white mt-1">{catTitle}</h1>
+          <p className="text-xs sm:text-sm text-slate-300 mt-1.5">
+            {bn(
+              'নিচের পরীক্ষাটি নির্বাচন করে তার ভেতরের সকল প্রশ্ন ও ব্যাখ্যা পড়ুন।',
+              'Select an examination below to open its questions and explanations.'
+            )}
+          </p>
+        </section>
+
+        {activePrevCategory.papers.length === 0 ? (
+          <div className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-8 text-center">
+            <p className="text-sm text-slate-300">
+              {bn(
+                'এই ক্যাটেগরিতে এখনো কোনো বিগত বছরের প্রশ্ন যুক্ত করা হয়নি। ৫০তম বিসিএসের ২০০টি প্রশ্ন বিগত বিসিএসের প্রশ্ন ক্যাটেগরিতে রয়েছে।',
+                'No past-year paper has been added to this category yet. The 200 questions of 50th BCS are available under Previous BCS Questions.'
+              )}
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {activePrevCategory.papers.map((paper) => {
+              const is50th = paper.name.includes('৫০তম বিসিএস');
+              return (
+                <button
+                  key={paper.name}
+                  type="button"
+                  onClick={() => {
+                    setPrevPaperFilter(paper.name);
+                    setPrevSubjectFilter('all');
+                    setSearch('');
+                    setVisibleCount(50);
+                  }}
+                  className={`group text-left rounded-2xl p-5 border transition-all flex flex-col justify-between gap-4 active:scale-[0.99] ${
+                    is50th
+                      ? 'bg-[#0e432d] border-amber-400/55 hover:border-amber-300 shadow-lg shadow-emerald-950/50'
+                      : 'bg-[#0b3624] border-[#174a35]/85 hover:border-emerald-400/50 hover:bg-[#0e402b]'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-amber-300">
+                        {paper.latestYear > 0
+                          ? bn(`পরীক্ষার সাল: ${toBnDigits(paper.latestYear)}`, `Year: ${paper.latestYear}`)
+                          : bn('বিগত প্রশ্নপত্র', 'Past Paper')}
+                      </span>
+                      {is50th && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-400/20 border border-amber-400/50 text-[10px] font-extrabold text-amber-200">
+                          <Sparkles className="w-3 h-3" />
+                          {bn('নতুন যুক্ত', 'Featured')}
+                        </span>
+                      )}
+                    </div>
+
+                    <h2 className="text-lg font-extrabold text-white mt-1.5 group-hover:text-amber-200 transition-colors">
+                      {is50th ? bn('৫০তম বিসিএস', '50th BCS') : paper.name}
+                    </h2>
+                    <p className="text-xs text-slate-300 mt-1">{paper.name}</p>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-3 border-t border-[#174a35]/80 text-xs">
+                    <span className="font-bold text-emerald-300 tabular-nums">
+                      {bn(`${toBnDigits(paper.count)}টি প্রশ্ন (ব্যাখ্যাসহ)`, `${paper.count} Questions (With Explanations)`)}
+                    </span>
+                    <span className="font-bold text-amber-300 group-hover:text-white inline-flex items-center gap-1">
+                      {bn('প্রশ্ন দেখুন', 'Open Questions')}
+                      <ChevronRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const activeCategoryLabel = activePrevCategory
+    ? getPrevCategoryLabel(
+        activePrevCategory.segment.id,
+        activePrevCategory.segment.nameBn,
+        activePrevCategory.segment.nameEn
+      )
+    : bn('বিগত প্রশ্ন', 'Previous Year');
+
+  const activeCategoryTitle = prevOnly
+    ? prevPaperFilter?.includes('৫০তম বিসিএস')
+      ? bn('৫০তম বিসিএস', '50th BCS')
+      : prevPaperFilter || activeCategoryLabel
+    : bn('সিরিয়াল প্রশ্ন অধ্যয়ন', 'Serial Question Study');
+
   return (
     <div className="my-5 space-y-4">
-      <button
-        type="button"
-        onClick={goBack}
-        className="px-3.5 py-2 rounded-xl bg-[#10452f] border border-[#1e5c42]/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
-      >
-        ← {bn('পূর্বের পেজে ফিরে যান', 'Back')}
-      </button>
+      <div className="flex items-center gap-2 flex-wrap">
+        <button
+          type="button"
+          onClick={() => {
+            if (prevOnly) {
+              setPrevPaperFilter(null);
+              setPrevSubjectFilter('all');
+              setSearch('');
+            } else {
+              goBack();
+            }
+          }}
+          className="px-3.5 py-2 rounded-xl bg-[#10452f] border border-[#1e5c42]/60 text-sm font-semibold text-slate-100 hover:border-indigo-500 inline-flex items-center gap-1.5"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>{prevOnly ? activeCategoryLabel : bn('পূর্বের পেজে ফিরে যান', 'Back')}</span>
+        </button>
+
+        {prevOnly && (
+          <button
+            type="button"
+            onClick={() => {
+              setPrevCategoryId(null);
+              setPrevPaperFilter(null);
+              setPrevSubjectFilter('all');
+              setReadingSegFilter('all');
+              setSearch('');
+            }}
+            className="px-3.5 py-2 rounded-xl bg-[#0b3624] border border-[#1e5c42]/60 text-xs font-semibold text-slate-300 hover:text-white"
+          >
+            {bn('সকল ক্যাটেগরি', 'All Categories')}
+          </button>
+        )}
+      </div>
 
       <div className="flex items-end justify-between flex-wrap gap-3">
         <div>
           <div className="text-xs font-bold text-emerald-400">
-            {prevOnly ? bn('বিগত বছরের প্রশ্ন', 'Previous Year') : bn('রিডিং মোড', 'Reading Mode')}
+            {prevOnly
+              ? `${bn('বিগত প্রশ্ন', 'Previous Year')} › ${activeCategoryLabel}${prevPaperFilter ? ` › ${prevPaperFilter}` : ''}`
+              : bn('রিডিং মোড', 'Reading Mode')}
           </div>
           <h1 className="text-2xl font-extrabold text-white mt-0.5">
-            {prevOnly ? bn('বিগত বছরের প্রশ্ন ও সমাধান', 'Previous Year Papers') : bn('সিরিয়াল প্রশ্ন অধ্যয়ন', 'Serial Question Study')}
+            {activeCategoryTitle}{' '}
+            <span className="text-base font-bold text-amber-300 tabular-nums">
+              ({bn(toBnDigits(list.length), String(list.length))})
+            </span>
           </h1>
         </div>
         <button
@@ -82,21 +470,38 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder={bn('প্রশ্ন বা পরীক্ষার নাম দিয়ে খুঁজুন...', 'Search question or exam name...')}
+          placeholder={bn('প্রশ্ন, বিষয় বা ব্যাখ্যা দিয়ে খুঁজুন...', 'Search question, subject, or explanation...')}
           className="px-3.5 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-indigo-500"
         />
-        <select
-          value={readingSegFilter}
-          onChange={(e) => setReadingSegFilter(e.target.value)}
-          className="px-3.5 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-white focus:outline-none focus:border-indigo-500"
-        >
-          <option value="all">{bn('সকল পরীক্ষা', 'All Examinations')}</option>
-          {segments.map((s) => (
-            <option key={s.id} value={s.id}>
-              {bn(s.nameBn, s.nameEn)}
-            </option>
-          ))}
-        </select>
+
+        {prevOnly ? (
+          <select
+            value={prevSubjectFilter}
+            onChange={(e) => setPrevSubjectFilter(e.target.value)}
+            className="px-3.5 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-white focus:outline-none focus:border-indigo-500"
+          >
+            <option value="all">{bn('সকল বিষয়', 'All Subjects')}</option>
+            {activeCategorySubjects.map((s) => (
+              <option key={s.name} value={s.name}>
+                {s.name} ({bn(toBnDigits(s.count), String(s.count))})
+              </option>
+            ))}
+          </select>
+        ) : (
+          <select
+            value={readingSegFilter}
+            onChange={(e) => setReadingSegFilter(e.target.value)}
+            className="px-3.5 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-white focus:outline-none focus:border-indigo-500"
+          >
+            <option value="all">{bn('সকল পরীক্ষা', 'All Examinations')}</option>
+            {segments.map((s) => (
+              <option key={s.id} value={s.id}>
+                {bn(s.nameBn, s.nameEn)}
+              </option>
+            ))}
+          </select>
+        )}
+
         <button
           type="button"
           onClick={() => setBookmarkedOnly((v) => !v)}
@@ -111,8 +516,15 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
       </div>
 
       {list.length === 0 ? (
-        <div className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-8 text-center text-sm text-slate-400">
-          {bn('কোনো প্রশ্ন পাওয়া যায়নি।', 'No matching questions found.')}
+        <div className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-8 text-center space-y-3">
+          <div className="text-sm text-slate-300">
+            {prevOnly && activePrevCategory && activePrevCategory.count === 0
+              ? bn(
+                  'এই ক্যাটেগরিতে এখনো কোনো বিগত বছরের প্রশ্ন যুক্ত করা হয়নি। ৫০তম বিসিএসের ২০০টি প্রশ্ন বিসিএস প্রস্তুতি ক্যাটেগরিতে রয়েছে।',
+                  'No past-year paper has been added to this category yet. The 200 questions of 50th BCS are available under BCS Preparation.'
+                )
+              : bn('কোনো প্রশ্ন পাওয়া যায়নি।', 'No matching questions found.')}
+          </div>
         </div>
       ) : (
         <div className="space-y-3">

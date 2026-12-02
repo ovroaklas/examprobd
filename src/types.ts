@@ -81,6 +81,7 @@ export interface Question {
   verificationStatus?: string;
   publicationStatus: 'published' | 'draft';
   isPreviousYear?: boolean;
+  previousArchiveOnly?: boolean;
   examYear?: string;
   fromFirestore?: boolean;
   _fbAuthorUid?: string;

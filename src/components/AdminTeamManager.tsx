@@ -68,8 +68,8 @@ export const AdminTeamManager: React.FC = () => {
             </h2>
             <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
               {bn(
-                'যাঁকে অ্যাডমিন বানাতে চান তাঁর Google (Gmail) ইমেইল দিন। এরপর তিনি অ্যাপের অ্যাডমিন প্যানেলে গিয়ে ওই ইমেইল দিয়ে Google সাইন-ইন করলেই প্রশ্নপত্র তৈরি, এডিট ও APK ম্যানেজ করতে পারবেন।',
-                'Enter the Google email of the person you want to grant admin access. Once added, they can sign in with Google in the Admin Panel to manage exams, questions, and APK settings.'
+                'যাঁকে সুপার ইউজার বানাতে চান তাঁর Google (Gmail) ইমেইল দিন। এরপর তিনি অ্যাপের সুপার ইউজার প্যানেলে গিয়ে ওই ইমেইল দিয়ে Google সাইন-ইন করলেই প্রশ্নপত্র তৈরি, এডিট ও APK ম্যানেজ করতে পারবেন।',
+                'Enter the Google email of the person you want to grant Super User access. Once added, they can sign in with Google in the Super User Panel to manage exams, questions, and APK settings.'
               )}
             </p>
           </div>

@@ -72,12 +72,22 @@ export function sortExamsBySerial(exams: Exam[], segments: ExamSegment[]): Exam[
   });
 }
 
+export function isPreviousYearQuestion(
+  q: Pick<Question, 'id' | 'previousArchiveOnly'>
+): boolean {
+  return Boolean(q.previousArchiveOnly) || q.id.startsWith('bcs50-q-');
+}
+
+export function isPreviousYearExam(e: Pick<Exam, 'id'>): boolean {
+  return e.id === 'exam-previous-50th-bcs';
+}
+
 export function buildSegmentModelTests(
   segments: ExamSegment[],
   questions: Question[],
   minQuestionsPerTest = 100
 ): Exam[] {
-  const published = questions.filter((q) => q.publicationStatus !== 'draft');
+  const published = questions.filter((q) => q.publicationStatus !== 'draft' && !isPreviousYearQuestion(q));
   const exams: Exam[] = [];
 
   for (const seg of segments) {
