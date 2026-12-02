@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   collection,
@@ -107,6 +107,7 @@ interface AppContextValue {
   canGoBack: boolean;
   navigate: (next: AppRoute, segmentId?: string) => void;
   goBack: () => void;
+  registerBackHandler: (id: string, handler: () => boolean | void) => () => void;
   readingSegFilter: string;
   setReadingSegFilter: (segId: string) => void;
   launchReadingForSegment: (segId: string) => void;
@@ -165,6 +166,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [activeSegmentId, setActiveSegmentId] = useState<string>('seg-bcs');
   const [readingSegFilter, setReadingSegFilter] = useState<string>('all');
   const [selectedExamForStart, setSelectedExamForStart] = useState<Exam | null>(null);
+
+  const routeRef = useRef<AppRoute>('home');
+  const activeSegmentIdRef = useRef<string>('seg-bcs');
+  const historyRef = useRef<Array<{ route: AppRoute; segId: string }>>([]);
+  const backHandlersRef = useRef<Array<{ id: string; handler: () => boolean | void }>>([]);
+  const guardPushedRef = useRef<boolean>(false);
 
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
@@ -549,47 +556,144 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   }, [cloudUserAttempts, localAttempts]);
 
-  const navigate = (next: AppRoute, segId?: string) => {
-    if (route !== next || (segId && segId !== activeSegmentId)) {
-      if (next === 'home') setHistory([]);
-      else setHistory((prev) => [...prev, { route, segId: activeSegmentId }]);
+  const ensureBrowserBackGuard = useCallback(() => {
+    if (typeof window === 'undefined' || guardPushedRef.current) return;
+    try {
+      window.history.pushState({ __jobExamGuard: true, ts: Date.now() }, '', window.location.href);
+      guardPushedRef.current = true;
+    } catch {
+      // ignore
     }
-    if (segId) setActiveSegmentId(segId);
+  }, []);
+
+  const performRouteBack = useCallback((): boolean => {
+    const prev = historyRef.current;
+    if (prev.length === 0) {
+      if (routeRef.current !== 'home') {
+        routeRef.current = 'home';
+        setRoute('home');
+        setHistory([]);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return true;
+      }
+      return false;
+    }
+    const last = prev[prev.length - 1];
+    const nextHist = prev.slice(0, -1);
+    historyRef.current = nextHist;
+    routeRef.current = last.route;
+    activeSegmentIdRef.current = last.segId;
+    setHistory(nextHist);
+    setRoute(last.route);
+    setActiveSegmentId(last.segId);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    return true;
+  }, []);
+
+  const registerBackHandler = useCallback(
+    (id: string, handler: () => boolean | void) => {
+      backHandlersRef.current = backHandlersRef.current.filter((item) => item.id !== id);
+      backHandlersRef.current.push({ id, handler });
+      ensureBrowserBackGuard();
+      return () => {
+        backHandlersRef.current = backHandlersRef.current.filter((item) => item.id !== id);
+      };
+    },
+    [ensureBrowserBackGuard]
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.history.replaceState({ __jobExamRoot: true }, '', window.location.href);
+    } catch {
+      // ignore
+    }
+
+    const onPopState = () => {
+      guardPushedRef.current = false;
+
+      const handlers = backHandlersRef.current;
+      let handled = false;
+      for (let i = handlers.length - 1; i >= 0; i--) {
+        const res = handlers[i].handler();
+        if (res !== false) {
+          handled = true;
+          break;
+        }
+      }
+
+      if (!handled) {
+        handled = performRouteBack();
+      }
+
+      if (
+        routeRef.current !== 'home' ||
+        historyRef.current.length > 0 ||
+        (handled && handlers.length > 1)
+      ) {
+        ensureBrowserBackGuard();
+      }
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [ensureBrowserBackGuard, performRouteBack]);
+
+  const navigate = (next: AppRoute, segId?: string) => {
+    const curRoute = routeRef.current;
+    const curSeg = activeSegmentIdRef.current;
+    if (curRoute !== next || (segId && segId !== curSeg)) {
+      if (next === 'home') {
+        historyRef.current = [];
+        setHistory([]);
+      } else {
+        const nextHist = [...historyRef.current, { route: curRoute, segId: curSeg }];
+        historyRef.current = nextHist;
+        setHistory(nextHist);
+      }
+    }
+    if (segId) {
+      activeSegmentIdRef.current = segId;
+      setActiveSegmentId(segId);
+    }
     if (next === 'reading' || next === 'latest_questions' || next === 'previous_year') {
       if (!segId) setReadingSegFilter('all');
     }
     if (next === 'exam' || next === 'live_exams') {
       setSelectedExamForStart(null);
     }
+    routeRef.current = next;
     setRoute(next);
+    if (next !== 'home' || historyRef.current.length > 0) {
+      ensureBrowserBackGuard();
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const goBack = () => {
-    setHistory((prev) => {
-      if (prev.length === 0) {
-        setRoute('home');
-        return [];
-      }
-      const last = prev[prev.length - 1];
-      setRoute(last.route);
-      setActiveSegmentId(last.segId);
-      return prev.slice(0, -1);
-    });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    performRouteBack();
   };
 
   const launchReadingForSegment = (segId: string) => {
-    setHistory((prev) => [...prev, { route, segId: activeSegmentId }]);
+    const nextHist = [...historyRef.current, { route: routeRef.current, segId: activeSegmentIdRef.current }];
+    historyRef.current = nextHist;
+    routeRef.current = 'reading';
+    setHistory(nextHist);
     setReadingSegFilter(segId || 'all');
     setRoute('reading');
+    ensureBrowserBackGuard();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const openExamInstructions = (exam: Exam) => {
-    setHistory((prev) => [...prev, { route, segId: activeSegmentId }]);
+    const nextHist = [...historyRef.current, { route: routeRef.current, segId: activeSegmentIdRef.current }];
+    historyRef.current = nextHist;
+    routeRef.current = 'exam';
+    setHistory(nextHist);
     setSelectedExamForStart(exam);
     setRoute('exam');
+    ensureBrowserBackGuard();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -1025,6 +1129,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     canGoBack: route !== 'home' || history.length > 0,
     navigate,
     goBack,
+    registerBackHandler,
     readingSegFilter,
     setReadingSegFilter,
     launchReadingForSegment,

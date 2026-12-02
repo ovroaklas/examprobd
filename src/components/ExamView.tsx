@@ -1,9 +1,86 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Flag, Lightbulb } from 'lucide-react';
+import { AlertTriangle, Check, Flag, Lightbulb } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { isPreviousYearExam, isPreviousYearQuestion, sortExamsBySerial } from '../data/modelTestBuilder';
+import { isPreviousYearExam, isPreviousYearQuestion, sortExamsBySerial, toBnDigits } from '../data/modelTestBuilder';
 import type { Exam, ExamAttempt, OptionKey, Question } from '../types';
 import { ExamCountdownTimer } from './ExamCountdownTimer';
+
+function getBelow50Feedback(
+  pct: number,
+  bn: (bnText: string, enText: string) => string
+): { title: string; message: string; badge: string; toneClass: string } | null {
+  if (pct >= 50) return null;
+
+  if (pct <= 0) {
+    return {
+      badge: bn('স্কোর: ০% বা তার নিচে', 'Score: 0% or Below'),
+      title: bn('এটা কী হলো?! খাতা কি বাতাসে পূরণ করেছেন?', 'Wait... did the wind fill out your answer sheet?'),
+      message: bn(
+        'নেগেটিভ মার্কিংয়ে আপনার নম্বর শূন্য বা মাটির নিচে নেমে গেছে! চোখ বন্ধ করে দাগাইলেও এর চেয়ে বেশি পাওয়ার কথা—ফোন রেখে এখনই বই খুলে বসুন!',
+        'Negative marking pushed your score to zero! Even random guessing usually beats this—open your textbooks immediately!'
+      ),
+      toneClass: 'bg-rose-950/70 border-rose-500/70 text-rose-100',
+    };
+  }
+
+  if (pct < 10) {
+    return {
+      badge: bn(`মাত্র ${toBnDigits(Math.round(pct))}% নম্বর`, `Only ${Math.round(pct)}% Score`),
+      title: bn('বইয়ের মলাটও মনে হয় এখনো খোলা হয়নি!', 'Did you even open the book cover yet?'),
+      message: bn(
+        'এত কম নম্বর দেখে কম্পিউটার নিজেই একটু দীর্ঘশ্বাস ফেলছে! এই প্রস্তুতি নিয়ে পরীক্ষার হলে গেলে পরীক্ষক নিজেই আপনাকে চা খাইয়ে বিদায় করে দেবেন।',
+        'Even the grading engine just sighed at this score! Walking into the exam hall like this means heading straight back out.'
+      ),
+      toneClass: 'bg-rose-950/65 border-rose-500/60 text-rose-100',
+    };
+  }
+
+  if (pct < 20) {
+    return {
+      badge: bn(`মাত্র ${toBnDigits(Math.round(pct))}% নম্বর`, `Only ${Math.round(pct)}% Score`),
+      title: bn('ভাগ্যের ওপর ভরসা করে পরীক্ষা দিয়েছেন নাকি?', 'Were you relying purely on luck in this test?'),
+      message: bn(
+        'অন্ধকারে ঢিল ছুড়ে সরকারি চাকরি পাওয়া যায় না! আপনার প্রস্তুতির অবস্থা সত্যিই করুণ—অযথা অনুমান বাদ দিয়ে এখনই সিরিয়াস হয়ে পড়তে বসুন।',
+        'Guesswork will not clear a competitive exam! Your preparation is in rough shape—drop the guesses and start studying seriously.'
+      ),
+      toneClass: 'bg-rose-900/50 border-rose-500/55 text-rose-100',
+    };
+  }
+
+  if (pct < 30) {
+    return {
+      badge: bn(`প্রাপ্ত নম্বর: ${toBnDigits(Math.round(pct))}%`, `Score: ${Math.round(pct)}%`),
+      title: bn('আপনার প্রস্তুতির অবস্থা ভয়াবহ!', 'Your preparation is in terrible shape!'),
+      message: bn(
+        'আপনার প্রস্তুতির অবস্থা ভয়াবহ। আপনার আরো পরীক্ষা দেওয়া উচিত এবং প্রতিটি ভুল প্রশ্নের ব্যাখ্যা মনোযোগ দিয়ে পড়ে দুর্বল অধ্যায়গুলো ঠিক করা উচিত।',
+        'Your preparation is in terrible shape. You need to take many more practice tests and thoroughly study the explanations for every mistake.'
+      ),
+      toneClass: 'bg-orange-950/60 border-orange-500/55 text-orange-100',
+    };
+  }
+
+  if (pct < 40) {
+    return {
+      badge: bn(`প্রাপ্ত নম্বর: ${toBnDigits(Math.round(pct))}%`, `Score: ${Math.round(pct)}%`),
+      title: bn('বিপদসীমার নিচে অবস্থান করছেন!', 'Danger Zone — Far Below Pass Standard!'),
+      message: bn(
+        'এই নম্বরে প্রিলিমিনারি পাস তো দূরের কথা, প্রতিযোগিতার দৌড়েও টিকে থাকা কঠিন। নেগেটিভ মার্কিং কমান এবং প্রতিদিন নিয়মিত আরও মডেল টেস্ট দিন।',
+        'With this score, clearing preliminary cutoffs will be very tough. Reduce negative marking and practice more model tests daily.'
+      ),
+      toneClass: 'bg-amber-950/55 border-amber-500/50 text-amber-100',
+    };
+  }
+
+  return {
+    badge: bn(`প্রাপ্ত নম্বর: ${toBnDigits(Math.round(pct))}%`, `Score: ${Math.round(pct)}%`),
+    title: bn('৫০%-এর নিচে — এখনো নিরাপদ নন!', 'Below 50% — Not Safe Yet!'),
+    message: bn(
+      'আপনি প্রায় কাছাকাছি এসেও আটকে গেছেন। আরেকটু মনোযোগ, ভুলগুলো রিভিশন আর নিয়মিত পরীক্ষা দিলে সহজেই ৫০% ছাড়িয়ে যাবেন!',
+      'You are close but still below 50%. Revise your wrong answers and take a few more tests to cross the 50% mark comfortably.'
+    ),
+    toneClass: 'bg-amber-900/40 border-amber-400/50 text-amber-100',
+  };
+}
 
 export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false }) => {
   const {
@@ -21,6 +98,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
     pendingLeaderboardAttempt,
     showToast,
     goBack,
+    registerBackHandler,
   } = useApp();
 
   const [segFilter, setSegFilter] = useState('all');
@@ -38,15 +116,68 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
   const [openedExternally, setOpenedExternally] = useState(false);
   const submittingRef = useRef(false);
 
+  const phaseRef = useRef(phase);
+  const confirmExitRef = useRef(confirmExit);
+  const openedExternallyRef = useRef(openedExternally);
+
+  useEffect(() => {
+    phaseRef.current = phase;
+  }, [phase]);
+
+  useEffect(() => {
+    confirmExitRef.current = confirmExit;
+  }, [confirmExit]);
+
+  useEffect(() => {
+    openedExternallyRef.current = openedExternally;
+  }, [openedExternally]);
+
   // Sync if opened directly from Home / SegmentDetail
   useEffect(() => {
     if (selectedExamForStart) {
       setActiveExam(selectedExamForStart);
+      phaseRef.current = 'instructions';
       setPhase('instructions');
+      openedExternallyRef.current = true;
       setOpenedExternally(true);
       setSelectedExamForStart(null);
     }
   }, [selectedExamForStart, setSelectedExamForStart]);
+
+  useEffect(() => {
+    if (phase === 'catalog') return;
+    return registerBackHandler('exam-phase', () => {
+      const curPhase = phaseRef.current;
+      if (curPhase === 'active') {
+        if (!confirmExitRef.current) {
+          confirmExitRef.current = true;
+          setConfirmExit(true);
+          return true;
+        }
+        confirmExitRef.current = false;
+        setConfirmExit(false);
+        phaseRef.current = 'instructions';
+        setPhase('instructions');
+        return true;
+      }
+      if (curPhase === 'instructions' || curPhase === 'result') {
+        if (openedExternallyRef.current) {
+          openedExternallyRef.current = false;
+          setOpenedExternally(false);
+          setActiveExam(null);
+          phaseRef.current = 'catalog';
+          setPhase('catalog');
+          goBack();
+          return true;
+        }
+        phaseRef.current = 'catalog';
+        setPhase('catalog');
+        setActiveExam(null);
+        return true;
+      }
+      return false;
+    });
+  }, [phase, registerBackHandler, goBack]);
 
   const handleSubmit = async (autoExpired = false) => {
     if (!activeExam || phase !== 'active' || submittingRef.current) return;
@@ -436,6 +567,29 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
               <div className="text-xl font-extrabold text-indigo-300 tabular-nums">{lastAttempt.accuracyPercent}%</div>
             </div>
           </div>
+
+          {(() => {
+            const scorePct =
+              lastAttempt.totalMarks > 0
+                ? (lastAttempt.marksObtained / lastAttempt.totalMarks) * 100
+                : 0;
+            const feedback = getBelow50Feedback(scorePct, bn);
+            if (!feedback) return null;
+            return (
+              <div className={`p-4 rounded-2xl border space-y-1.5 ${feedback.toneClass}`}>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 font-extrabold text-sm sm:text-base">
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-amber-300" />
+                    <span>{feedback.title}</span>
+                  </div>
+                  <span className="px-2.5 py-0.5 rounded-full bg-black/30 border border-white/15 text-[11px] font-bold tabular-nums">
+                    {feedback.badge}
+                  </span>
+                </div>
+                <p className="text-xs sm:text-sm leading-relaxed opacity-95">{feedback.message}</p>
+              </div>
+            );
+          })()}
 
           {user && user.emailVerified ? (
             <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-xs text-emerald-200 flex items-center gap-2">

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { AdsterraNativeBanner } from './components/AdsterraNativeBanner';
 import { AdsterraSidebarBanner } from './components/AdsterraSidebarBanner';
@@ -16,12 +16,28 @@ import { SegmentsView } from './components/SegmentsView';
 import { UserDashboardView } from './components/UserDashboardView';
 
 const AppShell: React.FC = () => {
-  const { bn, route, navigate, siteSettings, toast, clearToast } = useApp();
+  const { bn, route, navigate, registerBackHandler, siteSettings, toast, clearToast } = useApp();
   const [loginModalState, setLoginModalState] = useState<{ open: boolean; mode: 'user' | 'admin' }>({
     open: false,
     mode: 'user',
   });
   const [infoModal, setInfoModal] = useState<InfoModalType>(null);
+
+  useEffect(() => {
+    if (!infoModal) return;
+    return registerBackHandler('app-info-modal', () => {
+      setInfoModal(null);
+      return true;
+    });
+  }, [infoModal, registerBackHandler]);
+
+  useEffect(() => {
+    if (!loginModalState.open) return;
+    return registerBackHandler('app-login-modal', () => {
+      setLoginModalState((prev) => ({ ...prev, open: false }));
+      return true;
+    });
+  }, [loginModalState.open, registerBackHandler]);
 
   const renderView = () => {
     switch (route) {

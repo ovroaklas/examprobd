@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, ChevronRight, FolderArchive, Layers, Sparkles } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, BookOpen, ChevronRight, FolderArchive, Layers, Play, Sparkles } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { isPreviousYearQuestion, toBnDigits } from '../data/modelTestBuilder';
-import type { Question } from '../types';
+import type { Exam, Question } from '../types';
 import { McqCard } from './McqCard';
 
 function getPreviousCategoryId(q: Question): string {
@@ -22,8 +22,10 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
     profile,
     readingSegFilter,
     setReadingSegFilter,
+    openExamInstructions,
     markStudied,
     goBack,
+    registerBackHandler,
   } = useApp();
 
   const [search, setSearch] = useState('');
@@ -37,7 +39,18 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
   const [prevPaperFilter, setPrevPaperFilter] = useState<string | null>(null);
   const [prevSubjectFilter, setPrevSubjectFilter] = useState<string>('all');
 
+  const prevCategoryIdRef = useRef<string | null>(null);
+  const prevPaperFilterRef = useRef<string | null>(null);
+
   const prevOnly = modeType === 'previous_year';
+
+  useEffect(() => {
+    prevCategoryIdRef.current = prevCategoryId;
+  }, [prevCategoryId]);
+
+  useEffect(() => {
+    prevPaperFilterRef.current = prevPaperFilter;
+  }, [prevPaperFilter]);
 
   const getPrevCategoryLabel = (segId: string, nameBn: string, nameEn: string) => {
     if (segId === 'seg-bcs') {
@@ -52,13 +65,39 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
 
   useEffect(() => {
     if (prevOnly) {
-      setPrevCategoryId(readingSegFilter !== 'all' ? readingSegFilter : null);
+      const nextCat = readingSegFilter !== 'all' ? readingSegFilter : null;
+      prevCategoryIdRef.current = nextCat;
+      prevPaperFilterRef.current = null;
+      setPrevCategoryId(nextCat);
       setPrevPaperFilter(null);
       setPrevSubjectFilter('all');
       setSearch('');
       setBookmarkedOnly(false);
     }
   }, [prevOnly, modeType, readingSegFilter]);
+
+  useEffect(() => {
+    if (!prevOnly || prevCategoryId === null) return;
+    return registerBackHandler('reading-prev-step', () => {
+      if (prevPaperFilterRef.current !== null) {
+        prevPaperFilterRef.current = null;
+        setPrevPaperFilter(null);
+        setPrevSubjectFilter('all');
+        setSearch('');
+        return true;
+      }
+      if (prevCategoryIdRef.current !== null) {
+        prevCategoryIdRef.current = null;
+        setPrevCategoryId(null);
+        setPrevPaperFilter(null);
+        setPrevSubjectFilter('all');
+        setReadingSegFilter('all');
+        setSearch('');
+        return true;
+      }
+      return false;
+    });
+  }, [prevOnly, prevCategoryId, registerBackHandler, setReadingSegFilter]);
 
   const allPreviousQuestions = useMemo(() => {
     if (!prevOnly) return [];
@@ -169,6 +208,48 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
     const cur = expandedMap[qId] !== undefined ? expandedMap[qId] : showAllExp;
     setExpandedMap((prev) => ({ ...prev, [qId]: !cur }));
     if (!cur) markStudied(qId);
+  };
+
+  const handleStartPreviousPaperExam = (paperName: string) => {
+    if (!activePrevCategory) return;
+    const paperQs = activePrevCategory.questions.filter(
+      (q) => (q.sourceName || '').trim() === paperName
+    );
+    if (paperQs.length === 0) return;
+    const seg = activePrevCategory.segment;
+    const totalQuestions = paperQs.length;
+    const totalMarks = totalQuestions;
+    const durationMinutes =
+      totalQuestions >= 200
+        ? 120
+        : Math.max(seg.defaultDurationMinutes || 60, Math.ceil(totalQuestions * 0.6));
+    const negativeMarkPerWrong = seg.defaultNegativeMark ?? 0.5;
+    const passingMarks = Math.max(1, Math.round(totalMarks * 0.5));
+    const is50th = paperName.includes('৫০তম বিসিএস');
+    const slug = paperName.replace(/[^a-zA-Z0-9\u0980-\u09FF]+/g, '-').slice(0, 40);
+
+    const prevExam: Exam = {
+      id: is50th ? 'exam-previous-50th-bcs' : `exam-previous-${seg.id}-${slug}`,
+      titleBn: is50th ? `৫০তম বিসিএস (${toBnDigits(totalQuestions)} প্রশ্ন)` : paperName,
+      titleEn: is50th ? `50th BCS Preliminary (${totalQuestions} Questions)` : paperName,
+      segmentId: seg.id,
+      questionIds: paperQs.map((q) => q.id),
+      totalQuestions,
+      totalMarks,
+      marksDistribution: String(totalMarks),
+      durationMinutes,
+      negativeMarkPerWrong,
+      passingMarks,
+      randomQuestionOrder: false,
+      randomOptionOrder: false,
+      maxAttempts: 20,
+      instructionsBn: `${paperName}-এর মোট ${toBnDigits(totalQuestions)}টি প্রশ্ন নিয়ে পরীক্ষা। প্রতিটি সঠিক উত্তরের জন্য ১ নম্বর এবং প্রতিটি ভুল উত্তরের জন্য ${toBnDigits(negativeMarkPerWrong)} নম্বর কাটা যাবে। সময় ${toBnDigits(durationMinutes)} মিনিট (পাস মার্ক ৫০%)।`,
+      instructionsEn: `Full exam on ${paperName} with ${totalQuestions} questions. 1 mark per correct answer and ${negativeMarkPerWrong} deducted per wrong answer. Duration: ${durationMinutes} minutes (50% pass mark).`,
+      status: 'practice',
+      featured: false,
+    };
+
+    openExamInstructions(prevExam);
   };
 
   // --- PREVIOUS YEAR: STEP 1 (CATEGORY DIRECTORY FIRST) ---
@@ -311,10 +392,10 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
             {bn('বিগত প্রশ্ন › ক্যাটেগরি', 'Previous Questions › Category')}
           </div>
           <h1 className="text-2xl font-extrabold text-white mt-1">{catTitle}</h1>
-          <p className="text-xs sm:text-sm text-slate-300 mt-1.5">
+            <p className="text-xs sm:text-sm text-slate-300 mt-1.5">
             {bn(
-              'নিচের পরীক্ষাটি নির্বাচন করে তার ভেতরের সকল প্রশ্ন ও ব্যাখ্যা পড়ুন।',
-              'Select an examination below to open its questions and explanations.'
+              'প্রশ্নপত্রে প্রবেশের পূর্বে আপনার পছন্দের পদ্ধতি বেছে নিন — পরীক্ষা দিন অথবা উত্তরসহ প্রশ্ন পড়ুন।',
+              'Choose how you want to practice this paper — Take Exam or Read with Answers.'
             )}
           </p>
         </section>
@@ -329,23 +410,24 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {activePrevCategory.papers.map((paper) => {
               const is50th = paper.name.includes('৫০তম বিসিএস');
+              const estMinutes =
+                paper.count >= 200
+                  ? 120
+                  : Math.max(
+                      activePrevCategory.segment.defaultDurationMinutes || 60,
+                      Math.ceil(paper.count * 0.6)
+                    );
+              const negMark = activePrevCategory.segment.defaultNegativeMark ?? 0.5;
               return (
-                <button
+                <div
                   key={paper.name}
-                  type="button"
-                  onClick={() => {
-                    setPrevPaperFilter(paper.name);
-                    setPrevSubjectFilter('all');
-                    setSearch('');
-                    setVisibleCount(50);
-                  }}
-                  className={`group text-left rounded-2xl p-5 border transition-all flex flex-col justify-between gap-4 active:scale-[0.99] ${
+                  className={`rounded-2xl p-5 border flex flex-col justify-between gap-4 transition-all ${
                     is50th
-                      ? 'bg-[#0e432d] border-amber-400/55 hover:border-amber-300 shadow-lg shadow-emerald-950/50'
-                      : 'bg-[#0b3624] border-[#174a35]/85 hover:border-emerald-400/50 hover:bg-[#0e402b]'
+                      ? 'bg-[#0e432d] border-amber-400/55 shadow-lg shadow-emerald-950/50'
+                      : 'bg-[#0b3624] border-[#174a35]/85'
                   }`}
                 >
                   <div>
@@ -363,22 +445,49 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
                       )}
                     </div>
 
-                    <h2 className="text-lg font-extrabold text-white mt-1.5 group-hover:text-amber-200 transition-colors">
+                    <h2 className="text-xl font-extrabold text-white mt-1.5">
                       {is50th ? bn('৫০তম বিসিএস', '50th BCS') : paper.name}
                     </h2>
                     <p className="text-xs text-slate-300 mt-1">{paper.name}</p>
+
+                    <div className="mt-3 flex flex-wrap gap-2 text-[11px] font-semibold text-slate-200 tabular-nums">
+                      <span className="px-2.5 py-1 rounded-lg bg-[#062317] border border-[#174a35]">
+                        {bn(`${toBnDigits(paper.count)}টি প্রশ্ন`, `${paper.count} Questions`)}
+                      </span>
+                      <span className="px-2.5 py-1 rounded-lg bg-[#062317] border border-[#174a35]">
+                        {bn(`সময়: ${toBnDigits(estMinutes)} মি.`, `${estMinutes} Min`)}
+                      </span>
+                      <span className="px-2.5 py-1 rounded-lg bg-[#062317] border border-[#174a35] text-rose-300">
+                        {bn(`নেগেটিভ: -${toBnDigits(negMark)}`, `Negative: -${negMark}`)}
+                      </span>
+                    </div>
                   </div>
 
-                  <div className="flex items-center justify-between pt-3 border-t border-[#174a35]/80 text-xs">
-                    <span className="font-bold text-emerald-300 tabular-nums">
-                      {bn(`${toBnDigits(paper.count)}টি প্রশ্ন (ব্যাখ্যাসহ)`, `${paper.count} Questions (With Explanations)`)}
-                    </span>
-                    <span className="font-bold text-amber-300 group-hover:text-white inline-flex items-center gap-1">
-                      {bn('প্রশ্ন দেখুন', 'Open Questions')}
-                      <ChevronRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
-                    </span>
+                  <div className="pt-3 border-t border-[#174a35]/80 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => handleStartPreviousPaperExam(paper.name)}
+                      className="w-full py-2.5 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors active:scale-[0.98]"
+                    >
+                      <Play className="w-4 h-4 fill-white shrink-0" />
+                      <span>{bn('পরীক্ষা দিন', 'Take Exam')}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPrevPaperFilter(paper.name);
+                        setPrevSubjectFilter('all');
+                        setSearch('');
+                        setVisibleCount(50);
+                      }}
+                      className="w-full py-2.5 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors active:scale-[0.98]"
+                    >
+                      <BookOpen className="w-4 h-4 shrink-0" />
+                      <span>{bn('উত্তরসহ প্রশ্ন পড়ুন', 'Read with Answers')}</span>
+                    </button>
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -452,16 +561,28 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
             </span>
           </h1>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setShowAllExp((v) => !v);
-            setExpandedMap({});
-          }}
-          className="px-3.5 py-2 rounded-xl bg-[#10452f] border border-[#1e5c42]/60 text-xs font-bold text-slate-100 hover:border-indigo-500"
-        >
-          {showAllExp ? bn('সব ব্যাখ্যা লুকান', 'Hide All') : bn('সব ব্যাখ্যা দেখুন', 'Show All')}
-        </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          {prevOnly && prevPaperFilter && (
+            <button
+              type="button"
+              onClick={() => handleStartPreviousPaperExam(prevPaperFilter)}
+              className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+            >
+              <Play className="w-3.5 h-3.5 fill-white" />
+              <span>{bn('পরীক্ষা দিন', 'Take Exam')}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setShowAllExp((v) => !v);
+              setExpandedMap({});
+            }}
+            className="px-3.5 py-2 rounded-xl bg-[#10452f] border border-[#1e5c42]/60 text-xs font-bold text-slate-100 hover:border-indigo-500"
+          >
+            {showAllExp ? bn('সব ব্যাখ্যা লুকান', 'Hide All') : bn('সব ব্যাখ্যা দেখুন', 'Show All')}
+          </button>
+        </div>
       </div>
 
       {/* Filter Bar */}

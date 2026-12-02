@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Copy,
@@ -13,10 +13,18 @@ import { useApkDownload } from '../hooks/useApkDownload';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
 export const PWAInstallButton: React.FC = () => {
-  const { bn } = useApp();
+  const { bn, registerBackHandler } = useApp();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const { hasApk, isServerApk, downloadUrl, sizeLabel } = useApkDownload();
   const [showModal, setShowModal] = useState(false);
+
+  useEffect(() => {
+    if (!showModal) return;
+    return registerBackHandler('pwa-install-modal', () => {
+      setShowModal(false);
+      return true;
+    });
+  }, [showModal, registerBackHandler]);
   const [showTwaSetup, setShowTwaSetup] = useState(false);
   const [packageName, setPackageName] = useState('studio.ai.job_exam_pro_1.twa');
   const [sha256Input, setSha256Input] = useState(

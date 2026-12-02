@@ -8,7 +8,6 @@ import {
   LogIn,
   LogOut,
   Save,
-  ShieldCheck,
   Target,
   TrendingUp,
   UserCheck,
@@ -151,16 +150,6 @@ export const UserDashboardView: React.FC = () => {
               </>
             ) : (
               <>
-                {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => navigate('admin')}
-                    className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center gap-1.5 transition-colors"
-                  >
-                    <ShieldCheck className="w-4 h-4" />
-                    <span>{bn('সুপার ইউজার', 'Super User')}</span>
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={() => signInWithGoogle(true)}

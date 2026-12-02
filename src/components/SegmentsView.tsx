@@ -75,13 +75,6 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
           >
             ← {bn('পূর্বের পেজে ফিরে যান', 'Back')}
           </button>
-          <button
-            type="button"
-            onClick={() => navigate('admin')}
-            className="px-3.5 py-2 rounded-xl bg-[#10452f] border border-[#1e5c42]/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
-          >
-            {bn('সুপার ইউজার', 'Super User')}
-          </button>
         </div>
 
         <h1 className="text-2xl font-extrabold text-white">{bn('সকল পরীক্ষাভিত্তিক বিভাগ', 'All Exam Segments')}</h1>

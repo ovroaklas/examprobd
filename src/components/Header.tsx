@@ -1,14 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  ChevronRight,
-  Globe,
   LayoutDashboard,
   LogIn,
   LogOut,
   Menu,
-  MoreVertical,
-  ShieldCheck,
   User as UserIcon,
   X,
 } from 'lucide-react';
@@ -24,8 +20,6 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) => {
   const {
     bn,
-    lang,
-    toggleLanguage,
     route,
     canGoBack,
     goBack,
@@ -36,10 +30,10 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
     userAttempts,
     siteSettings,
     signOutUser,
+    registerBackHandler,
   } = useApp();
 
   const [profileOpen, setProfileOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const headerRef = useRef<HTMLElement | null>(null);
 
@@ -47,12 +41,27 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
     const onDocClick = (e: MouseEvent) => {
       if (headerRef.current && !headerRef.current.contains(e.target as Node)) {
         setProfileOpen(false);
-        setMenuOpen(false);
       }
     };
     document.addEventListener('click', onDocClick);
     return () => document.removeEventListener('click', onDocClick);
   }, []);
+
+  useEffect(() => {
+    if (!mobileDrawerOpen) return;
+    return registerBackHandler('header-drawer', () => {
+      setMobileDrawerOpen(false);
+      return true;
+    });
+  }, [mobileDrawerOpen, registerBackHandler]);
+
+  useEffect(() => {
+    if (!profileOpen) return;
+    return registerBackHandler('header-profile', () => {
+      setProfileOpen(false);
+      return true;
+    });
+  }, [profileOpen, registerBackHandler]);
 
   const primaryNav: Array<{ id: AppRoute; label: string }> = [
     { id: 'home', label: bn('হোম', 'Home') },
@@ -77,7 +86,6 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
 
   const handleNav = (id: AppRoute) => {
     setProfileOpen(false);
-    setMenuOpen(false);
     setMobileDrawerOpen(false);
     navigate(id);
   };
@@ -138,7 +146,6 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
               <button
                 type="button"
                 onClick={() => {
-                  setMenuOpen(false);
                   setProfileOpen((v) => !v);
                 }}
                 className="h-9 px-3 rounded-full bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/40 text-indigo-100 text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors"
@@ -249,90 +256,6 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
             >
               {mobileDrawerOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
-
-            {/* Three-dot utility menu */}
-            <div className="relative">
-              <button
-                type="button"
-                aria-label="More Options"
-                onClick={() => {
-                  setProfileOpen(false);
-                  setMenuOpen((v) => !v);
-                }}
-                className="w-9 h-9 rounded-xl bg-[#082b1c] border border-[#1e5c42]/60 text-slate-200 hover:border-indigo-500 hover:text-white flex items-center justify-center transition-colors"
-              >
-                <MoreVertical className="w-4 h-4" />
-              </button>
-
-              {menuOpen && (
-                <div className="absolute right-0 top-11 w-64 bg-[#0b3624] border border-[#1e5c42]/80 rounded-2xl p-2 shadow-2xl z-50 space-y-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onOpenInfoModal('about');
-                    }}
-                    className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-slate-200 hover:bg-[#15573c]/70"
-                  >
-                    {bn('ওয়েবসাইট সম্পর্কে', 'About Platform')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onOpenInfoModal('contact');
-                    }}
-                    className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-slate-200 hover:bg-[#15573c]/70"
-                  >
-                    {bn('যোগাযোগ', 'Contact')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onOpenInfoModal('help');
-                    }}
-                    className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-slate-200 hover:bg-[#15573c]/70"
-                  >
-                    {bn('সহায়তা কেন্দ্র', 'Help Center')}
-                  </button>
-                  <hr className="border-[#174a35] my-1" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      toggleLanguage();
-                      setMenuOpen(false);
-                    }}
-                    className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-slate-200 hover:bg-[#15573c]/70 flex items-center justify-between"
-                  >
-                    <span className="flex items-center gap-2">
-                      <Globe className="w-3.5 h-3.5 text-indigo-400" />
-                      {lang === 'bn' ? 'Language: English' : 'ভাষা: বাংলা'}
-                    </span>
-                    <span className="text-[11px] text-slate-400">{lang.toUpperCase()}</span>
-                  </button>
-                  <hr className="border-[#174a35] my-1" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      if (isAdmin) {
-                        handleNav('admin');
-                      } else {
-                        handleNav('admin');
-                      }
-                    }}
-                    className="w-full px-3 py-2.5 rounded-xl text-left text-xs font-bold bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 flex items-center justify-between"
-                  >
-                    <span className="flex items-center gap-2">
-                      <ShieldCheck className="w-4 h-4 text-indigo-300" />
-                      {bn('সুপার ইউজার', 'Super User')}
-                    </span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-            </div>
           </div>
         </div>
 
@@ -369,16 +292,6 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
                 {item.label}
               </button>
             ))}
-            <button
-              type="button"
-              onClick={() => handleNav('admin')}
-              className={`col-span-2 px-3 py-2.5 rounded-xl text-left text-xs font-bold flex items-center justify-between ${
-                route === 'admin' ? 'bg-indigo-600 text-white' : 'bg-indigo-500/20 text-indigo-200'
-              }`}
-            >
-              <span>{bn('সুপার ইউজার', 'Super User')}</span>
-              <ShieldCheck className="w-4 h-4" />
-            </button>
           </div>
         )}
       </header>
