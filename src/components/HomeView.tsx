@@ -17,10 +17,15 @@ export const HomeView: React.FC = () => {
 
   const [homeSearch, setHomeSearch] = useState('');
 
-  const published = useMemo(
-    () => questions.filter((q) => q.publicationStatus !== 'draft' && !isPreviousYearQuestion(q)),
+  const allPublished = useMemo(
+    () => questions.filter((q) => q.publicationStatus !== 'draft'),
     [questions]
   );
+  const published = useMemo(
+    () => allPublished.filter((q) => !isPreviousYearQuestion(q)),
+    [allPublished]
+  );
+  const previousPublishedCount = allPublished.length - published.length;
   const enabledSegs = useMemo(() => segments.filter((s) => s.enabled !== false), [segments]);
   const nonPreviousExams = useMemo(() => exams.filter((e) => !isPreviousYearExam(e)), [exams]);
   const liveExams = useMemo(
@@ -60,7 +65,7 @@ export const HomeView: React.FC = () => {
               {bn('আজকের প্রস্তুতি ড্যাশবোর্ড', 'Exam Preparation Workspace')}
             </h1>
             <p className="text-xs sm:text-sm text-slate-300 mt-1 tabular-nums">
-              {enabledSegs.length} {bn('টি বিভাগ', 'Segments')} · {published.length} {bn('টি প্রশ্ন', 'Questions')} ·{' '}
+              {enabledSegs.length} {bn('টি বিভাগ', 'Segments')} · {allPublished.length} {bn('টি প্রশ্ন', 'Questions')} ·{' '}
               {liveExams.length} {bn('টি সক্রিয় পরীক্ষা', 'Active Tests')}
             </p>
           </div>
@@ -121,7 +126,9 @@ export const HomeView: React.FC = () => {
             </div>
             <div className="min-w-0">
               <div className="text-sm font-bold text-white truncate">{bn('বিগত প্রশ্ন', 'Past Papers')}</div>
-              <div className="text-xs text-slate-300">{bn('সমাধানসহ', 'With Solutions')}</div>
+              <div className="text-xs text-slate-300 tabular-nums">
+                {previousPublishedCount} {bn('টি প্রশ্ন', 'Questions')}
+              </div>
             </div>
           </button>
 
