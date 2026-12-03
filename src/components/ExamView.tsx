@@ -123,7 +123,23 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
 
   useEffect(() => {
     phaseRef.current = phase;
+    if (typeof window !== 'undefined') {
+      const activeNow = phase === 'active';
+      window.__JOB_EXAM_IN_PROGRESS__ = activeNow;
+      if (!activeNow) {
+        window.dispatchEvent(new Event('jobexam:exam-idle'));
+      }
+    }
   }, [phase]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.__JOB_EXAM_IN_PROGRESS__ = false;
+        window.dispatchEvent(new Event('jobexam:exam-idle'));
+      }
+    };
+  }, []);
 
   useEffect(() => {
     confirmExitRef.current = confirmExit;

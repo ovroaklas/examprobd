@@ -1,14 +1,8 @@
 import {createRoot} from 'react-dom/client';
-import {registerSW} from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
+import {initInstantAutoUpdate} from './utils/autoUpdate.ts';
 
-const isCapacitorNative =
-  typeof window !== 'undefined' &&
-  Boolean((window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.());
-
-if (!isCapacitorNative) {
-  registerSW({immediate: true});
-}
+initInstantAutoUpdate();
 
 createRoot(document.getElementById('root')!).render(<App />);

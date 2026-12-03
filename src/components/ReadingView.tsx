@@ -16,6 +16,9 @@ function getPreviousCategoryId(q: Question): string {
   if (q.segmentId === 'seg-primary-head' || q.id.startsWith('hm-')) {
     return 'seg-primary-head';
   }
+  if (q.segmentId === 'seg-ntrca' || q.id.startsWith('ntrca-prev-')) {
+    return 'seg-ntrca';
+  }
   return q.segmentId;
 }
 
@@ -39,11 +42,73 @@ function getHmPaperOrder(name: string): number {
   return idx >= 0 ? idx : 999;
 }
 
-function getBcsSortScore(name: string): number {
+const NTRCA_PAPER_ORDER_KEYS = [
+  '১৮তম সাইকেল (৮ম নিয়োগ পরীক্ষা ২০২৬) — অধ্যক্ষ',
+  '১৮তম সাইকেল (৮ম নিয়োগ পরীক্ষা ২০২৬) — উপাধ্যক্ষ',
+  '১৮তম সাইকেল (৮ম নিয়োগ পরীক্ষা ২০২৬) — প্রধান শিক্ষক',
+  '১৮তম সাইকেল (৮ম নিয়োগ পরীক্ষা ২০২৬) — সুপার',
+  '১৭তম প্রভাষক নিবন্ধন ও প্রত্যয়ন পরীক্ষা (কলেজ পর্যায়)',
+  '১৭তম শিক্ষক নিবন্ধন ও প্রত্যয়ন পরীক্ষা (স্কুল পর্যায়-২)',
+  '১৭তম শিক্ষক নিবন্ধন ও প্রত্যয়ন পরীক্ষা (স্কুল/সমপর্যায়)',
+  '১৬তম শিক্ষক নিবন্ধন ও প্রত্যয়ন পরীক্ষা (স্কুল পর্যায়-২)',
+  '১৬তম প্রভাষক নিবন্ধন ও প্রত্যয়ন পরীক্ষা (কলেজ পর্যায়)',
+  '১৬তম শিক্ষক নিবন্ধন ও প্রত্যয়ন পরীক্ষা (স্কুল পর্যায়)',
+  '১৫তম শিক্ষক নিবন্ধন ও প্রত্যয়ন পরীক্ষা (স্কুল পর্যায়-২)',
+  '১৫তম প্রভাষক নিবন্ধন ও প্রত্যয়ন পরীক্ষা (কলেজ পর্যায়)',
+  '১৫তম শিক্ষক নিবন্ধন ও প্রত্যয়ন পরীক্ষা (স্কুল পর্যায়)',
+  '১৪তম শিক্ষক নিবন্ধন ও প্রত্যয়ন পরীক্ষা (স্কুল পর্যায়)',
+  '১৩তম বেসরকারি প্রভাষক নিবন্ধন ও প্রত্যয়ন পরীক্ষা (কলেজ পর্যায়)',
+  '১৩তম শিক্ষক নিবন্ধন ও প্রত্যয়ন পরীক্ষা (স্কুল পর্যায়)',
+  '১২তম শিক্ষক নিবন্ধন ও প্রত্যয়ন পরীক্ষা (স্কুল পর্যায়)',
+  '১১তম শিক্ষক নিবন্ধন ও প্রত্যয়ন পরীক্ষা (স্কুল পর্যায়)',
+  '১০তম শিক্ষক নিবন্ধন ও প্রত্যয়ন পরীক্ষা (স্কুল পর্যায়)',
+  '৯ম শিক্ষক নিবন্ধন ও প্রত্যয়ন পরীক্ষা (স্কুল পর্যায়)',
+  '৮ম শিক্ষক নিবন্ধন ও প্রত্যয়ন পরীক্ষা (স্কুল পর্যায়)',
+  '৭ম শিক্ষক নিবন্ধন ও প্রত্যয়ন পরীক্ষা (স্কুল পর্যায়)',
+  '৬ষ্ঠ শিক্ষক নিবন্ধন ও প্রত্যয়ন পরীক্ষা (স্কুল পর্যায়)',
+  '৬ষ্ঠ বেসরকারি প্রভাষক নিবন্ধন ও প্রত্যয়ন পরীক্ষা (কলেজ পর্যায়)',
+];
+
+function getNtrcaPaperOrder(name: string): number {
+  const idx = NTRCA_PAPER_ORDER_KEYS.findIndex((kw) => name.includes(kw));
+  return idx >= 0 ? idx : 999;
+}
+
+function extractBcsNumber(name: string): number | null {
   const en = toEnDigits(name);
-  const m = en.match(/^(\d+)/);
-  if (!m) return -1;
-  const num = Number(m[1]) || 0;
+  const leading = en.match(/^\s*(\d+)/);
+  if (leading) {
+    const n = Number(leading[1]);
+    if (n >= 10 && n <= 200) return n;
+  }
+  const ordinal =
+    en.match(/(\d+)\s*(?:তম|st|nd|rd|th)?\s*(?:বিসিএস|\bbcs\b)/i) ||
+    en.match(/(?:বিসিএস|\bbcs\b)\s*[-:#]*\s*(\d+)/i);
+  if (ordinal) {
+    const n = Number(ordinal[1]);
+    if (n >= 10 && n <= 200) return n;
+  }
+  return null;
+}
+
+function toEnOrdinal(n: number): string {
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  switch (n % 10) {
+    case 1:
+      return `${n}st`;
+    case 2:
+      return `${n}nd`;
+    case 3:
+      return `${n}rd`;
+    default:
+      return `${n}th`;
+  }
+}
+
+function getBcsSortScore(name: string): number {
+  const num = extractBcsNumber(name);
+  if (num === null) return -1;
   let penalty = 0;
   if (/মেডিকেল|medical/i.test(name)) penalty = 0.2;
   else if (/ডেন্টাল|dental/i.test(name)) penalty = 0.3;
@@ -91,19 +156,6 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
   useEffect(() => {
     prevPaperFilterRef.current = prevPaperFilter;
   }, [prevPaperFilter]);
-
-  const getPrevCategoryLabel = (segId: string, nameBn: string, nameEn: string) => {
-    if (segId === 'seg-bcs') {
-      return bn('বিগত বিসিএসের প্রশ্ন', 'Previous BCS Questions');
-    }
-    if (segId === 'seg-primary-head') {
-      return bn(
-        'প্রাইমারি প্রধান শিক্ষক নিয়োগ পরীক্ষার বিগত প্রশ্ন',
-        'Previous Primary Head Teacher Questions'
-      );
-    }
-    return bn(nameBn, nameEn);
-  };
 
   useEffect(() => {
     setVisibleCount(50);
@@ -213,6 +265,14 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
             b.count - a.count
           );
         }
+        if (seg.id === 'seg-ntrca') {
+          const orderA = getNtrcaPaperOrder(a.name);
+          const orderB = getNtrcaPaperOrder(b.name);
+          if (orderA < 999 && orderB < 999) {
+            return orderA - orderB;
+          }
+          return b.latestYear - a.latestYear || orderA - orderB || b.count - a.count;
+        }
         const bcsDiff = getBcsSortScore(b.name) - getBcsSortScore(a.name);
         if (bcsDiff !== 0) return bcsDiff;
         return b.latestYear - a.latestYear || b.count - a.count;
@@ -225,6 +285,32 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
       };
     });
   }, [prevOnly, allPreviousQuestions, segments, bn]);
+
+  const bcsRange = useMemo(() => {
+    const bcsCat = previousCategories.find((c) => c.segment.id === 'seg-bcs');
+    const nums = (bcsCat?.papers || [])
+      .map((p) => extractBcsNumber(p.name))
+      .filter((n): n is number => n !== null);
+    const min = nums.length ? Math.min(...nums) : 10;
+    const max = nums.length ? Math.max(...nums) : 50;
+    return { min, max };
+  }, [previousCategories]);
+
+  const getPrevCategoryLabel = (segId: string, nameBn: string, nameEn: string) => {
+    if (segId === 'seg-bcs') {
+      return bn(
+        `${toBnDigits(bcsRange.min)} থেকে ${toBnDigits(bcsRange.max)} তম বিসিএস`,
+        `${toEnOrdinal(bcsRange.min)} to ${toEnOrdinal(bcsRange.max)} BCS`
+      );
+    }
+    if (segId === 'seg-primary-head') {
+      return bn(
+        'প্রাইমারি প্রধান শিক্ষক নিয়োগ পরীক্ষার বিগত প্রশ্ন',
+        'Previous Primary Head Teacher Questions'
+      );
+    }
+    return bn(nameBn, nameEn);
+  };
 
   const activePrevCategory = useMemo(() => {
     if (!prevOnly || !prevCategoryId) return null;
@@ -314,7 +400,7 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
     const bcsMatch = toEnDigits(paperName).match(/^(\d+)/);
     const firstIdPrefix = (paperQs[0]?.id || '').replace(/-q-\d+$/, '');
     const paperSlug =
-      seg.id === 'seg-primary-head' && firstIdPrefix
+      (seg.id === 'seg-primary-head' || seg.id === 'seg-ntrca') && firstIdPrefix
         ? firstIdPrefix
         : bcsMatch
           ? `bcs-${bcsMatch[1]}-${paperName.length}-${totalQuestions}`
@@ -368,15 +454,17 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
           </h1>
           <p className="text-xs sm:text-sm text-slate-300 mt-1.5 max-w-2xl">
             {bn(
-              'ক্যাটেগরি বেছে নিন এবং তার ভেতরে থাকা বিগত পরীক্ষার প্রশ্নপত্রে (যেমন: বিগত বিসিএসের প্রশ্ন → ৫০তম বিসিএস) প্রবেশ করুন।',
-              'Choose a category to browse exam papers inside it (e.g., Previous BCS Questions → 50th BCS).'
+              `ক্যাটেগরি বেছে নিন এবং তার ভেতরে থাকা বিগত পরীক্ষার প্রশ্নপত্রে (যেমন: ${toBnDigits(bcsRange.min)} থেকে ${toBnDigits(bcsRange.max)} তম বিসিএস → ${toBnDigits(bcsRange.max)}তম বিসিএস) প্রবেশ করুন।`,
+              `Choose a category to browse exam papers inside it (e.g., ${toEnOrdinal(bcsRange.min)} to ${toEnOrdinal(bcsRange.max)} BCS → ${toEnOrdinal(bcsRange.max)} BCS).`
             )}
           </p>
         </section>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {previousCategories.map(({ segment, count, papers }) => {
-            const has50th = papers.some((p) => p.name.includes('৫০তম বিসিএস'));
+            const isBcsCat = segment.id === 'seg-bcs';
+            const hasLatestBcs =
+              isBcsCat && papers.some((p) => extractBcsNumber(p.name) === bcsRange.max);
             const topPaper = papers[0];
             const catTitle = getPrevCategoryLabel(segment.id, segment.nameBn, segment.nameEn);
             return (
@@ -390,7 +478,7 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
                   setSearch('');
                 }}
                 className={`group text-left rounded-2xl p-4 sm:p-5 border transition-all flex flex-col justify-between gap-3 active:scale-[0.99] ${
-                  has50th
+                  hasLatestBcs
                     ? 'bg-[#0e432d] border-amber-400/50 hover:border-amber-300 shadow-lg shadow-emerald-950/50'
                     : 'bg-[#0b3624] border-[#174a35]/85 hover:border-emerald-400/50 hover:bg-[#0e402b]'
                 }`}
@@ -404,10 +492,10 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
                           ? 'Previous Primary Head Teacher Questions'
                           : segment.nameEn}
                     </span>
-                    {has50th && (
+                    {hasLatestBcs && (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-400/20 border border-amber-400/50 text-[10px] font-extrabold text-amber-200 shrink-0">
                         <Sparkles className="w-3 h-3" />
-                        {bn('৫০তম বিসিএস', '50th BCS')}
+                        {bn(`${toBnDigits(bcsRange.max)}তম বিসিএস`, `${toEnOrdinal(bcsRange.max)} BCS`)}
                       </span>
                     )}
                   </div>
@@ -513,10 +601,15 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
                       'প্রশ্নপত্র খুঁজুন (যেমন: ২০১২, ২০০৯, নাগলিঙ্গম, গোলাপ, পদ্ম)...',
                       'Search paper (e.g. 2012, 2009, Golap, Padma)...'
                     )
-                  : bn(
-                      'বিসিএস প্রশ্নপত্র খুঁজুন (যেমন: ৫০তম, ৪৫তম, ৩৮তম, মেডিকেল, ১০ম)...',
-                      'Search BCS paper (e.g. 50th, 45th, 38th, Medical, 10th)...'
-                    )
+                  : activePrevCategory.segment.id === 'seg-ntrca'
+                    ? bn(
+                        'প্রশ্নপত্র খুঁজুন (যেমন: ১৮তম, ১৭তম, কলেজ, স্কুল, ২০২৩)...',
+                        'Search NTRCA paper (e.g. 18th, 17th, College, School, 2023)...'
+                      )
+                    : bn(
+                        `বিসিএস প্রশ্নপত্র খুঁজুন (যেমন: ${toBnDigits(bcsRange.max)}তম, ৪৫তম, ৩৮তম, মেডিকেল, ১০ম)...`,
+                        `Search BCS paper (e.g. ${toEnOrdinal(bcsRange.max)}, 45th, 38th, Medical, 10th)...`
+                      )
               }
               className="w-full sm:w-96 px-4 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-white placeholder:text-slate-400"
             />
@@ -527,8 +620,8 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
           <div className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-8 text-center">
             <p className="text-sm text-slate-300">
               {bn(
-                'এই ক্যাটেগরিতে এখনো কোনো বিগত বছরের প্রশ্ন যুক্ত করা হয়নি। ৫০তম থেকে ১০ম বিসিএসের সকল প্রশ্ন বিগত বিসিএসের প্রশ্ন ক্যাটেগরিতে রয়েছে।',
-                'No past-year paper has been added to this category yet. All 10th to 50th BCS papers are available under Previous BCS Questions.'
+                `এই ক্যাটেগরিতে এখনো কোনো বিগত বছরের প্রশ্ন যুক্ত করা হয়নি। ${toBnDigits(bcsRange.min)} থেকে ${toBnDigits(bcsRange.max)} তম বিসিএসের সকল প্রশ্ন ওই বিসিএস ক্যাটেগরিতে রয়েছে।`,
+                `No past-year paper has been added to this category yet. All ${toEnOrdinal(bcsRange.min)} to ${toEnOrdinal(bcsRange.max)} BCS papers are available in that BCS category.`
               )}
             </p>
           </div>
@@ -545,6 +638,10 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
                 );
               })
               .map((paper) => {
+              const isLatestBcs =
+                activePrevCategory.segment.id === 'seg-bcs' &&
+                extractBcsNumber(paper.name) === bcsRange.max &&
+                !/মেডিকেল|ডেন্টাল|বাতিলকৃত/i.test(paper.name);
               const is50th = paper.name.includes('৫০তম বিসিএস');
               const estMinutes =
                 activePrevCategory.segment.id === 'seg-primary-head'
@@ -559,7 +656,7 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
                 <div
                   key={paper.name}
                   className={`rounded-2xl p-5 border flex flex-col justify-between gap-4 transition-all ${
-                    is50th
+                    isLatestBcs
                       ? 'bg-[#0e432d] border-amber-400/55 shadow-lg shadow-emerald-950/50'
                       : 'bg-[#0b3624] border-[#174a35]/85'
                   }`}
@@ -571,7 +668,7 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
                           ? bn(`পরীক্ষার সাল: ${toBnDigits(paper.latestYear)}`, `Year: ${paper.latestYear}`)
                           : bn('বিগত প্রশ্নপত্র', 'Past Paper')}
                       </span>
-                      {is50th && (
+                      {isLatestBcs && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-400/20 border border-amber-400/50 text-[10px] font-extrabold text-amber-200">
                           <Sparkles className="w-3 h-3" />
                           {bn('নতুন যুক্ত', 'Featured')}

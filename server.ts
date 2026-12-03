@@ -177,6 +177,51 @@ async function startServer() {
   app.use('/pdfjs/standard_fonts', express.static(path.resolve(__dirname, 'node_modules/pdfjs-dist/standard_fonts')));
   app.use('/pdfjs/wasm', express.static(path.resolve(__dirname, 'node_modules/pdfjs-dist/wasm')));
 
+  function setNoStoreHeaders(res: express.Response) {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.setHeader('Surrogate-Control', 'no-store');
+  }
+
+  let cachedVersionInfo: { mtimeMs: number; buildId: string; builtAt: string } | null = null;
+  app.get('/api/app-version', (_req, res) => {
+    setNoStoreHeaders(res);
+    if (!isProd) {
+      res.json({ buildId: 'dev', builtAt: new Date().toISOString() });
+      return;
+    }
+    try {
+      const distDir = path.resolve(__dirname, 'dist');
+      const versionFile = path.join(distDir, 'version.json');
+      if (fs.existsSync(versionFile)) {
+        const stat = fs.statSync(versionFile);
+        if (!cachedVersionInfo || cachedVersionInfo.mtimeMs !== stat.mtimeMs) {
+          const parsed = JSON.parse(fs.readFileSync(versionFile, 'utf8')) as {
+            buildId?: string;
+            builtAt?: string;
+          };
+          cachedVersionInfo = {
+            mtimeMs: stat.mtimeMs,
+            buildId: String(parsed.buildId || stat.mtimeMs),
+            builtAt: String(parsed.builtAt || new Date(stat.mtimeMs).toISOString()),
+          };
+        }
+        res.json({ buildId: cachedVersionInfo.buildId, builtAt: cachedVersionInfo.builtAt });
+        return;
+      }
+      const indexFile = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexFile)) {
+        const stat = fs.statSync(indexFile);
+        res.json({ buildId: String(Math.floor(stat.mtimeMs)), builtAt: new Date(stat.mtimeMs).toISOString() });
+        return;
+      }
+    } catch {
+      // ignore version read errors
+    }
+    res.json({ buildId: 'unknown', builtAt: new Date().toISOString() });
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'job-exam-pro', hasGeminiKey: Boolean(process.env.GEMINI_API_KEY) });
   });
@@ -796,11 +841,16 @@ Rules:
               name: 'disable-hmr-websocket',
               enforce: 'pre',
               transform(code, id) {
-                if (id.includes('vite/dist/client/client.mjs')) {
-                  return code.replace(
-                    'transport.connect(createHMRHandler(handleMessage));',
-                    '/* HMR disabled */'
-                  );
+                if (id.includes('vite/dist/client/client.mjs') || id.includes('vite/dist/client/bundledDevClient.mjs')) {
+                  return code
+                    .replace('transport.connect(createHMRHandler(handleMessage));', '/* HMR disabled */')
+                    .replace(
+                      'else throw new SendBeforeConnectError("send was called before connect");',
+                      'else return;'
+                    );
+                }
+                if (id.includes('pwa-entry-point-loaded')) {
+                  return code.replace(/import\.meta\.hot\.send\([^)]*\);?/g, '/* HMR disabled */');
                 }
               },
             },
@@ -817,8 +867,28 @@ Rules:
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath, { dotfiles: 'allow' }));
+    app.use(
+      express.static(distPath, {
+        dotfiles: 'allow',
+        setHeaders(res, filePath) {
+          const base = path.basename(filePath);
+          if (
+            base === 'index.html' ||
+            base === 'sw.js' ||
+            base === 'registerSW.js' ||
+            base === 'manifest.webmanifest' ||
+            base === 'version.json' ||
+            /^workbox-.*\.js$/.test(base)
+          ) {
+            setNoStoreHeaders(res);
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          }
+        },
+      })
+    );
     app.get('/{*splat}', (_req, res) => {
+      setNoStoreHeaders(res);
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
