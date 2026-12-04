@@ -1,85 +1,141 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Check, Flag, Lightbulb } from 'lucide-react';
+import { AlertTriangle, BookOpen, Check, Flag, Flame, FolderArchive, Lightbulb, Trophy } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { isPreviousYearExam, isPreviousYearQuestion, sortExamsBySerial, toBnDigits } from '../data/modelTestBuilder';
 import type { Exam, ExamAttempt, OptionKey, Question } from '../types';
 import { ExamCountdownTimer } from './ExamCountdownTimer';
 import { RichText } from './RichText';
 
-function getBelow50Feedback(
+function getExamResultFeedback(
   pct: number,
   bn: (bnText: string, enText: string) => string
-): { title: string; message: string; badge: string; toneClass: string } | null {
-  if (pct >= 50) return null;
-
+): { title: string; message: string; badge: string; toneClass: string; kind: 'warn' | 'fire' | 'trophy' } {
   if (pct <= 0) {
     return {
       badge: bn('স্কোর: ০% বা তার নিচে', 'Score: 0% or Below'),
-      title: bn('এটা কী হলো?! খাতা কি বাতাসে পূরণ করেছেন?', 'Wait... did the wind fill out your answer sheet?'),
+      title: bn('এটা কী হলো?! উত্তরপত্র কি ভূতে দাগিয়ে দিয়ে গেছে?', 'Wait... did a ghost fill out your answer sheet?'),
       message: bn(
-        'নেগেটিভ মার্কিংয়ে আপনার নম্বর শূন্য বা মাটির নিচে নেমে গেছে! চোখ বন্ধ করে দাগাইলেও এর চেয়ে বেশি পাওয়ার কথা—ফোন রেখে এখনই বই খুলে বসুন!',
-        'Negative marking pushed your score to zero! Even random guessing usually beats this—open your textbooks immediately!'
+        'নেগেটিভ মার্কিংয়ে আপনার নম্বর শূন্য বা মাটির নিচে নেমে গেছে! চোখ বন্ধ করে ক্লিক করলেও এর চেয়ে বেশি পাওয়ার কথা—আন্দাজে টেপা বন্ধ করে এখনি এই অ্যাপের "রিডিং মোড" আর "বিগত প্রশ্ন" খুলে পড়া শুরু করুন!',
+        'Negative marking dragged your score to zero or below! Stop blind guessing and immediately open Reading Mode and Previous Year questions right here in the app!'
       ),
-      toneClass: 'bg-rose-950/70 border-rose-500/70 text-rose-100',
+      toneClass: 'bg-rose-950/75 border-rose-500/75 text-rose-100',
+      kind: 'warn',
     };
   }
 
   if (pct < 10) {
     return {
       badge: bn(`মাত্র ${toBnDigits(Math.round(pct))}% নম্বর`, `Only ${Math.round(pct)}% Score`),
-      title: bn('বইয়ের মলাটও মনে হয় এখনো খোলা হয়নি!', 'Did you even open the book cover yet?'),
+      title: bn('অ্যাপ ডাউনলোড করেই বসে আছেন, পড়া মনে হয় এখনো শুরুই করেননি!', 'You opened the app, but did you actually start studying yet?'),
       message: bn(
-        'এত কম নম্বর দেখে কম্পিউটার নিজেই একটু দীর্ঘশ্বাস ফেলছে! এই প্রস্তুতি নিয়ে পরীক্ষার হলে গেলে পরীক্ষক নিজেই আপনাকে চা খাইয়ে বিদায় করে দেবেন।',
-        'Even the grading engine just sighed at this score! Walking into the exam hall like this means heading straight back out.'
+        'এত কম নম্বর দেখে সার্ভার নিজেই একটু দীর্ঘশ্বাস ফেলছে! এই প্রস্তুতি নিয়ে পরীক্ষার হলে গেলে পরীক্ষক প্রথম বেঞ্চেই বিদায় বলে দেবেন—অযথা সময় নষ্ট না করে এখনি "বিগত প্রশ্ন" ও "রিডিং মোড" থেকে পড়া শুরু করুন।',
+        'Even the server just sighed at this score! Walking into an exam hall like this means walking right back out—head straight to Previous Year questions and Reading Mode now.'
       ),
-      toneClass: 'bg-rose-950/65 border-rose-500/60 text-rose-100',
+      toneClass: 'bg-rose-950/70 border-rose-500/65 text-rose-100',
+      kind: 'warn',
     };
   }
 
   if (pct < 20) {
     return {
       badge: bn(`মাত্র ${toBnDigits(Math.round(pct))}% নম্বর`, `Only ${Math.round(pct)}% Score`),
-      title: bn('ভাগ্যের ওপর ভরসা করে পরীক্ষা দিয়েছেন নাকি?', 'Were you relying purely on luck in this test?'),
+      title: bn('টস আর তকদিরের ওপর ভরসা করে পরীক্ষা দিয়েছেন নাকি?', 'Were you relying on coin flips and luck in this test?'),
       message: bn(
-        'অন্ধকারে ঢিল ছুড়ে সরকারি চাকরি পাওয়া যায় না! আপনার প্রস্তুতির অবস্থা সত্যিই করুণ—অযথা অনুমান বাদ দিয়ে এখনই সিরিয়াস হয়ে পড়তে বসুন।',
-        'Guesswork will not clear a competitive exam! Your preparation is in rough shape—drop the guesses and start studying seriously.'
+        'অন্ধকারে ঢিল ছুড়ে সরকারি চাকরি পাওয়া যায় না! আপনার প্রস্তুতির অবস্থা সত্যিই করুণ—অনুমানের ওপর ভরসা বাদ দিয়ে এই অ্যাপের "রিডিং মোড" ও "বিগত প্রশ্ন" ধরে নিয়মিত পড়া শুরু করুন।',
+        'Blind guesswork will never clear a competitive exam! Your preparation is in rough shape—drop the guesses and study through Reading Mode and Previous Year papers here.'
       ),
-      toneClass: 'bg-rose-900/50 border-rose-500/55 text-rose-100',
+      toneClass: 'bg-rose-900/55 border-rose-500/60 text-rose-100',
+      kind: 'warn',
     };
   }
 
   if (pct < 30) {
     return {
       badge: bn(`প্রাপ্ত নম্বর: ${toBnDigits(Math.round(pct))}%`, `Score: ${Math.round(pct)}%`),
-      title: bn('আপনার প্রস্তুতির অবস্থা ভয়াবহ!', 'Your preparation is in terrible shape!'),
+      title: bn('আপনার প্রস্তুতির অবস্থা রীতিমতো ভয়াবহ!', 'Your preparation is in terrible shape!'),
       message: bn(
-        'আপনার প্রস্তুতির অবস্থা ভয়াবহ। আপনার আরো পরীক্ষা দেওয়া উচিত এবং প্রতিটি ভুল প্রশ্নের ব্যাখ্যা মনোযোগ দিয়ে পড়ে দুর্বল অধ্যায়গুলো ঠিক করা উচিত।',
-        'Your preparation is in terrible shape. You need to take many more practice tests and thoroughly study the explanations for every mistake.'
+        'এভাবে চললে প্রিলির কাটমার্ক দূর থেকেই হাত নেড়ে বিদায় নেবে! অজুহাত বাদ দিয়ে এখনই এই অ্যাপের "রিডিং মোড"-এ প্রতিটি প্রশ্নের ব্যাখ্যা পড়ুন এবং "বিগত প্রশ্ন" বারবার অনুশীলন করুন।',
+        'At this rate, the prelim cutoff will wave goodbye from afar! Drop the excuses, study every explanation in Reading Mode, and drill Previous Year questions in the app.'
       ),
-      toneClass: 'bg-orange-950/60 border-orange-500/55 text-orange-100',
+      toneClass: 'bg-orange-950/65 border-orange-500/60 text-orange-100',
+      kind: 'warn',
     };
   }
 
   if (pct < 40) {
     return {
       badge: bn(`প্রাপ্ত নম্বর: ${toBnDigits(Math.round(pct))}%`, `Score: ${Math.round(pct)}%`),
-      title: bn('বিপদসীমার নিচে অবস্থান করছেন!', 'Danger Zone — Far Below Pass Standard!'),
+      title: bn('বিপদসীমার নিচে — এই নম্বরে দৌড়ে টেকা অসম্ভব!', 'Danger Zone — Nowhere Near Safe Standard!'),
       message: bn(
-        'এই নম্বরে প্রিলিমিনারি পাস তো দূরের কথা, প্রতিযোগিতার দৌড়েও টিকে থাকা কঠিন। নেগেটিভ মার্কিং কমান এবং প্রতিদিন নিয়মিত আরও মডেল টেস্ট দিন।',
-        'With this score, clearing preliminary cutoffs will be very tough. Reduce negative marking and practice more model tests daily.'
+        'এই স্কোরে প্রিলিমিনারি পাস তো দূরের কথা, প্রতিযোগিতার লড়াইয়ে টিকে থাকাই কঠিন। ভুল উত্তরে নম্বর নষ্ট না করে "বিগত প্রশ্ন" ও "রিডিং মোড" থেকে দুর্বল বিষয়গুলো এখনি ঝালিয়ে নিন।',
+        'With this score, clearing prelim cutoffs is out of reach. Stop bleeding marks to negatives and sharpen your weak subjects in Reading Mode and Previous Year papers.'
       ),
-      toneClass: 'bg-amber-950/55 border-amber-500/50 text-amber-100',
+      toneClass: 'bg-amber-950/60 border-amber-500/55 text-amber-100',
+      kind: 'warn',
+    };
+  }
+
+  if (pct < 50) {
+    return {
+      badge: bn(`প্রাপ্ত নম্বর: ${toBnDigits(Math.round(pct))}%`, `Score: ${Math.round(pct)}%`),
+      title: bn('৫০%-এর নিচে — পাসের দোরগোড়ায় এসেই মুখ থুবড়ে পড়েছেন!', 'Below 50% — Tripped Right Before the Finish Line!'),
+      message: bn(
+        'কাছাকাছি এসে হেরে যাওয়ার চেয়ে বড় আফসোস আর নেই! আর সামান্য জোর দিলেই হতো—ভুলগুলো রিভিশন দিন, "রিডিং মোড" ও "বিগত প্রশ্ন" থেকে ঝালাই করে পরের মডেল টেস্টে নামুন।',
+        'Nothing hurts like falling short right near the pass mark! Revise your mistakes in Reading Mode and Previous Year questions, then come back stronger.'
+      ),
+      toneClass: 'bg-amber-900/45 border-amber-400/50 text-amber-100',
+      kind: 'warn',
+    };
+  }
+
+  if (pct < 65) {
+    return {
+      badge: bn(`প্রাপ্ত নম্বর: ${toBnDigits(Math.round(pct))}%`, `Score: ${Math.round(pct)}%`),
+      title: bn('মোটামুটি চলনসই, কিন্তু সরকারি চাকরির বাজারে এটা দিয়ে চিঁড়ে ভিজবে না!', 'Mediocre Score — Nowhere Near Enough for Real Competition!'),
+      message: bn(
+        'পাস মার্ক পেরিয়ে আত্মতৃপ্তিতে ভোগার কোনো সুযোগ নেই—কম্পিটিশনে আপনার চেয়ে হাজার হাজার পরীক্ষার্থী এগিয়ে! শক্ত অবস্থান গড়তে চাইলে এই অ্যাপের "বিগত প্রশ্ন" আর "রিডিং মোড"-এ সময় বাড়ান।',
+        'Barely passing will not survive real exam cutoffs—thousands of candidates are ahead! Put serious hours into Reading Mode and Previous Year papers right here.'
+      ),
+      toneClass: 'bg-sky-950/55 border-sky-400/45 text-sky-100',
+      kind: 'fire',
+    };
+  }
+
+  if (pct < 80) {
+    return {
+      badge: bn(`প্রাপ্ত নম্বর: ${toBnDigits(Math.round(pct))}%`, `Score: ${Math.round(pct)}%`),
+      title: bn('লড়াইটা ভালোই জমেছে, তবে এখনো নিখুঁত হননি!', 'Solid Fight, But Still Far From Bulletproof!'),
+      message: bn(
+        'স্কোর মন্দ নয়, কিন্তু মূল পরীক্ষার হলে মাত্র ১–২ নম্বরই হাজার জনকে পেছনে ফেলে দেয়! যেটুকু ভুল হচ্ছে তা শূন্যে নামাতে "রিডিং মোড" ও "বিগত প্রশ্ন" নিয়মিত রিভিশন দিন।',
+        'Decent score, yet 1–2 marks decide thousands of ranks on exam day! Clean up the remaining errors with regular drills in Reading Mode and Previous Year questions.'
+      ),
+      toneClass: 'bg-indigo-950/55 border-indigo-400/45 text-indigo-100',
+      kind: 'fire',
+    };
+  }
+
+  if (pct < 90) {
+    return {
+      badge: bn(`প্রাপ্ত নম্বর: ${toBnDigits(Math.round(pct))}%`, `Score: ${Math.round(pct)}%`),
+      title: bn('দারুণ প্রস্তুতি — কিন্তু ওভার-কনফিডেন্সেই মানুষ পা পিছলায়!', 'Strong Score — Just Do Not Let Overconfidence Trip You!'),
+      message: bn(
+        'আপনি বেশ শক্ত অবস্থানে আছেন, তবে এখানে থেমে গেলে অন্যরা ধরে ফেলবে! শীর্ষে জায়গা পাকা করতে "বিগত প্রশ্ন" আর "রিডিং মোড" ঝালাই রেখে স্কোর ৯০%-এর ওপরে তুলুন।',
+        'You are in strong territory, but coasting now lets rivals catch up! Keep sharpening with Reading Mode and Previous Year questions to lock in 90%+.'
+      ),
+      toneClass: 'bg-emerald-950/55 border-emerald-500/45 text-emerald-100',
+      kind: 'trophy',
     };
   }
 
   return {
     badge: bn(`প্রাপ্ত নম্বর: ${toBnDigits(Math.round(pct))}%`, `Score: ${Math.round(pct)}%`),
-    title: bn('৫০%-এর নিচে — এখনো নিরাপদ নন!', 'Below 50% — Not Safe Yet!'),
+    title: bn('রাক্ষুসে প্রস্তুতি! প্রশ্নকর্তাও মনে হয় এই স্কোর দেখে ঘামছেন!', 'Monster Score — Even the Examiner Is Sweating Now!'),
     message: bn(
-      'আপনি প্রায় কাছাকাছি এসেও আটকে গেছেন। আরেকটু মনোযোগ, ভুলগুলো রিভিশন আর নিয়মিত পরীক্ষা দিলে সহজেই ৫০% ছাড়িয়ে যাবেন!',
-      'You are close but still below 50%. Revise your wrong answers and take a few more tests to cross the 50% mark comfortably.'
+      'একেবারে দুর্দান্ত পারফরম্যান্স—মনে হচ্ছে পুরো প্রশ্নব্যাংক গিলে খেয়ে বসে আছেন! তবু চূড়ান্ত নিয়োগপত্র হাতে না পাওয়া পর্যন্ত "রিডিং মোড" আর "বিগত প্রশ্ন"-এর ধার কমতে দেবেন না।',
+      'Unreal performance—you practically devoured the whole question bank! Keep the edge razor-sharp with Reading Mode and Previous Year practice until selection day.'
     ),
-    toneClass: 'bg-amber-900/40 border-amber-400/50 text-amber-100',
+    toneClass: 'bg-emerald-900/50 border-emerald-400/60 text-emerald-100',
+    kind: 'trophy',
   };
 }
 
@@ -98,6 +154,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
     publishPendingAttempt,
     pendingLeaderboardAttempt,
     showToast,
+    navigate,
     goBack,
     registerBackHandler,
   } = useApp();
@@ -597,13 +654,14 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
               lastAttempt.totalMarks > 0
                 ? (lastAttempt.marksObtained / lastAttempt.totalMarks) * 100
                 : 0;
-            const feedback = getBelow50Feedback(scorePct, bn);
-            if (!feedback) return null;
+            const feedback = getExamResultFeedback(scorePct, bn);
+            const FeedbackIcon =
+              feedback.kind === 'trophy' ? Trophy : feedback.kind === 'fire' ? Flame : AlertTriangle;
             return (
-              <div className={`p-4 rounded-2xl border space-y-1.5 ${feedback.toneClass}`}>
+              <div className={`p-4 rounded-2xl border space-y-2.5 ${feedback.toneClass}`}>
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2 font-extrabold text-sm sm:text-base">
-                    <AlertTriangle className="w-4 h-4 shrink-0 text-amber-300" />
+                    <FeedbackIcon className="w-4 h-4 shrink-0 text-amber-300" />
                     <span>{feedback.title}</span>
                   </div>
                   <span className="px-2.5 py-0.5 rounded-full bg-black/30 border border-white/15 text-[11px] font-bold tabular-nums">
@@ -611,6 +669,24 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
                   </span>
                 </div>
                 <p className="text-xs sm:text-sm leading-relaxed opacity-95">{feedback.message}</p>
+                <div className="flex items-center gap-2 flex-wrap pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => navigate('reading')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-black/30 hover:bg-black/45 border border-white/20 text-xs font-bold text-white transition-colors"
+                  >
+                    <BookOpen className="w-3.5 h-3.5" />
+                    <span>{bn('রিডিং মোডে পড়ুন', 'Study in Reading Mode')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('previous_year')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-black/30 hover:bg-black/45 border border-white/20 text-xs font-bold text-white transition-colors"
+                  >
+                    <FolderArchive className="w-3.5 h-3.5" />
+                    <span>{bn('বিগত প্রশ্ন পড়ুন', 'Read Previous Questions')}</span>
+                  </button>
+                </div>
               </div>
             );
           })()}

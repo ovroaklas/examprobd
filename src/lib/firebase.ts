@@ -9,6 +9,8 @@ import {
 import {
   getFirestore,
   initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   doc,
   getDoc,
   getDocFromServer,
@@ -31,11 +33,24 @@ function createFirestoreInstance() {
     try {
       return initializeFirestore(
         app,
-        { experimentalForceLongPolling: true },
+        {
+          experimentalForceLongPolling: true,
+          localCache: persistentLocalCache({
+            tabManager: persistentMultipleTabManager(),
+          }),
+        },
         firebaseConfig.firestoreDatabaseId
       );
     } catch {
-      return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+      try {
+        return initializeFirestore(
+          app,
+          { experimentalForceLongPolling: true },
+          firebaseConfig.firestoreDatabaseId
+        );
+      } catch {
+        return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+      }
     }
   }
   return getFirestore(app, firebaseConfig.firestoreDatabaseId);

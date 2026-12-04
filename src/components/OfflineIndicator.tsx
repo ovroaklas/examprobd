@@ -10,9 +10,13 @@ export const OfflineIndicator: React.FC = () => {
   if (isOnline) return null;
 
   return (
-    <div className="fixed bottom-16 lg:bottom-4 left-4 z-50 flex items-center gap-2 rounded-xl bg-amber-600/95 border border-amber-400/50 px-3 py-2 text-xs font-bold text-white shadow-xl">
-      <WifiOff className="w-3.5 h-3.5 shrink-0" />
-      <span>{bn('অফলাইন মোড — সংরক্ষিত প্রশ্নব্যাংক সক্রিয় রয়েছে', 'Offline Mode — Cached question bank active')}</span>
+    <div
+      role="status"
+      aria-label={bn('অফলাইন', 'Offline')}
+      title={bn('অফলাইন', 'Offline')}
+      className="fixed bottom-16 lg:bottom-4 left-4 z-50 flex items-center justify-center w-9 h-9 rounded-full bg-amber-600/95 border border-amber-400/50 text-white shadow-xl"
+    >
+      <WifiOff className="w-4 h-4 shrink-0" />
     </div>
   );
 };
