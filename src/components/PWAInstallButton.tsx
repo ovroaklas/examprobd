@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Check,
   Copy,
@@ -20,10 +21,18 @@ export const PWAInstallButton: React.FC = () => {
 
   useEffect(() => {
     if (!showModal) return;
-    return registerBackHandler('pwa-install-modal', () => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    const unregisterBack = registerBackHandler('pwa-install-modal', () => {
       setShowModal(false);
       return true;
     });
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      unregisterBack();
+    };
   }, [showModal, registerBackHandler]);
   const [showTwaSetup, setShowTwaSetup] = useState(false);
   const [packageName, setPackageName] = useState('studio.ai.job_exam_pro_1.twa');
@@ -85,109 +94,125 @@ export const PWAInstallButton: React.FC = () => {
 
   return (
     <>
-      {hasApk ? (
-        <a
-          href={downloadUrl}
-          {...(isServerApk
-            ? { download: 'JOB-EXAM-PRO.apk' }
-            : { target: '_blank', rel: 'noopener noreferrer' })}
-          aria-label="APK"
-          className="h-9 px-2.5 sm:px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] sm:text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-sm transition-colors"
-        >
-          <Download className="w-3.5 h-3.5 shrink-0" />
-          <span className="tabular-nums">
-            APK{sizeLabel ? ` (${sizeLabel})` : ''}
-          </span>
-        </a>
-      ) : (
-        <button
-          type="button"
-          onClick={() => setShowModal(true)}
-          aria-label="APK"
-          className="h-9 px-2.5 sm:px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] sm:text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-sm transition-colors"
-        >
-          <Download className="w-3.5 h-3.5 shrink-0" />
-          <span>APK</span>
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={() => setShowModal(true)}
+        aria-label="APK"
+        className="h-9 px-2.5 sm:px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] sm:text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-sm transition-colors"
+      >
+        <Download className="w-3.5 h-3.5 shrink-0" />
+        <span className="tabular-nums">
+          APK{hasApk && sizeLabel ? ` (${sizeLabel})` : ''}
+        </span>
+      </button>
 
-      {showModal && (
-        <div
-          className="fixed inset-0 z-50 bg-[#04150e]/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setShowModal(false);
-          }}
-        >
-          <div className="w-full max-w-md bg-[#0b3624] border border-[#1e5c42]/80 rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4 my-auto max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-300 flex items-center justify-center shrink-0">
-                  <Smartphone className="w-5 h-5" />
+      {showModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={bn('অ্যাপ ইনস্টল ও APK মেনু', 'App Install & APK Menu')}
+            className="fixed inset-0 z-[9999] bg-[#04150e]/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowModal(false);
+            }}
+          >
+            <div className="w-full max-w-md bg-[#0b3624] border border-emerald-400/50 rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4 my-auto max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-300 flex items-center justify-center shrink-0">
+                    <Smartphone className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-base font-extrabold text-white">
+                      {bn('JOB EXAM PRO — মোবাইল অ্যাপ', 'JOB EXAM PRO — Mobile App')}
+                    </h2>
+                    <p className="text-[11px] text-emerald-300/85">
+                      {bn(
+                        'কোনো লিংক বার ছাড়াই ফুল-স্ক্রিন অ্যাপ',
+                        'Full-screen app without browser URL bar'
+                      )}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h2 className="text-base font-extrabold text-white">
-                    {bn('JOB EXAM PRO — মোবাইল অ্যাপ', 'JOB EXAM PRO — Mobile App')}
-                  </h2>
-                  <p className="text-[11px] text-emerald-300/80">
-                    {bn(
-                      '১৫,০১৬+ প্রশ্ন ও ১৫০টি মডেল টেস্ট — কোনো লিংক বার ছাড়াই ফুল-স্ক্রিন অ্যাপ',
-                      '15,016+ questions & 150 model tests — Full-screen app without URL bar'
-                    )}
-                  </p>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowModal(false)}
+                  aria-label="Close"
+                  className="w-8 h-8 rounded-lg bg-[#062317] border border-[#1e5c42]/60 text-slate-300 hover:text-white flex items-center justify-center shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowModal(false)}
-                aria-label="Close"
-                className="w-8 h-8 rounded-lg bg-[#062317] border border-[#1e5c42]/60 text-slate-300 hover:text-white flex items-center justify-center shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
 
-            {!isInstalled && (
-              <div className="rounded-xl bg-[#062317] border border-emerald-500/30 p-4 space-y-3">
-                <div className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 shrink-0" />
+              {hasApk && (
+                <a
+                  href={downloadUrl}
+                  {...(isServerApk
+                    ? { download: 'JOB-EXAM-PRO.apk' }
+                    : { target: '_blank', rel: 'noopener noreferrer' })}
+                  className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-lg transition-colors"
+                >
+                  <Download className="w-4 h-4 shrink-0" />
                   <span>
-                    {bn(
-                      'ব্রাউজার থেকে ইনস্টল করুন (লিংক বার ছাড়াই ফুল-স্ক্রিন PWA)',
-                      'Install via Browser (Full-Screen PWA Without URL Bar)'
-                    )}
+                    {bn('সরাসরি APK ডাউনলোড করুন', 'Download Direct APK')}
+                    {sizeLabel ? ` (${sizeLabel})` : ''}
                   </span>
-                </div>
+                </a>
+              )}
 
-                {isInstallable ? (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const ok = await install();
-                      if (ok) setShowModal(false);
-                    }}
-                    className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center justify-center gap-2 transition-colors"
-                  >
-                    <Smartphone className="w-4 h-4" />
-                    <span>{bn('১-ক্লিকে অ্যাপ ইনস্টল করুন', 'Install App in 1 Click')}</span>
-                  </button>
-                ) : (
-                  <ol className="list-decimal pl-4 space-y-1.5 text-xs text-slate-300 leading-relaxed">
-                    <li>
+              {!isInstalled && (
+                <div className="rounded-xl bg-[#062317] border border-emerald-500/35 p-4 space-y-3">
+                  <div className="rounded-xl bg-gradient-to-r from-emerald-500/20 via-teal-500/15 to-amber-500/20 border border-emerald-400/50 px-3.5 py-3 text-center">
+                    <p className="text-lg sm:text-xl font-extrabold text-amber-200 leading-snug">
                       {bn(
-                        'Android Chrome ব্রাউজারে উপরে ডানের ⋮ মেনুতে ট্যাপ করুন।',
-                        'Open this site in Android Chrome and tap the ⋮ menu.'
+                        'এই অ্যাপটি মাত্র কয়েক কেবি আর সম্পূর্ণ অফলাইনেই কাজ করে',
+                        'This app is only a few KB and works 100% offline'
                       )}
-                    </li>
-                    <li>
+                    </p>
+                  </div>
+
+                  <div className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 shrink-0" />
+                    <span>
                       {bn(
-                        '"Install app" (অথবা "Add to Home screen" → "Install") সিলেক্ট করুন।',
-                        'Tap "Install app" (or "Add to Home screen" → "Install").'
+                        'ব্রাউজার থেকে ইনস্টল করুন (লিংক বার ছাড়াই ফুল-স্ক্রিন PWA)',
+                        'Install via Browser (Full-Screen PWA Without URL Bar)'
                       )}
-                    </li>
-                  </ol>
-                )}
-              </div>
-            )}
+                    </span>
+                  </div>
+
+                  {isInstallable ? (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const ok = await install();
+                        if (ok) setShowModal(false);
+                      }}
+                      className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-md transition-colors"
+                    >
+                      <Smartphone className="w-4 h-4" />
+                      <span>{bn('এক ক্লিকে ইন্সটল করুন', 'Install App in 1 Click')}</span>
+                    </button>
+                  ) : (
+                    <ol className="list-decimal pl-4 space-y-1.5 text-xs text-slate-300 leading-relaxed">
+                      <li>
+                        {bn(
+                          'Android Chrome ব্রাউজারে উপরে ডানের ⋮ মেনুতে ট্যাপ করুন।',
+                          'Open this site in Android Chrome and tap the ⋮ menu.'
+                        )}
+                      </li>
+                      <li>
+                        {bn(
+                          '"Install app" (অথবা "Add to Home screen" → "Install") সিলেক্ট করুন।',
+                          'Tap "Install app" (or "Add to Home screen" → "Install").'
+                        )}
+                      </li>
+                    </ol>
+                  )}
+                </div>
+              )}
 
             <div className="rounded-xl bg-[#062317] border border-[#1e5c42]/70 p-4 space-y-2.5">
               <button
@@ -296,9 +321,10 @@ export const PWAInstallButton: React.FC = () => {
                 </p>
               </div>
             )}
-          </div>
-        </div>
-      )}
+            </div>
+          </div>,
+          document.body
+        )}
     </>
   );
 };
