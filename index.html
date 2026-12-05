@@ -56,6 +56,14 @@
   </head>
   <body class="bg-[#062317] text-slate-50 antialiased selection:bg-emerald-500/30">
     <div id="root"></div>
+    <script>
+      window.__DEFERRED_PWA_PROMPT__ = null;
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        window.__DEFERRED_PWA_PROMPT__ = e;
+        window.dispatchEvent(new Event('jobexam:pwa-prompt-ready'));
+      });
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

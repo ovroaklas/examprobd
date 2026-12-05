@@ -71,17 +71,20 @@ export function useApkDownload() {
   );
 
   const isServerApk = Boolean(serverApk?.available);
-  const hasApk = isServerApk || Boolean(externalApkUrl);
-  const downloadUrl = isServerApk ? '/api/download-apk' : externalApkUrl;
-  const sizeLabel = isServerApk
-    ? formatApkSizeMb(serverApk!.sizeBytes)
-    : (siteSettings.apkSizeLabel || '').trim();
+  const hasApk = Boolean(externalApkUrl) || isServerApk;
+  const usingServerApk = !externalApkUrl && isServerApk;
+  const downloadUrl = externalApkUrl || (isServerApk ? '/api/download-apk' : '');
+  const sizeLabel = externalApkUrl
+    ? (siteSettings.apkSizeLabel || '').trim()
+    : isServerApk
+      ? formatApkSizeMb(serverApk!.sizeBytes)
+      : '';
   const versionLabel = (siteSettings.apkVersion || '').trim();
 
   return {
     loading,
     hasApk,
-    isServerApk,
+    isServerApk: usingServerApk,
     serverApk,
     downloadUrl,
     sizeLabel,

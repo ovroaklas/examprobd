@@ -1,4 +1,5 @@
 import type { OptionKey, TextPreprocessingStats } from '../types';
+import { hasExternalPlatformReference, stripExternalPlatformText } from './platformSanitizer';
 
 export interface PreprocessPdfTextOptions {
   /** Split inline multi-option lines (e.g. `ক) ... খ) ... গ) ... ঘ) ...`) onto separate lines */
@@ -329,6 +330,9 @@ export function preprocessPdfTextForAi(
 
     // Replace tabs inside line with 2 spaces before inline option splitting so column gaps stay distinct
     let line = origLine.replace(/\t+/g, '  ').trim();
+    if (line && hasExternalPlatformReference(line)) {
+      line = stripExternalPlatformText(line);
+    }
     if (!line) {
       normalizedLines.push({ text: '', hadDeepIndent: false });
       continue;

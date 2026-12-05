@@ -23,10 +23,20 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { AdminEmailRecord, Exam, ExamAttempt, ExamSegment, Question, SiteSettings } from '../types';
+import {
+  isExamDirtyWithExternalRef,
+  isQuestionDirtyWithExternalRef,
+  sanitizeExamRecord,
+  sanitizeQuestionRecord,
+  stripExternalPlatformText,
+} from '../utils/platformSanitizer';
 
 export const AUTHORIZED_ADMIN_EMAIL = 'aklashossain1@gmail.com';
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+const FIRESTORE_DB_ID =
+  (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
+  'ai-studio-5b7f95ec-cf52-4329-8f45-445ac7c235e5';
 
 function createFirestoreInstance() {
   if (typeof window !== 'undefined') {
@@ -39,21 +49,21 @@ function createFirestoreInstance() {
             tabManager: persistentMultipleTabManager(),
           }),
         },
-        firebaseConfig.firestoreDatabaseId
+        FIRESTORE_DB_ID
       );
     } catch {
       try {
         return initializeFirestore(
           app,
           { experimentalForceLongPolling: true },
-          firebaseConfig.firestoreDatabaseId
+          FIRESTORE_DB_ID
         );
       } catch {
-        return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+        return getFirestore(app, FIRESTORE_DB_ID);
       }
     }
   }
-  return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  return getFirestore(app, FIRESTORE_DB_ID);
 }
 
 export const db = createFirestoreInstance();
@@ -210,36 +220,37 @@ export function toFirestoreQuestionPayload(
   existingCreatedAt: unknown,
   isUpdate: boolean
 ) {
-  const optA = truncStr(q.options?.A || '-', 600) || '-';
-  const optB = truncStr(q.options?.B || '-', 600);
-  const optC = truncStr(q.options?.C || '-', 600);
-  const optD = truncStr(q.options?.D || '-', 600);
-  const ans = ['A', 'B', 'C', 'D'].includes(q.correctAnswer) ? q.correctAnswer : 'A';
-  const pubStatus = q.publicationStatus === 'draft' ? 'draft' : 'published';
+  const cleanQ = sanitizeQuestionRecord(q);
+  const optA = truncStr(cleanQ.options?.A || '-', 600) || '-';
+  const optB = truncStr(cleanQ.options?.B || '-', 600);
+  const optC = truncStr(cleanQ.options?.C || '-', 600);
+  const optD = truncStr(cleanQ.options?.D || '-', 600);
+  const ans = ['A', 'B', 'C', 'D'].includes(cleanQ.correctAnswer) ? cleanQ.correctAnswer : 'A';
+  const pubStatus = cleanQ.publicationStatus === 'draft' ? 'draft' : 'published';
 
   const payload: Record<string, unknown> = {
-    id: sanitizeDocId(q.id, 'q'),
-    segmentId: sanitizeDocId(q.segmentId || 'seg-other', 'seg'),
-    question: truncStr(q.question, 2000) || '-',
+    id: sanitizeDocId(cleanQ.id, 'q'),
+    segmentId: sanitizeDocId(cleanQ.segmentId || 'seg-other', 'seg'),
+    question: truncStr(cleanQ.question, 2000) || '-',
     optA,
     optB,
     optC,
     optD,
     correctAnswer: ans,
-    explanation: truncStr(q.explanation || '', 2000),
-    hideExplanation: Boolean(q.hideExplanation),
-    marksDistribution: truncStr(q.marksDistribution || '', 300),
-    sourceName: truncStr(q.sourceName || '', 300),
-    sourceUrl: truncStr(q.sourceUrl || '', 600),
+    explanation: truncStr(cleanQ.explanation || '', 2000),
+    hideExplanation: Boolean(cleanQ.hideExplanation),
+    marksDistribution: truncStr(cleanQ.marksDistribution || '', 300),
+    sourceName: truncStr(cleanQ.sourceName || '', 300),
+    sourceUrl: truncStr(cleanQ.sourceUrl || '', 600),
     publicationStatus: pubStatus,
-    isPreviousYear: Boolean(q.isPreviousYear),
+    isPreviousYear: Boolean(cleanQ.isPreviousYear),
     authorUid: String(authorUid || auth.currentUser?.uid || '').slice(0, 128),
     createdAt: isUpdate && existingCreatedAt ? existingCreatedAt : serverTimestamp(),
   };
-  if (q.subject) payload.subject = truncStr(q.subject, 150);
-  if (q.topic) payload.topic = truncStr(q.topic, 150);
-  if (q.difficulty && ['easy', 'medium', 'hard'].includes(q.difficulty)) payload.difficulty = q.difficulty;
-  if (q.examYear) payload.examYear = truncStr(q.examYear, 16);
+  if (cleanQ.subject) payload.subject = truncStr(cleanQ.subject, 150);
+  if (cleanQ.topic) payload.topic = truncStr(cleanQ.topic, 150);
+  if (cleanQ.difficulty && ['easy', 'medium', 'hard'].includes(cleanQ.difficulty)) payload.difficulty = cleanQ.difficulty;
+  if (cleanQ.examYear) payload.examYear = truncStr(cleanQ.examYear, 16);
   if (isUpdate) {
     payload.updatedAt = serverTimestamp();
   }
@@ -252,39 +263,40 @@ export function toFirestoreExamPayload(
   existingCreatedAt: unknown,
   isUpdate: boolean
 ) {
-  const qIds = (Array.isArray(ex.questionIds) ? ex.questionIds : [])
+  const cleanEx = sanitizeExamRecord(ex);
+  const qIds = (Array.isArray(cleanEx.questionIds) ? cleanEx.questionIds : [])
     .map((qid) => sanitizeDocId(qid, 'q'))
     .filter(Boolean)
     .slice(0, 500);
   if (!qIds.length) qIds.push('q-bcs-1');
 
-  const tq = Math.max(1, Math.min(500, Number(ex.totalQuestions) || qIds.length));
-  const tm = Math.max(1, Math.min(1000, Number(ex.totalMarks) || tq));
-  const dur = Math.max(1, Math.min(600, Number(ex.durationMinutes) || 60));
-  const neg = Math.max(0, Math.min(10, Number(ex.negativeMarkPerWrong) || 0));
-  const pass = Math.max(0, Math.min(1000, Number(ex.passingMarks) || 1));
-  const maxAtt = Math.max(1, Math.min(100, Number(ex.maxAttempts) || 10));
-  const st = ['live', 'practice', 'upcoming', 'archived'].includes(ex.status) ? ex.status : 'live';
+  const tq = Math.max(1, Math.min(500, Number(cleanEx.totalQuestions) || qIds.length));
+  const tm = Math.max(1, Math.min(1000, Number(cleanEx.totalMarks) || tq));
+  const dur = Math.max(1, Math.min(600, Number(cleanEx.durationMinutes) || 60));
+  const neg = Math.max(0, Math.min(10, Number(cleanEx.negativeMarkPerWrong) || 0));
+  const pass = Math.max(0, Math.min(1000, Number(cleanEx.passingMarks) || 1));
+  const maxAtt = Math.max(1, Math.min(100, Number(cleanEx.maxAttempts) || 10));
+  const st = ['live', 'practice', 'upcoming', 'archived'].includes(cleanEx.status) ? cleanEx.status : 'live';
 
   const payload: Record<string, unknown> = {
-    id: sanitizeDocId(ex.id, 'exam'),
-    titleBn: truncStr(ex.titleBn || ex.titleEn || 'মডেল টেস্ট', 300) || 'মডেল টেস্ট',
-    titleEn: truncStr(ex.titleEn || ex.titleBn || 'Model Test', 300),
-    segmentId: sanitizeDocId(ex.segmentId || 'seg-other', 'seg'),
+    id: sanitizeDocId(cleanEx.id, 'exam'),
+    titleBn: truncStr(cleanEx.titleBn || cleanEx.titleEn || 'মডেল টেস্ট', 300) || 'মডেল টেস্ট',
+    titleEn: truncStr(cleanEx.titleEn || cleanEx.titleBn || 'Model Test', 300),
+    segmentId: sanitizeDocId(cleanEx.segmentId || 'seg-other', 'seg'),
     questionIds: qIds,
     totalQuestions: tq,
     totalMarks: tm,
-    marksDistribution: truncStr(ex.marksDistribution || String(tm), 300),
+    marksDistribution: truncStr(cleanEx.marksDistribution || String(tm), 300),
     durationMinutes: dur,
     negativeMarkPerWrong: neg,
     passingMarks: pass,
-    randomQuestionOrder: Boolean(ex.randomQuestionOrder),
-    randomOptionOrder: Boolean(ex.randomOptionOrder),
+    randomQuestionOrder: Boolean(cleanEx.randomQuestionOrder),
+    randomOptionOrder: Boolean(cleanEx.randomOptionOrder),
     maxAttempts: maxAtt,
     status: st,
-    featured: ex.featured !== false,
-    instructionsBn: truncStr(ex.instructionsBn || '', 1500),
-    instructionsEn: truncStr(ex.instructionsEn || '', 1500),
+    featured: cleanEx.featured !== false,
+    instructionsBn: truncStr(cleanEx.instructionsBn || '', 1500),
+    instructionsEn: truncStr(cleanEx.instructionsEn || '', 1500),
     authorUid: String(authorUid || auth.currentUser?.uid || '').slice(0, 128),
     createdAt: isUpdate && existingCreatedAt ? existingCreatedAt : serverTimestamp(),
   };
@@ -337,7 +349,7 @@ export function hydrateFirestoreQuestion(d: Record<string, unknown>): Question {
     D: String(d.optD || '-'),
   };
   const qText = String(d.question || '');
-  return {
+  const raw: Question = {
     id: String(d.id || ''),
     segmentId: String(d.segmentId || 'seg-other'),
     question: qText,
@@ -348,7 +360,6 @@ export function hydrateFirestoreQuestion(d: Record<string, unknown>): Question {
     marksDistribution: String(d.marksDistribution || ''),
     sourceName: String(d.sourceName || ''),
     sourceUrl: String(d.sourceUrl || ''),
-    googleSearchUrl: `https://www.google.com/search?q=${encodeURIComponent(`${qText} ${opts.A} ${opts.B}`.trim())}`,
     subject: d.subject ? String(d.subject) : undefined,
     topic: d.topic ? String(d.topic) : undefined,
     difficulty: d.difficulty as Question['difficulty'],
@@ -360,11 +371,20 @@ export function hydrateFirestoreQuestion(d: Record<string, unknown>): Question {
     _fbAuthorUid: String(d.authorUid || ''),
     _fbCreatedAt: d.createdAt || null,
   };
+  const dirty = isQuestionDirtyWithExternalRef(raw);
+  const clean = sanitizeQuestionRecord(raw);
+  const cleanQText = clean.question;
+  const cleanOpts = clean.options;
+  return {
+    ...clean,
+    googleSearchUrl: `https://www.google.com/search?q=${encodeURIComponent(`${cleanQText} ${cleanOpts.A} ${cleanOpts.B}`.trim())}`,
+    _hasDirtyExternalRef: dirty,
+  };
 }
 
 export function hydrateFirestoreExam(d: Record<string, unknown>): Exam {
   const qIds = Array.isArray(d.questionIds) ? (d.questionIds as string[]) : [];
-  return {
+  const raw: Exam = {
     id: String(d.id || ''),
     titleBn: String(d.titleBn || d.titleEn || ''),
     titleEn: String(d.titleEn || d.titleBn || ''),
@@ -386,6 +406,11 @@ export function hydrateFirestoreExam(d: Record<string, unknown>): Exam {
     fromFirestore: true,
     _fbAuthorUid: String(d.authorUid || ''),
     _fbCreatedAt: d.createdAt || null,
+  };
+  const dirty = isExamDirtyWithExternalRef(raw);
+  return {
+    ...sanitizeExamRecord(raw),
+    _hasDirtyExternalRef: dirty,
   };
 }
 
@@ -567,14 +592,14 @@ export async function seedDefaultsToFirestore(
 export async function saveSiteSettingsToFirestore(settings: SiteSettings) {
   const path = 'settings/site';
   const payload = {
-    siteName: truncStr(settings.siteName || 'JOB EXAM PRO', 120) || 'JOB EXAM PRO',
-    taglineBn: truncStr(settings.taglineBn || '', 300),
-    taglineEn: truncStr(settings.taglineEn || '', 300),
+    siteName: truncStr(stripExternalPlatformText(settings.siteName) || 'JOB EXAM PRO', 120) || 'JOB EXAM PRO',
+    taglineBn: truncStr(stripExternalPlatformText(settings.taglineBn || ''), 300),
+    taglineEn: truncStr(stripExternalPlatformText(settings.taglineEn || ''), 300),
     contactEmail: truncStr(settings.contactEmail || '', 200),
-    aboutBn: truncStr(settings.aboutBn || '', 2000),
-    aboutEn: truncStr(settings.aboutEn || '', 2000),
-    helpBn: truncStr(settings.helpBn || '', 2000),
-    helpEn: truncStr(settings.helpEn || '', 2000),
+    aboutBn: truncStr(stripExternalPlatformText(settings.aboutBn || ''), 2000),
+    aboutEn: truncStr(stripExternalPlatformText(settings.aboutEn || ''), 2000),
+    helpBn: truncStr(stripExternalPlatformText(settings.helpBn || ''), 2000),
+    helpEn: truncStr(stripExternalPlatformText(settings.helpEn || ''), 2000),
     defaultLanguage: settings.defaultLanguage === 'en' ? 'en' : 'bn',
     apkDownloadUrl: truncStr(settings.apkDownloadUrl || '', 1000),
     apkVersion: truncStr(settings.apkVersion || '', 40),

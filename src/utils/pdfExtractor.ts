@@ -16,6 +16,7 @@ import type {
   TextPreprocessingStats,
 } from '../types';
 import { preprocessPdfTextForAi, stripLeadingQuestionNumber } from './textPreprocessor';
+import { sanitizeTitleOrSource, stripExternalPlatformText } from './platformSanitizer';
 
 export { preprocessPdfTextForAi, stripLeadingQuestionNumber };
 
@@ -128,7 +129,7 @@ export function detectSegmentFromText(text: string): string {
 function detectExamTitleFromText(rawText: string, fallbackName: string): string {
   const lines = String(rawText || '')
     .split(/\r?\n/)
-    .map((l) => l.trim())
+    .map((l) => stripExternalPlatformText(l.trim()))
     .filter(Boolean);
   for (let i = 0; i < Math.min(8, lines.length); i++) {
     const line = lines[i];
@@ -142,7 +143,8 @@ function detectExamTitleFromText(rawText: string, fallbackName: string): string 
       return line;
     }
   }
-  if (fallbackName && fallbackName.trim()) return fallbackName.trim();
+  const cleanFallback = sanitizeTitleOrSource(fallbackName, '');
+  if (cleanFallback) return cleanFallback;
   return 'চাকরি পরীক্ষার প্রশ্নপত্র';
 }
 
@@ -2047,22 +2049,26 @@ export function parseMcqsLocallyWithDiagnostics(
       }
 
       const needsVerify = !(['A', 'B', 'C', 'D'].includes(explicitAns) || resolvedTextAns || fromTable);
-      const rawQClean = normalizeUnicodeBengali(qQuestion).replace(/[ \t]{2,}/g, ' ').trim();
+      const rawQClean = stripExternalPlatformText(normalizeUnicodeBengali(qQuestion).replace(/[ \t]{2,}/g, ' ').trim());
       const qClean = stripLeadingQuestionNumber(rawQClean) || rawQClean;
       const optsClean = {
-        A: normalizeUnicodeBengali(options.A).replace(/[ \t]{2,}/g, ' ').trim() || '-',
-        B: normalizeUnicodeBengali(options.B).replace(/[ \t]{2,}/g, ' ').trim() || '-',
-        C: normalizeUnicodeBengali(options.C).replace(/[ \t]{2,}/g, ' ').trim() || '-',
-        D: normalizeUnicodeBengali(options.D).replace(/[ \t]{2,}/g, ' ').trim() || '-',
+        A: stripExternalPlatformText(normalizeUnicodeBengali(options.A).replace(/[ \t]{2,}/g, ' ').trim()) || '-',
+        B: stripExternalPlatformText(normalizeUnicodeBengali(options.B).replace(/[ \t]{2,}/g, ' ').trim()) || '-',
+        C: stripExternalPlatformText(normalizeUnicodeBengali(options.C).replace(/[ \t]{2,}/g, ' ').trim()) || '-',
+        D: stripExternalPlatformText(normalizeUnicodeBengali(options.D).replace(/[ \t]{2,}/g, ' ').trim()) || '-',
       };
-      const expClean = normalizeUnicodeBengali(explanationFromPdf)
-        .split('\n')
-        .map((el) => el.replace(/[ \t]{2,}/g, ' ').trim())
-        .filter(Boolean)
-        .join('\n')
-        .trim();
+      const expClean = stripExternalPlatformText(
+        normalizeUnicodeBengali(explanationFromPdf)
+          .split('\n')
+          .map((el) => el.replace(/[ \t]{2,}/g, ' ').trim())
+          .filter(Boolean)
+          .join('\n')
+          .trim(),
+        { stripExternalImgTokens: true }
+      );
+      const safeExamTitle = sanitizeTitleOrSource(cleanExamTitle, 'চাকরি পরীক্ষার প্রশ্নপত্র') || 'চাকরি পরীক্ষার প্রশ্নপত্র';
       const autoExp = normalizeUnicodeBengali(
-        expClean || buildAutoExplanation({ question: qClean, options: optsClean, correctAnswer: finalAns }, cleanExamTitle)
+        expClean || buildAutoExplanation({ question: qClean, options: optsClean, correctAnswer: finalAns }, safeExamTitle)
       );
 
       const mappedIdx = parsed.length;
@@ -2075,7 +2081,7 @@ export function parseMcqsLocallyWithDiagnostics(
         explanation: expClean,
         autoExplanation: autoExp,
         showExp: Boolean(expClean),
-        sourceName: cleanExamTitle,
+        sourceName: safeExamTitle,
         googleSearchUrl: makeGoogleVerifyUrl(qClean, optsClean),
         sourceUrl: makeGoogleVerifyUrl(qClean, optsClean),
         needsVerify,
@@ -2110,31 +2116,37 @@ export function parseMcqsLocallyWithDiagnostics(
       const numOptPrefixRe = /^[(\[]?[1-4১-৪][.)\]\u0964]\s*/;
       const allNumberedOpts = rawOptArr.length === 4 && rawOptArr.every((o) => numOptPrefixRe.test(o));
       const stemExtra = cleanLines.length > 5 && !allNumberedOpts ? [] : cleanLines.slice(1, cleanLines.length - 4);
-      const fullQClean = stemExtra.length
-        ? `${qClean}\n${normalizeUnicodeBengali(stemExtra.join('\n')).replace(/[ \t]{2,}/g, ' ').trim()}`
-        : qClean;
+      const fullQClean = stripExternalPlatformText(
+        stemExtra.length
+          ? `${qClean}\n${normalizeUnicodeBengali(stemExtra.join('\n')).replace(/[ \t]{2,}/g, ' ').trim()}`
+          : qClean
+      ) || qClean;
       const optArr = (cleanLines.length >= 5 && !allNumberedOpts ? cleanLines.slice(1, 5) : rawOptArr).map((o) =>
         allNumberedOpts ? o.replace(numOptPrefixRe, '').trim() : o
       );
       const optsClean = {
-        A: normalizeUnicodeBengali(optArr[0] || '-').replace(/[ \t]{2,}/g, ' ').trim() || '-',
-        B: normalizeUnicodeBengali(optArr[1] || '-').replace(/[ \t]{2,}/g, ' ').trim() || '-',
-        C: normalizeUnicodeBengali(optArr[2] || '-').replace(/[ \t]{2,}/g, ' ').trim() || '-',
-        D: normalizeUnicodeBengali(optArr[3] || '-').replace(/[ \t]{2,}/g, ' ').trim() || '-',
+        A: stripExternalPlatformText(normalizeUnicodeBengali(optArr[0] || '-').replace(/[ \t]{2,}/g, ' ').trim()) || '-',
+        B: stripExternalPlatformText(normalizeUnicodeBengali(optArr[1] || '-').replace(/[ \t]{2,}/g, ' ').trim()) || '-',
+        C: stripExternalPlatformText(normalizeUnicodeBengali(optArr[2] || '-').replace(/[ \t]{2,}/g, ' ').trim()) || '-',
+        D: stripExternalPlatformText(normalizeUnicodeBengali(optArr[3] || '-').replace(/[ \t]{2,}/g, ' ').trim()) || '-',
       };
       const numericMap: Record<string, OptionKey> = { '1': 'A', '১': 'A', '2': 'B', '২': 'B', '3': 'C', '৩': 'C', '4': 'D', '৪': 'D' };
       const mappedExplicit =
         (['A', 'B', 'C', 'D'].includes(explicitAns) ? (explicitAns as OptionKey) : '') ||
         (allNumberedOpts && numericMap[explicitAns.trim()] ? numericMap[explicitAns.trim()] : '');
       const finalAns: OptionKey = mappedExplicit || answerKeyMap[blk.num] || 'A';
-      const expClean = normalizeUnicodeBengali(explanationFromPdf)
-        .split('\n')
-        .map((el) => el.replace(/[ \t]{2,}/g, ' ').trim())
-        .filter(Boolean)
-        .join('\n')
-        .trim();
+      const expClean = stripExternalPlatformText(
+        normalizeUnicodeBengali(explanationFromPdf)
+          .split('\n')
+          .map((el) => el.replace(/[ \t]{2,}/g, ' ').trim())
+          .filter(Boolean)
+          .join('\n')
+          .trim(),
+        { stripExternalImgTokens: true }
+      );
+      const safeExamTitle = sanitizeTitleOrSource(cleanExamTitle, 'চাকরি পরীক্ষার প্রশ্নপত্র') || 'চাকরি পরীক্ষার প্রশ্নপত্র';
       const autoExp = normalizeUnicodeBengali(
-        expClean || buildAutoExplanation({ question: fullQClean, options: optsClean, correctAnswer: finalAns }, cleanExamTitle)
+        expClean || buildAutoExplanation({ question: fullQClean, options: optsClean, correctAnswer: finalAns }, safeExamTitle)
       );
 
       const mappedIdx = parsed.length;
@@ -2148,7 +2160,7 @@ export function parseMcqsLocallyWithDiagnostics(
         explanation: expClean,
         autoExplanation: autoExp,
         showExp: Boolean(expClean),
-        sourceName: cleanExamTitle,
+        sourceName: safeExamTitle,
         googleSearchUrl: makeGoogleVerifyUrl(fullQClean, optsClean),
         sourceUrl: makeGoogleVerifyUrl(fullQClean, optsClean),
         needsVerify,
@@ -2404,7 +2416,8 @@ export function groupDraftsIntoBulkPapers(
       .trim();
 
   cleanDrafts.forEach((d) => {
-    const t = normalizeUnicodeBengali(String(d.sourceName || fallbackName || 'প্রশ্নপত্র')).trim() || 'প্রশ্নপত্র';
+    const rawT = normalizeUnicodeBengali(String(d.sourceName || fallbackName || 'প্রশ্নপত্র')).trim();
+    const t = sanitizeTitleOrSource(rawT, sanitizeTitleOrSource(fallbackName, 'প্রশ্নপত্র') || 'প্রশ্নপত্র');
     const k = normKey(t);
     const prev = groups[groups.length - 1];
     if (!prev || (k && normKey(prev.title) !== k)) {
@@ -2913,21 +2926,25 @@ function mapAiQuestionsToDrafts(
   cleanExamTitle: string,
   offset: number
 ): DraftQuestion[] {
+  const safeExamTitle = sanitizeTitleOrSource(cleanExamTitle, 'চাকরি পরীক্ষার প্রশ্নপত্র') || 'চাকরি পরীক্ষার প্রশ্নপত্র';
   return rawQuestions
     .filter((q) => q?.question && String(q.question).trim().length >= 2)
     .map((q, idx) => {
-      const rawQText = normalizeUnicodeBengali(String(q.question || '')).trim();
+      const rawQText = stripExternalPlatformText(normalizeUnicodeBengali(String(q.question || '')).trim());
       const qText = stripLeadingQuestionNumber(rawQText) || rawQText;
-      const qPaperTitle = normalizeUnicodeBengali(String(q.paperTitle || '')).trim() || cleanExamTitle;
+      const rawPaperTitle = normalizeUnicodeBengali(String(q.paperTitle || '')).trim();
+      const qPaperTitle = rawPaperTitle ? sanitizeTitleOrSource(rawPaperTitle, safeExamTitle) : safeExamTitle;
       const options = {
-        A: normalizeUnicodeBengali(String(q.A || '-')).trim() || '-',
-        B: normalizeUnicodeBengali(String(q.B || '-')).trim() || '-',
-        C: normalizeUnicodeBengali(String(q.C || '-')).trim() || '-',
-        D: normalizeUnicodeBengali(String(q.D || '-')).trim() || '-',
+        A: stripExternalPlatformText(normalizeUnicodeBengali(String(q.A || '-')).trim()) || '-',
+        B: stripExternalPlatformText(normalizeUnicodeBengali(String(q.B || '-')).trim()) || '-',
+        C: stripExternalPlatformText(normalizeUnicodeBengali(String(q.C || '-')).trim()) || '-',
+        D: stripExternalPlatformText(normalizeUnicodeBengali(String(q.D || '-')).trim()) || '-',
       };
       const rawAns = String(q.correctAnswer || 'A').trim().toUpperCase();
       const correctAnswer: OptionKey = (['A', 'B', 'C', 'D'].includes(rawAns) ? rawAns : 'A') as OptionKey;
-      const exp = normalizeUnicodeBengali(String(q.explanation || '')).trim();
+      const exp = stripExternalPlatformText(normalizeUnicodeBengali(String(q.explanation || '')).trim(), {
+        stripExternalImgTokens: true,
+      });
       const autoExp = exp || buildAutoExplanation({ question: qText, options, correctAnswer }, qPaperTitle);
       return {
         id: `q-ai-${Date.now()}-${offset + idx}-${Math.floor(Math.random() * 1000)}`,

@@ -87,6 +87,7 @@ export interface Question {
   fromFirestore?: boolean;
   _fbAuthorUid?: string;
   _fbCreatedAt?: unknown;
+  _hasDirtyExternalRef?: boolean;
 }
 
 export interface Exam {
@@ -114,6 +115,7 @@ export interface Exam {
   fromFirestore?: boolean;
   _fbAuthorUid?: string;
   _fbCreatedAt?: unknown;
+  _hasDirtyExternalRef?: boolean;
 }
 
 export interface ExamAttempt {

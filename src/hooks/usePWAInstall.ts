@@ -6,7 +6,12 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 export function usePWAInstall() {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(() => {
+    if (typeof window !== 'undefined' && window.__DEFERRED_PWA_PROMPT__) {
+      return window.__DEFERRED_PWA_PROMPT__ as BeforeInstallPromptEvent;
+    }
+    return null;
+  });
   const [isInstalled, setIsInstalled] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
   const [isAndroid, setIsAndroid] = useState(false);
@@ -25,31 +30,51 @@ export function usePWAInstall() {
     setIsIOS(/iphone|ipad|ipod/.test(ua));
     setIsAndroid(/android/.test(ua));
 
+    if (window.__DEFERRED_PWA_PROMPT__) {
+      setDeferredPrompt(window.__DEFERRED_PWA_PROMPT__ as BeforeInstallPromptEvent);
+    }
+
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
+      window.__DEFERRED_PWA_PROMPT__ = e;
       setDeferredPrompt(e as BeforeInstallPromptEvent);
+    };
+
+    const handlePromptReady = () => {
+      if (window.__DEFERRED_PWA_PROMPT__) {
+        setDeferredPrompt(window.__DEFERRED_PWA_PROMPT__ as BeforeInstallPromptEvent);
+      }
     };
 
     const handleAppInstalled = () => {
       setIsInstalled(true);
+      window.__DEFERRED_PWA_PROMPT__ = null;
       setDeferredPrompt(null);
     };
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.addEventListener('jobexam:pwa-prompt-ready', handlePromptReady);
     window.addEventListener('appinstalled', handleAppInstalled);
 
     return () => {
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+      window.removeEventListener('jobexam:pwa-prompt-ready', handlePromptReady);
       window.removeEventListener('appinstalled', handleAppInstalled);
     };
   }, []);
 
   const install = async () => {
-    if (!deferredPrompt) return false;
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
+    const promptEvent =
+      deferredPrompt ||
+      (typeof window !== 'undefined'
+        ? (window.__DEFERRED_PWA_PROMPT__ as BeforeInstallPromptEvent | null)
+        : null);
+    if (!promptEvent) return false;
+    await promptEvent.prompt();
+    const { outcome } = await promptEvent.userChoice;
     if (outcome === 'accepted') {
       setIsInstalled(true);
+      window.__DEFERRED_PWA_PROMPT__ = null;
       setDeferredPrompt(null);
       return true;
     }

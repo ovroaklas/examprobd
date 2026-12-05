@@ -42,6 +42,7 @@ import {
 } from '../lib/firebase';
 import { sortExamsBySerial } from '../data/modelTestBuilder';
 import { DEFAULT_SITE_SETTINGS, SEED_EXAMS, SEED_QUESTIONS, SEED_SEGMENTS } from '../data/seedData';
+import { stripExternalPlatformText } from '../utils/platformSanitizer';
 import type {
   AdminEmailRecord,
   AppRoute,
@@ -172,6 +173,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const historyRef = useRef<Array<{ route: AppRoute; segId: string }>>([]);
   const backHandlersRef = useRef<Array<{ id: string; handler: () => boolean | void }>>([]);
   const guardPushedRef = useRef<boolean>(false);
+  const cleanedCloudDocIdsRef = useRef<Set<string>>(new Set());
 
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
@@ -469,6 +471,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               setSiteSettings({
                 ...DEFAULT_SITE_SETTINGS,
                 ...d,
+                siteName: stripExternalPlatformText(d.siteName) || DEFAULT_SITE_SETTINGS.siteName,
+                taglineBn: d.taglineBn !== undefined ? stripExternalPlatformText(d.taglineBn) : DEFAULT_SITE_SETTINGS.taglineBn,
+                taglineEn: d.taglineEn !== undefined ? stripExternalPlatformText(d.taglineEn) : DEFAULT_SITE_SETTINGS.taglineEn,
+                aboutBn: d.aboutBn !== undefined ? stripExternalPlatformText(d.aboutBn) : DEFAULT_SITE_SETTINGS.aboutBn,
+                aboutEn: d.aboutEn !== undefined ? stripExternalPlatformText(d.aboutEn) : DEFAULT_SITE_SETTINGS.aboutEn,
+                helpBn: d.helpBn !== undefined ? stripExternalPlatformText(d.helpBn) : DEFAULT_SITE_SETTINGS.helpBn,
+                helpEn: d.helpEn !== undefined ? stripExternalPlatformText(d.helpEn) : DEFAULT_SITE_SETTINGS.helpEn,
               });
             }
           },
@@ -485,6 +494,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       unsubs.forEach((fn) => fn());
     };
   }, [authReady, isAdmin]);
+
+  // One-time automatic Firestore scrub when an authorized admin is signed in
+  useEffect(() => {
+    if (!authReady || !isAdmin || !user) return;
+    const ops: BatchOp[] = [];
+
+    for (const q of cloudQuestions) {
+      const key = `q:${q.id}`;
+      if (q._hasDirtyExternalRef && q._fbAuthorUid && q._fbCreatedAt && !cleanedCloudDocIdsRef.current.has(key)) {
+        cleanedCloudDocIdsRef.current.add(key);
+        ops.push({
+          type: 'update',
+          path: `questions/${sanitizeDocId(q.id, 'q')}`,
+          data: toFirestoreQuestionPayload(q, q._fbAuthorUid, q._fbCreatedAt, true),
+        });
+      }
+    }
+
+    for (const ex of cloudExams) {
+      const key = `ex:${ex.id}`;
+      if (ex._hasDirtyExternalRef && ex._fbAuthorUid && ex._fbCreatedAt && !cleanedCloudDocIdsRef.current.has(key)) {
+        cleanedCloudDocIdsRef.current.add(key);
+        ops.push({
+          type: 'update',
+          path: `exams/${sanitizeDocId(ex.id, 'exam')}`,
+          data: toFirestoreExamPayload(ex, ex._fbAuthorUid, ex._fbCreatedAt, true),
+        });
+      }
+    }
+
+    if (ops.length > 0) {
+      commitBatchOps(ops).catch((err) => {
+        console.warn('Auto platform-reference cleanup warning:', err);
+      });
+    }
+  }, [authReady, isAdmin, user, cloudQuestions, cloudExams]);
 
   // Authenticated user's private attempts listener
   useEffect(() => {

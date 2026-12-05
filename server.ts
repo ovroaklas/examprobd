@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { preprocessPdfTextForAi, stripLeadingQuestionNumber } from './src/utils/textPreprocessor.ts';
+import { sanitizeTitleOrSource, stripExternalPlatformText } from './src/utils/platformSanitizer.ts';
 
 dotenv.config();
 
@@ -25,7 +26,9 @@ function getFirebaseAppletConfig(): { projectId: string; firestoreDatabaseId: st
     const parsed = JSON.parse(raw) as { projectId?: string; firestoreDatabaseId?: string };
     cachedFirebaseConfig = {
       projectId: String(parsed.projectId || '').trim(),
-      firestoreDatabaseId: String(parsed.firestoreDatabaseId || '(default)').trim() || '(default)',
+      firestoreDatabaseId:
+        String(parsed.firestoreDatabaseId || 'ai-studio-5b7f95ec-cf52-4329-8f45-445ac7c235e5').trim() ||
+        'ai-studio-5b7f95ec-cf52-4329-8f45-445ac7c235e5',
     };
   } catch {
     cachedFirebaseConfig = { projectId: '', firestoreDatabaseId: '(default)' };
@@ -702,7 +705,8 @@ Rules:
 3. Map Bengali options ক/খ/গ/ঘ or English A/B/C/D (or a/b/c/d) or 1/2/3/4 into fields A, B, C, D verbatim (strip only the leading bullet like "ক)" or "A.").
 4. Determine correctAnswer as strictly one of "A", "B", "C", or "D" (from answer key/tables/markers/ticks if present, or your expert knowledge).
 5. If an explanation/solution/note (e.g. ব্যাখ্যা, সমাধান, বিস্তারিত, Explanation, Solution, Sol, Details, Hint, Note) is present for a question, copy it WORD-FOR-WORD VERBATIM into "explanation". Otherwise provide a brief, accurate 1 sentence explanation.
-6. Also detect examName (fallback: "${previousPaperTitle || examNameHint || 'চাকরি পরীক্ষার প্রশ্নপত্র'}"), durationMinutes (number, default 60), and negativeMark (number, default 0.25).${bulkRule}`;
+6. NEVER include third-party coaching/website watermarks, page footers, copyright notices (e.g. "All Rights Reserved", "MODHUDA MCQ", "মধু'দাএমিসিকউ", "Uttoron", "Satt Academy", "Biddabari", website URLs) in "examName", "paperTitle", "question", options, or "explanation". Skip watermark lines completely (if an option is replaced by a copyright notice in a PDF, leave it as "-").
+7. Also detect examName (fallback: "${previousPaperTitle || examNameHint || 'চাকরি পরীক্ষার প্রশ্নপত্র'}"), durationMinutes (number, default 60), and negativeMark (number, default 0.25).${bulkRule}`;
 
       const parts: Array<{ inlineData?: { mimeType: string; data: string }; text?: string }> = [];
       if (imagesInput.length > 0) {
@@ -774,20 +778,21 @@ Rules:
       const rawQuestionsList = Array.isArray(parsed?.questions)
         ? (parsed.questions as Array<Record<string, unknown>>)
         : [];
-      const fallbackPaperTitle =
-        String(parsed?.examName || previousPaperTitle || examNameHint || 'চাকরি পরীক্ষার প্রশ্নপত্র').trim();
+      const rawFallbackTitle = String(parsed?.examName || previousPaperTitle || examNameHint || 'চাকরি পরীক্ষার প্রশ্নপত্র').trim();
+      const fallbackPaperTitle = sanitizeTitleOrSource(rawFallbackTitle, 'চাকরি পরীক্ষার প্রশ্নপত্র') || 'চাকরি পরীক্ষার প্রশ্নপত্র';
       const cleanedQuestionsList = rawQuestionsList.map((q) => {
-        const cleanStem = stripLeadingQuestionNumber(String(q.question || '').trim());
-        const qPaperTitle = String(q.paperTitle || '').trim() || fallbackPaperTitle;
+        const cleanStem = stripExternalPlatformText(stripLeadingQuestionNumber(String(q.question || '').trim()));
+        const rawPaper = String(q.paperTitle || '').trim();
+        const qPaperTitle = rawPaper ? sanitizeTitleOrSource(rawPaper, fallbackPaperTitle) : fallbackPaperTitle;
         return {
           paperTitle: qPaperTitle,
           question: cleanStem,
-          A: String(q.A || '-').trim(),
-          B: String(q.B || '-').trim(),
-          C: String(q.C || '-').trim(),
-          D: String(q.D || '-').trim(),
+          A: stripExternalPlatformText(String(q.A || '-').trim()) || '-',
+          B: stripExternalPlatformText(String(q.B || '-').trim()) || '-',
+          C: stripExternalPlatformText(String(q.C || '-').trim()) || '-',
+          D: stripExternalPlatformText(String(q.D || '-').trim()) || '-',
           correctAnswer: String(q.correctAnswer || 'A').trim(),
-          explanation: String(q.explanation || '').trim(),
+          explanation: stripExternalPlatformText(String(q.explanation || '').trim(), { stripExternalImgTokens: true }),
         };
       });
 
