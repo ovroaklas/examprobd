@@ -62,17 +62,53 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          maximumFileSizeToCacheInBytes: 25 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           navigateFallbackDenylist: [/^\/\.well-known\//, /^\/api\//, /^\/ads\//, /^\/version\.json/],
-          globIgnores: ['**/*.apk', '**/version.json'],
+          globIgnores: [
+            '**/*.apk',
+            '**/version.json',
+            '**/assets/seedRegularBanks*.js',
+            '**/assets/seedPreviousBanks*.js',
+            '**/assets/pdf.worker*',
+            '**/assets/AdminPanelView*.js',
+          ],
           runtimeCaching: [
             {
               urlPattern: /\/(?:api\/app-version|version\.json)(?:\?.*)?$/i,
               handler: 'NetworkOnly',
+            },
+            {
+              urlPattern: /\/assets\/seed(?:Regular|Previous)Banks.*\.(?:js|mjs)$/i,
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'seed-bank-chunks-cache',
+                networkTimeoutSeconds: 4,
+                expiration: {
+                  maxEntries: 16,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /\/assets\/.*\.(?:js|mjs|wasm)$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'lazy-app-chunks-cache',
+                expiration: {
+                  maxEntries: 60,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
             },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -105,7 +141,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: false,
           type: 'module',
         },
       }),

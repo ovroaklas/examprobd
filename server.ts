@@ -892,7 +892,7 @@ Rules:
         },
       })
     );
-    app.get('/{*splat}', (_req, res) => {
+    app.get('*', (_req, res) => {
       setNoStoreHeaders(res);
       res.sendFile(path.join(distPath, 'index.html'));
     });

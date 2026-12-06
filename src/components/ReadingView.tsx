@@ -131,6 +131,7 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
     markStudied,
     goBack,
     registerBackHandler,
+    ensureSeedScope,
   } = useApp();
 
   const [search, setSearch] = useState('');
@@ -164,6 +165,7 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
 
   useEffect(() => {
     if (prevOnly) {
+      void ensureSeedScope('previous', { fastMode: true });
       const nextCat = readingSegFilter !== 'all' ? readingSegFilter : null;
       prevCategoryIdRef.current = nextCat;
       prevPaperFilterRef.current = null;
@@ -173,7 +175,7 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
       setSearch('');
       setBookmarkedOnly(false);
     }
-  }, [prevOnly, modeType, readingSegFilter]);
+  }, [prevOnly, modeType, readingSegFilter, ensureSeedScope]);
 
   useEffect(() => {
     if (!prevOnly || prevCategoryId === null) return;

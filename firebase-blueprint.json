@@ -380,6 +380,10 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "examStatus": {
+          "type": "string",
+          "enum": ["live", "practice", "upcoming", "archived"]
+        },
         "studentName": {
           "type": "string",
           "minLength": 1,
@@ -434,7 +438,7 @@
     },
     "LeaderboardEntry": {
       "title": "LeaderboardEntry",
-      "description": "Publicly visible score entry on the Global Leaderboard.",
+      "description": "Publicly visible score entry on the Global Leaderboard (Live Exams only).",
       "type": "object",
       "properties": {
         "id": {
@@ -469,6 +473,10 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "examStatus": {
+          "type": "string",
+          "enum": ["live"]
         },
         "totalQuestions": {
           "type": "number"
@@ -506,6 +514,7 @@
         "examId",
         "examTitle",
         "segmentId",
+        "examStatus",
         "totalQuestions",
         "correctCount",
         "wrongCount",
@@ -595,7 +604,7 @@
     },
     "/leaderboards/{entryId}": {
       "schema": { "$ref": "#/entities/LeaderboardEntry" },
-      "description": "Public leaderboard scores created by verified users and moderated by admin."
+      "description": "Public leaderboard scores strictly for Live Exams created by verified users and moderated by admin."
     },
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/SiteSettings" },

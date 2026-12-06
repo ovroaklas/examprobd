@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   collection,
@@ -24,6 +24,7 @@ import {
   hydrateFirestoreAttempt,
   hydrateFirestoreExam,
   hydrateFirestoreQuestion,
+  isAttemptFromLiveExam,
   isFirebaseAdminUser,
   isValidAdminEmailFormat,
   normalizeAdminEmail,
@@ -41,8 +42,16 @@ import {
   type BatchOp,
 } from '../lib/firebase';
 import { sortExamsBySerial } from '../data/modelTestBuilder';
-import { DEFAULT_SITE_SETTINGS, SEED_EXAMS, SEED_QUESTIONS, SEED_SEGMENTS } from '../data/seedData';
+import {
+  DEFAULT_SITE_SETTINGS,
+  loadPreviousSeedData,
+  loadRegularSeedData,
+  SEED_CORE_QUESTIONS,
+  SEED_HOME_SUMMARY,
+  SEED_SEGMENTS,
+} from '../data/seedData';
 import { stripExternalPlatformText } from '../utils/platformSanitizer';
+import { writeOfflineBankCache } from '../utils/offlineBankCache';
 import type {
   AdminEmailRecord,
   AppRoute,
@@ -129,11 +138,13 @@ interface AppContextValue {
   leaderboard: ExamAttempt[];
   profile: UserProfile;
   pendingLeaderboardAttempt: ExamAttempt | null;
+  pendingProfileAttempt: ExamAttempt | null;
   updateProfile: (name: string, targetSegmentId: string) => Promise<void>;
   toggleBookmark: (qId: string) => Promise<void>;
   markStudied: (qId: string) => Promise<void>;
   recordExamAttempt: (attempt: ExamAttempt) => Promise<void>;
   publishPendingAttempt: () => Promise<void>;
+  savePendingProfileAttempt: () => Promise<void>;
   publishQuestionsAndExam: (
     questions: Question[],
     exam: Exam,
@@ -142,12 +153,23 @@ interface AppContextValue {
   updateQuestion: (question: Question) => Promise<boolean>;
   deleteQuestion: (questionId: string) => Promise<boolean>;
   updateExamAndQuestions: (exam: Exam, updatedQuestions: Question[]) => Promise<boolean>;
+  updateExamStatus: (exam: Exam, nextStatus: Exam['status']) => Promise<boolean>;
   batchUpdateQuestionExplanations: (updatedQuestions: Question[]) => Promise<boolean>;
   updateSiteSettings: (next: Partial<SiteSettings>) => Promise<boolean>;
   adminEmails: AdminEmailRecord[];
   addAdminByEmail: (email: string, displayName?: string) => Promise<boolean>;
   removeAdminByEmail: (email: string) => Promise<boolean>;
   seedDefaults: () => Promise<boolean>;
+  seedStatus: {
+    regularLoaded: boolean;
+    previousLoaded: boolean;
+    loadingRegular: boolean;
+    loadingPrevious: boolean;
+  };
+  ensureSeedScope: (
+    scope: 'regular' | 'previous' | 'all',
+    opts?: { fastMode?: boolean; prioritizePrevious?: boolean }
+  ) => Promise<{ questions: Question[]; exams: Exam[] }>;
   toast: ToastMessage | null;
   showToast: (text: string, type?: 'success' | 'error' | 'info') => void;
   clearToast: () => void;
@@ -188,7 +210,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [adminEmails, setAdminEmails] = useState<AdminEmailRecord[]>([]);
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
   const [deletedIds, setDeletedIds] = useState<Set<string>>(() => new Set());
+  const [regularSeedQuestions, setRegularSeedQuestions] = useState<Question[]>(SEED_CORE_QUESTIONS);
+  const [regularSeedExams, setRegularSeedExams] = useState<Exam[]>(SEED_HOME_SUMMARY.starterLiveExams);
+  const [previousSeedQuestions, setPreviousSeedQuestions] = useState<Question[]>([]);
+  const [regularLoaded, setRegularLoaded] = useState(false);
+  const [previousLoaded, setPreviousLoaded] = useState(false);
+  const [loadingRegular, setLoadingRegular] = useState(false);
+  const [loadingPrevious, setLoadingPrevious] = useState(false);
+  const regularSeedRef = useRef<{ questions: Question[]; exams: Exam[] } | null>(null);
+  const previousSeedRef = useRef<Question[] | null>(null);
   const [pendingLeaderboardAttempt, setPendingLeaderboardAttempt] = useState<ExamAttempt | null>(null);
+  const [pendingProfileAttempt, setPendingProfileAttempt] = useState<ExamAttempt | null>(null);
+  const pendingAttemptRef = useRef<ExamAttempt | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const isAdmin = useMemo(() => isFirebaseAdminUser(user) || isCloudAdmin, [user, isCloudAdmin]);
@@ -276,15 +309,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             console.warn('Profile hydration warning:', err);
           }
 
-          // Flush pending leaderboard attempt if user just signed in
-          if (pendingLeaderboardAttempt) {
+          // Flush pending attempt if user just signed in
+          const pendingToFlush = pendingAttemptRef.current;
+          if (pendingToFlush) {
             try {
-              await saveAttemptAndLeaderboardToFirestore(pendingLeaderboardAttempt, nextUser);
+              await saveAttemptAndLeaderboardToFirestore(pendingToFlush, nextUser);
               setLocalAttempts((prev) =>
-                prev.map((a) => (a.id === pendingLeaderboardAttempt.id ? { ...a, cloudSynced: true, uid: nextUser.uid } : a))
+                prev.map((a) => (a.id === pendingToFlush.id ? { ...a, cloudSynced: true, uid: nextUser.uid } : a))
               );
+              pendingAttemptRef.current = null;
               setPendingLeaderboardAttempt(null);
-              showToast(bn('আপনার স্কোর গ্লোবাল লিডারবোর্ড ও প্রোফাইলে সংরক্ষিত হয়েছে!', 'Score saved to Global Leaderboard & Profile!'), 'success');
+              setPendingProfileAttempt(null);
+              showToast(
+                pendingToFlush.examStatus === 'live'
+                  ? bn('আপনার লাইভ এক্সামের স্কোর গ্লোবাল লিডারবোর্ড ও প্রোফাইলে সংরক্ষিত হয়েছে!', 'Live score saved to Global Leaderboard & Profile!')
+                  : bn('আপনার পরীক্ষার ফলাফল নিজ প্রোফাইলে সংরক্ষিত হয়েছে!', 'Exam score saved to your Profile!'),
+                'success'
+              );
             } catch (err) {
               console.warn('Pending attempt sync warning:', err);
             }
@@ -401,8 +442,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     try {
       const qQuery = isAdmin
-        ? collection(db, 'questions')
-        : query(collection(db, 'questions'), where('publicationStatus', '==', 'published'));
+        ? query(collection(db, 'questions'), limit(2000))
+        : query(collection(db, 'questions'), where('publicationStatus', '==', 'published'), limit(1000));
       unsubs.push(
         onSnapshot(
           qQuery,
@@ -422,8 +463,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     try {
       const eQuery = isAdmin
-        ? collection(db, 'exams')
-        : query(collection(db, 'exams'), where('status', 'in', ['live', 'practice', 'upcoming']));
+        ? query(collection(db, 'exams'), limit(500))
+        : query(
+            collection(db, 'exams'),
+            where('status', 'in', ['live', 'practice', 'upcoming']),
+            limit(500)
+          );
       unsubs.push(
         onSnapshot(
           eQuery,
@@ -531,6 +576,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [authReady, isAdmin, user, cloudQuestions, cloudExams]);
 
+  // One-time cleanup of any legacy non-live entries remaining in Firestore leaderboards (kept in user attempts)
+  useEffect(() => {
+    if (!authReady || !isAdmin || !user || !regularLoaded) return;
+    const statusMap = new Map<string, Exam['status']>();
+    regularSeedExams.forEach((e) => statusMap.set(e.id, e.status));
+    cloudExams.forEach((e) => statusMap.set(e.id, e.status));
+
+    const ops: BatchOp[] = [];
+    for (const entry of cloudLeaderboard) {
+      const key = `lb-clean:${entry.id}`;
+      if (!isAttemptFromLiveExam(entry, statusMap) && !cleanedCloudDocIdsRef.current.has(key)) {
+        cleanedCloudDocIdsRef.current.add(key);
+        ops.push({
+          type: 'delete',
+          path: `leaderboards/${sanitizeDocId(entry.id, 'att')}`,
+        });
+      }
+    }
+
+    if (ops.length > 0) {
+      commitBatchOps(ops).catch((err) => {
+        console.warn('Legacy non-live leaderboard cleanup warning:', err);
+      });
+    }
+  }, [authReady, isAdmin, user, regularLoaded, regularSeedExams, cloudExams, cloudLeaderboard]);
+
   // Authenticated user's private attempts listener
   useEffect(() => {
     if (!authReady || !user) {
@@ -552,6 +623,154 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => unsub();
   }, [authReady, user]);
 
+  const ensureSeedScope = useCallback(
+    async (
+      scope: 'regular' | 'previous' | 'all',
+      opts?: { fastMode?: boolean; prioritizePrevious?: boolean }
+    ): Promise<{ questions: Question[]; exams: Exam[] }> => {
+      const loadReg = async (): Promise<{ questions: Question[]; exams: Exam[] }> => {
+        let reg = regularSeedRef.current;
+        if (!reg) {
+          setLoadingRegular(true);
+          try {
+            const loadedReg = await loadRegularSeedData({
+              fastMode: opts?.fastMode,
+              onRegularPart: (partial) => {
+                startTransition(() => {
+                  setRegularSeedQuestions((prev) =>
+                    prev.length >= partial.questions.length ? prev : partial.questions
+                  );
+                  setRegularSeedExams((prev) =>
+                    prev.length >= partial.exams.length ? prev : partial.exams
+                  );
+                });
+              },
+            });
+            reg = loadedReg;
+            regularSeedRef.current = loadedReg;
+            startTransition(() => {
+              setRegularSeedQuestions(loadedReg.questions);
+              setRegularSeedExams(loadedReg.exams);
+              setRegularLoaded(true);
+            });
+          } finally {
+            setLoadingRegular(false);
+          }
+        }
+        return reg;
+      };
+
+      const loadPrev = async (): Promise<Question[]> => {
+        let prev = previousSeedRef.current;
+        if (!prev) {
+          setLoadingPrevious(true);
+          try {
+            const loadedPrev = await loadPreviousSeedData({
+              fastMode: opts?.fastMode,
+              onPreviousPart: (partialQuestions) => {
+                startTransition(() => {
+                  setPreviousSeedQuestions((cur) =>
+                    cur.length >= partialQuestions.length ? cur : partialQuestions
+                  );
+                });
+              },
+            });
+            prev = loadedPrev;
+            previousSeedRef.current = loadedPrev;
+            startTransition(() => {
+              setPreviousSeedQuestions(loadedPrev);
+              setPreviousLoaded(true);
+            });
+          } finally {
+            setLoadingPrevious(false);
+          }
+        }
+        return prev;
+      };
+
+      if (scope === 'previous') {
+        const prev = await loadPrev();
+        const reg = regularSeedRef.current || { questions: SEED_CORE_QUESTIONS, exams: SEED_HOME_SUMMARY.starterLiveExams };
+        return {
+          questions: [...reg.questions, ...prev],
+          exams: reg.exams,
+        };
+      }
+
+      if (scope === 'all') {
+        if (opts?.prioritizePrevious || opts?.fastMode) {
+          const [reg, prev] = await Promise.all([loadReg(), loadPrev()]);
+          return {
+            questions: [...reg.questions, ...prev],
+            exams: reg.exams,
+          };
+        }
+        const regPromise = loadReg();
+        const prevPromise = new Promise<Question[]>((resolve, reject) => {
+          window.setTimeout(() => {
+            loadPrev().then(resolve, reject);
+          }, 450);
+        });
+        const [reg, prev] = await Promise.all([regPromise, prevPromise]);
+        return {
+          questions: [...reg.questions, ...prev],
+          exams: reg.exams,
+        };
+      }
+
+      return loadReg();
+    },
+    []
+  );
+
+  // Start gradual automatic loading of all questions right after initial Homepage paint (finishes within ~15-20s)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let cancelled = false;
+    let timerId = 0;
+
+    const startGradualAutoLoad = () => {
+      if (cancelled) return;
+      void ensureSeedScope('all');
+    };
+
+    const rafId = window.requestAnimationFrame(() => {
+      timerId = window.setTimeout(startGradualAutoLoad, 300);
+    });
+
+    const onAppInstalled = () => {
+      if (regularSeedRef.current) {
+        void writeOfflineBankCache(
+          'regular',
+          regularSeedRef.current.questions,
+          regularSeedRef.current.exams
+        );
+      }
+      if (previousSeedRef.current) {
+        void writeOfflineBankCache('previous', previousSeedRef.current);
+      }
+    };
+    window.addEventListener('appinstalled', onAppInstalled);
+
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+      if (timerId) window.clearTimeout(timerId);
+      window.removeEventListener('appinstalled', onAppInstalled);
+    };
+  }, [ensureSeedScope]);
+
+  // Prioritize remaining bank chunks immediately if user navigates away before trickle finishes
+  useEffect(() => {
+    if (route === 'previous_year') {
+      void ensureSeedScope('all', { fastMode: true, prioritizePrevious: true });
+    } else if (route === 'admin' || route === 'dashboard') {
+      void ensureSeedScope('all', { fastMode: true });
+    } else if (route !== 'home') {
+      void ensureSeedScope('regular', { fastMode: true });
+    }
+  }, [route, ensureSeedScope]);
+
   // Merged segments, questions, exams, leaderboard, and user attempts
   const segments = useMemo(() => {
     const cloudMap = new Map(cloudSegments.map((s) => [s.id, s]));
@@ -563,10 +782,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [cloudSegments]);
 
   const questions = useMemo(() => {
-    const cloudIds = new Set(cloudQuestions.map((q) => q.id));
-    const localSeed = SEED_QUESTIONS.filter((q) => !cloudIds.has(q.id) && !deletedIds.has(q.id));
-    return [...cloudQuestions.filter((q) => !deletedIds.has(q.id)), ...localSeed];
-  }, [cloudQuestions, deletedIds]);
+    if (cloudQuestions.length === 0 && deletedIds.size === 0) {
+      return [...regularSeedQuestions, ...previousSeedQuestions];
+    }
+    const cloudIds = new Set<string>();
+    const out: Question[] = [];
+    for (const q of cloudQuestions) {
+      cloudIds.add(q.id);
+      if (!deletedIds.has(q.id)) out.push(q);
+    }
+    for (const q of regularSeedQuestions) {
+      if (!cloudIds.has(q.id) && !deletedIds.has(q.id)) out.push(q);
+    }
+    for (const q of previousSeedQuestions) {
+      if (!cloudIds.has(q.id) && !deletedIds.has(q.id)) out.push(q);
+    }
+    return out;
+  }, [cloudQuestions, regularSeedQuestions, previousSeedQuestions, deletedIds]);
 
   const exams = useMemo(() => {
     const legacySmallSeedRe =
@@ -577,18 +809,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         !(legacySmallSeedRe.test(e.id) && (Number(e.totalQuestions) || 0) < 100)
     );
     const cloudIds = new Set(filteredCloud.map((e) => e.id));
-    const localSeed = SEED_EXAMS.filter((e) => !cloudIds.has(e.id) && !deletedIds.has(e.id));
+    const localSeed = regularSeedExams.filter((e) => !cloudIds.has(e.id) && !deletedIds.has(e.id));
     return sortExamsBySerial([...filteredCloud, ...localSeed], segments);
-  }, [cloudExams, deletedIds, segments]);
+  }, [cloudExams, regularSeedExams, deletedIds, segments]);
+
+  const examStatusById = useMemo(() => {
+    const map = new Map<string, Exam['status']>();
+    exams.forEach((e) => map.set(e.id, e.status));
+    return map;
+  }, [exams]);
 
   const leaderboard = useMemo(() => {
     const map = new Map<string, ExamAttempt>();
-    cloudLeaderboard.forEach((item) => map.set(item.id, item));
+    cloudLeaderboard.forEach((item) => {
+      if (isAttemptFromLiveExam(item, examStatusById)) {
+        map.set(item.id, item);
+      }
+    });
     localAttempts.forEach((item) => {
-      if (!map.has(item.id)) map.set(item.id, item);
+      if (!map.has(item.id) && isAttemptFromLiveExam(item, examStatusById)) {
+        map.set(item.id, item);
+      }
     });
     return Array.from(map.values());
-  }, [cloudLeaderboard, localAttempts]);
+  }, [cloudLeaderboard, localAttempts, examStatusById]);
 
   const userAttempts = useMemo(() => {
     const map = new Map<string, ExamAttempt>();
@@ -844,20 +1088,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const recordExamAttempt = async (attempt: ExamAttempt) => {
-    setLocalAttempts((prev) => [attempt, ...prev]);
+    const resolvedStatus = attempt.examStatus ?? examStatusById.get(attempt.examId) ?? 'practice';
+    const normalizedAttempt: ExamAttempt = { ...attempt, examStatus: resolvedStatus };
+    const isLive = isAttemptFromLiveExam(normalizedAttempt, examStatusById);
+
+    setLocalAttempts((prev) => [normalizedAttempt, ...prev]);
     if (user && user.emailVerified) {
       try {
-        await saveAttemptAndLeaderboardToFirestore(attempt, user);
+        await saveAttemptAndLeaderboardToFirestore(normalizedAttempt, user);
         setLocalAttempts((prev) =>
-          prev.map((a) => (a.id === attempt.id ? { ...a, cloudSynced: true, uid: user.uid } : a))
+          prev.map((a) => (a.id === normalizedAttempt.id ? { ...a, cloudSynced: true, uid: user.uid } : a))
         );
+        pendingAttemptRef.current = null;
         setPendingLeaderboardAttempt(null);
+        setPendingProfileAttempt(null);
       } catch (err) {
-        setPendingLeaderboardAttempt(attempt);
+        pendingAttemptRef.current = normalizedAttempt;
+        if (isLive) {
+          setPendingLeaderboardAttempt(normalizedAttempt);
+          setPendingProfileAttempt(null);
+        } else {
+          setPendingLeaderboardAttempt(null);
+          setPendingProfileAttempt(normalizedAttempt);
+        }
         showToast(formatFriendlyFirestoreError(err, lang), 'error');
       }
     } else {
-      setPendingLeaderboardAttempt(attempt);
+      pendingAttemptRef.current = normalizedAttempt;
+      if (isLive) {
+        setPendingLeaderboardAttempt(normalizedAttempt);
+        setPendingProfileAttempt(null);
+      } else {
+        setPendingLeaderboardAttempt(null);
+        setPendingProfileAttempt(normalizedAttempt);
+      }
     }
   };
 
@@ -872,8 +1136,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             a.id === pendingLeaderboardAttempt.id ? { ...a, cloudSynced: true, uid: signedUser.uid } : a
           )
         );
+        pendingAttemptRef.current = null;
         setPendingLeaderboardAttempt(null);
-        showToast(bn('আপনার স্কোর গ্লোবাল লিডারবোর্ডে যুক্ত হয়েছে!', 'Score published to Global Leaderboard!'), 'success');
+        setPendingProfileAttempt(null);
+        showToast(bn('আপনার স্কোর গ্লোবাল লিডারবোর্ড ও প্রোফাইলে যুক্ত হয়েছে!', 'Score published to Global Leaderboard & Profile!'), 'success');
+      } catch (err) {
+        showToast(formatFriendlyFirestoreError(err, lang), 'error');
+      }
+    }
+  };
+
+  const savePendingProfileAttempt = async () => {
+    if (!pendingProfileAttempt) return;
+    const signedUser = user || (await signInWithGoogle(false));
+    if (signedUser && signedUser.emailVerified) {
+      try {
+        await saveAttemptAndLeaderboardToFirestore(pendingProfileAttempt, signedUser);
+        setLocalAttempts((prev) =>
+          prev.map((a) =>
+            a.id === pendingProfileAttempt.id ? { ...a, cloudSynced: true, uid: signedUser.uid } : a
+          )
+        );
+        pendingAttemptRef.current = null;
+        setPendingProfileAttempt(null);
+        showToast(bn('আপনার পরীক্ষার ফলাফল প্রোফাইলে সেভ হয়েছে!', 'Score saved to your Profile!'), 'success');
       } catch (err) {
         showToast(formatFriendlyFirestoreError(err, lang), 'error');
       }
@@ -1069,6 +1355,83 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const updateExamStatus = async (exam: Exam, nextStatus: Exam['status']): Promise<boolean> => {
+    if (!user || !isAdmin) {
+      showToast(
+        bn('অ্যাডমিন Google অ্যাকাউন্ট দিয়ে সাইন-ইন করুন।', 'Sign in with an authorized admin Google account.'),
+        'error'
+      );
+      return false;
+    }
+    try {
+      const examDocId = sanitizeDocId(exam.id, 'exam');
+      let resolvedExam = exam;
+      if (!resolvedExam.questionIds || resolvedExam.questionIds.length === 0) {
+        const reg = await ensureSeedScope('regular', { fastMode: true });
+        const matched = reg.exams.find((e) => e.id === exam.id);
+        if (matched && matched.questionIds.length > 0) {
+          resolvedExam = matched;
+        }
+      }
+
+      const cloudMatch = cloudExams.find((ce) => sanitizeDocId(ce.id, 'exam') === examDocId);
+      let isUpdate = Boolean(cloudMatch?.fromFirestore && cloudMatch._fbAuthorUid && cloudMatch._fbCreatedAt);
+      let authorUid = isUpdate ? cloudMatch!._fbAuthorUid! : user.uid;
+      let createdAt: unknown = isUpdate ? cloudMatch!._fbCreatedAt : null;
+
+      if (!isUpdate) {
+        try {
+          const exSnap = await getDoc(doc(db, 'exams', examDocId));
+          if (exSnap.exists()) {
+            const d = exSnap.data();
+            if (d.createdAt) {
+              isUpdate = true;
+              authorUid = String(d.authorUid || user.uid);
+              createdAt = d.createdAt;
+            }
+          }
+        } catch {
+          // treat as new override doc
+        }
+      }
+
+      const nextExam: Exam = {
+        ...resolvedExam,
+        status: nextStatus,
+        featured: nextStatus === 'live' ? true : resolvedExam.featured,
+      };
+
+      const payload = toFirestoreExamPayload(nextExam, authorUid, createdAt, isUpdate);
+      await commitBatchOps([
+        {
+          type: isUpdate ? 'update' : 'set',
+          path: `exams/${examDocId}`,
+          data: payload,
+        },
+      ]);
+
+      const statusLabelBn =
+        nextStatus === 'live'
+          ? 'লাইভ এক্সাম'
+          : nextStatus === 'practice'
+            ? 'প্র্যাকটিস'
+            : nextStatus === 'upcoming'
+              ? 'আসন্ন (Upcoming)'
+              : 'আর্কাইভ';
+
+      showToast(
+        nextStatus === 'live'
+          ? bn(`"${nextExam.titleBn}" এখন লাইভ এক্সাম হিসেবে ঘোষিত হয়েছে!`, `"${nextExam.titleEn}" is now declared a Live Exam!`)
+          : bn(`"${nextExam.titleBn}" এখন "${statusLabelBn}" হিসেবে সেট করা হয়েছে।`, `"${nextExam.titleEn}" status changed to ${nextStatus}.`),
+        'success'
+      );
+      return true;
+    } catch (err) {
+      showToast(formatFriendlyFirestoreError(err, lang), 'error');
+      return false;
+    }
+  };
+
   const batchUpdateQuestionExplanations = async (updatedQuestions: Question[]): Promise<boolean> => {
     if (!user || !isAdmin || !updatedQuestions.length) return false;
     try {
@@ -1155,8 +1518,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const seedDefaults = async (): Promise<boolean> => {
     if (!user || !isAdmin) return false;
     try {
-      showToast(bn('ডিফল্ট ডেটা Firebase-এ আপলোড হচ্ছে...', 'Uploading default data to Firebase...'), 'info');
-      await seedDefaultsToFirestore(user, SEED_SEGMENTS, SEED_QUESTIONS, SEED_EXAMS);
+      showToast(bn('ডিফল্ট ডেটা লোড ও Firebase-এ আপলোড হচ্ছে...', 'Loading & uploading default data to Firebase...'), 'info');
+      const fullSeed = await ensureSeedScope('all');
+      await seedDefaultsToFirestore(user, SEED_SEGMENTS, fullSeed.questions, fullSeed.exams);
       showToast(bn('সব ডিফল্ট বিভাগ, প্রশ্ন ও পরীক্ষা ক্লাউডে সংরক্ষিত হয়েছে!', 'Default data synced to Firebase!'), 'success');
       return true;
     } catch (err) {
@@ -1195,28 +1559,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     leaderboard,
     profile,
     pendingLeaderboardAttempt,
+    pendingProfileAttempt,
     updateProfile,
     toggleBookmark,
     markStudied,
     recordExamAttempt,
     publishPendingAttempt,
+    savePendingProfileAttempt,
     publishQuestionsAndExam,
     updateQuestion,
     deleteQuestion,
     updateExamAndQuestions,
+    updateExamStatus,
     batchUpdateQuestionExplanations,
     updateSiteSettings,
     adminEmails,
     addAdminByEmail,
     removeAdminByEmail,
     seedDefaults,
+    seedStatus: {
+      regularLoaded,
+      previousLoaded,
+      loadingRegular,
+      loadingPrevious,
+    },
+    ensureSeedScope,
     toast,
     showToast,
     clearToast: () => setToast(null),
     cloudSyncedCount: {
       questions: cloudQuestions.length,
       exams: cloudExams.length,
-      leaderboard: cloudLeaderboard.length,
+      leaderboard: cloudLeaderboard.filter((item) => isAttemptFromLiveExam(item, examStatusById)).length,
     },
   };
 

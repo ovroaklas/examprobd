@@ -6,7 +6,7 @@ export const LeaderboardView: React.FC<{ isLeaderboard?: boolean; onOpenLogin: (
   isLeaderboard = true,
   onOpenLogin,
 }) => {
-  const { bn, leaderboard, segments, exams, user, goBack } = useApp();
+  const { bn, leaderboard, segments, exams, user, goBack, navigate } = useApp();
   const [range, setRange] = useState<'daily' | 'weekly' | 'monthly' | 'all'>('all');
   const [segFilter, setSegFilter] = useState('all');
   const [examFilter, setExamFilter] = useState('all');
@@ -43,9 +43,19 @@ export const LeaderboardView: React.FC<{ isLeaderboard?: boolean; onOpenLogin: (
       </button>
 
       <div className="flex items-end justify-between flex-wrap gap-3">
-        <h1 className="text-2xl font-extrabold text-white">
-          {isLeaderboard ? bn('গ্লোবাল রিয়েল-টাইম লিডারবোর্ড', 'Global Real-Time Leaderboard') : bn('পরীক্ষার ফলাফল আর্কাইভ', 'Results Archive')}
-        </h1>
+        <div>
+          <h1 className="text-2xl font-extrabold text-white">
+            {isLeaderboard
+              ? bn('গ্লোবাল রিয়েল-টাইম লিডারবোর্ড', 'Global Real-Time Leaderboard')
+              : bn('লাইভ এক্সাম ফলাফল আর্কাইভ', 'Live Exam Results Archive')}
+          </h1>
+          <p className="text-xs text-slate-300 mt-1">
+            {bn(
+              'গ্লোবাল লিডারবোর্ডে শুধুমাত্র লাইভ এক্সামের ফলাফল প্রদর্শিত হয়। অন্যান্য সকল পরীক্ষার ফলাফল নিজ প্রোফাইলে সংরক্ষিত থাকে।',
+              'Only Live Exam scores appear on the Global Leaderboard. All other exam results are kept privately in your Profile.'
+            )}
+          </p>
+        </div>
 
         <div className="flex flex-wrap gap-1.5">
           {(
@@ -92,9 +102,14 @@ export const LeaderboardView: React.FC<{ isLeaderboard?: boolean; onOpenLogin: (
           onChange={(e) => setExamFilter(e.target.value)}
           className="px-3.5 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-white"
         >
-          <option value="all">{bn('সকল পরীক্ষা', 'All Exams')}</option>
+          <option value="all">{bn('সকল লাইভ পরীক্ষা', 'All Live Exams')}</option>
           {sortExamsBySerial(
-            exams.filter((e) => !isPreviousYearExam(e) && (segFilter === 'all' || e.segmentId === segFilter)),
+            exams.filter(
+              (e) =>
+                e.status === 'live' &&
+                !isPreviousYearExam(e) &&
+                (segFilter === 'all' || e.segmentId === segFilter)
+            ),
             segments
           ).map((e) => (
             <option key={e.id} value={e.id}>
@@ -108,23 +123,32 @@ export const LeaderboardView: React.FC<{ isLeaderboard?: boolean; onOpenLogin: (
         <span>
           {user
             ? bn(
-                `গ্লোবাল লাইভ লিডারবোর্ড সক্রিয় — সাইন-ইনকৃত: ${user.displayName || user.email}`,
-                `Global Live Leaderboard Active — Signed in as ${user.displayName || user.email}`
+                `শুধুমাত্র লাইভ এক্সাম লিডারবোর্ড সক্রিয় — সাইন-ইনকৃত: ${user.displayName || user.email}`,
+                `Live-Exam-Only Global Leaderboard Active — Signed in as ${user.displayName || user.email}`
               )
             : bn(
-                'সকল শিক্ষার্থীর লাইভ র‍্যাংকিং দেখাচ্ছে। নিজের স্কোর গ্লোবাল লিডারবোর্ডে সেভ করতে Google সাইন-ইন করুন।',
-                'Showing live global rankings. Sign in with Google to save your scores globally.'
+                'শুধুমাত্র লাইভ এক্সামের র‍্যাংকিং দেখাচ্ছে। নিজের লাইভ স্কোর গ্লোবাল লিডারবোর্ডে প্রকাশ করতে Google সাইন-ইন করুন।',
+                'Showing Live Exam rankings only. Sign in with Google to publish your Live Exam scores globally.'
               )}
         </span>
-        {!user && (
+        <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
-            onClick={onOpenLogin}
-            className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition-colors"
+            onClick={() => navigate('dashboard')}
+            className="px-3.5 py-1.5 rounded-lg bg-[#10452f] hover:bg-[#15573c] border border-[#1e5c42] text-white font-bold transition-colors"
           >
-            {bn('Google সাইন-ইন', 'Google Sign-In')}
+            {bn('নিজ প্রোফাইল (সব ফলাফল)', 'My Profile (All Results)')}
           </button>
-        )}
+          {!user && (
+            <button
+              type="button"
+              onClick={onOpenLogin}
+              className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition-colors"
+            >
+              {bn('Google সাইন-ইন', 'Google Sign-In')}
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="overflow-x-auto rounded-2xl border border-[#174a35]/80 bg-[#0b3624]">

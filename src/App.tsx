@@ -1,19 +1,27 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { AdsterraNativeBanner } from './components/AdsterraNativeBanner';
 import { AdsterraSidebarBanner } from './components/AdsterraSidebarBanner';
-import { AdminPanelView } from './components/AdminPanelView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExamView } from './components/ExamView';
 import { Header } from './components/Header';
 import { HomeView } from './components/HomeView';
-import { InfoModal, type InfoModalType } from './components/InfoModal';
 import { LeaderboardView } from './components/LeaderboardView';
-import { LoginModal } from './components/LoginModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ReadingView } from './components/ReadingView';
 import { SegmentsView } from './components/SegmentsView';
 import { UserDashboardView } from './components/UserDashboardView';
+import type { InfoModalType } from './components/InfoModal';
+
+const AdminPanelView = lazy(() =>
+  import('./components/AdminPanelView').then((m) => ({ default: m.AdminPanelView }))
+);
+const InfoModal = lazy(() =>
+  import('./components/InfoModal').then((m) => ({ default: m.InfoModal }))
+);
+const LoginModal = lazy(() =>
+  import('./components/LoginModal').then((m) => ({ default: m.LoginModal }))
+);
 
 const AppShell: React.FC = () => {
   const { bn, route, navigate, registerBackHandler, siteSettings, toast, clearToast } = useApp();
@@ -88,14 +96,16 @@ const AppShell: React.FC = () => {
       />
 
       <main className="flex-1 w-full max-w-[1360px] mx-auto px-4 py-6 sm:py-8">
-        {route === 'admin' && renderView()}
-        <div className={route === 'admin' ? 'hidden' : 'flex flex-col xl:flex-row items-start gap-6'}>
-          <div className="flex-1 min-w-0 w-full">
-            {route !== 'admin' && renderView()}
-            <AdsterraNativeBanner />
+        <Suspense fallback={<div className="min-h-[320px]" />}>
+          {route === 'admin' && renderView()}
+          <div className={route === 'admin' ? 'hidden' : 'flex flex-col xl:flex-row items-start gap-6'}>
+            <div className="flex-1 min-w-0 w-full">
+              {route !== 'admin' && renderView()}
+              <AdsterraNativeBanner />
+            </div>
+            <AdsterraSidebarBanner />
           </div>
-          <AdsterraSidebarBanner />
-        </div>
+        </Suspense>
       </main>
 
       <footer className="border-t border-[#174a35]/80 bg-[#082b1c]/90 mt-8">
@@ -124,17 +134,25 @@ const AppShell: React.FC = () => {
         </div>
       </footer>
 
-      <LoginModal
-        open={loginModalState.open}
-        mode={loginModalState.mode}
-        onClose={() => setLoginModalState((prev) => ({ ...prev, open: false }))}
-      />
+      {loginModalState.open && (
+        <Suspense fallback={null}>
+          <LoginModal
+            open={loginModalState.open}
+            mode={loginModalState.mode}
+            onClose={() => setLoginModalState((prev) => ({ ...prev, open: false }))}
+          />
+        </Suspense>
+      )}
 
-      <InfoModal
-        type={infoModal}
-        onClose={() => setInfoModal(null)}
-        onOpenLogin={() => setLoginModalState({ open: true, mode: 'user' })}
-      />
+      {infoModal && (
+        <Suspense fallback={null}>
+          <InfoModal
+            type={infoModal}
+            onClose={() => setInfoModal(null)}
+            onOpenLogin={() => setLoginModalState({ open: true, mode: 'user' })}
+          />
+        </Suspense>
+      )}
 
       <OfflineIndicator />
 

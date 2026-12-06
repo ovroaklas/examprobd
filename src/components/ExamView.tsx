@@ -153,6 +153,10 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
     recordExamAttempt,
     publishPendingAttempt,
     pendingLeaderboardAttempt,
+    pendingProfileAttempt,
+    savePendingProfileAttempt,
+    seedStatus,
+    ensureSeedScope,
     showToast,
     navigate,
     goBack,
@@ -278,6 +282,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
       examId: activeExam.id,
       examTitle: bn(activeExam.titleBn, activeExam.titleEn),
       segmentId: activeExam.segmentId,
+      examStatus: activeExam.status,
       studentName: user?.displayName || profile.name || 'শিক্ষার্থী',
       submittedAt: new Date().toISOString(),
       totalQuestions: examQuestions.length,
@@ -302,7 +307,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
     await recordExamAttempt(att);
   };
 
-  const startActiveExam = () => {
+  const startActiveExam = async () => {
     if (!activeExam) return;
     const priorCount = userAttempts.filter((a) => a.examId === activeExam.id).length;
     if (activeExam.maxAttempts && priorCount >= activeExam.maxAttempts) {
@@ -316,13 +321,29 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
       return;
     }
 
-    const pool = activeExam.questionIds.map((id) => questions.find((q) => q.id === id)).filter(Boolean) as Question[];
+    let resolvedExam = exams.find((e) => e.id === activeExam.id) || activeExam;
+    let availableQuestions = questions;
+    if (!seedStatus.regularLoaded || resolvedExam.questionIds.length === 0) {
+      const reg = await ensureSeedScope('regular');
+      const fullMatch = reg.exams.find((e) => e.id === activeExam.id);
+      if (fullMatch && resolvedExam.questionIds.length === 0) {
+        resolvedExam = fullMatch;
+        setActiveExam(fullMatch);
+      }
+      const qMap = new Map<string, Question>();
+      reg.questions.forEach((q) => qMap.set(q.id, q));
+      questions.forEach((q) => qMap.set(q.id, q));
+      availableQuestions = Array.from(qMap.values());
+    }
+
+    const qById = new Map(availableQuestions.map((q) => [q.id, q]));
+    const pool = resolvedExam.questionIds.map((id) => qById.get(id)).filter(Boolean) as Question[];
     let qs = (
       pool.length
         ? pool
-        : questions.filter((q) => q.segmentId === activeExam.segmentId && !isPreviousYearQuestion(q))
+        : availableQuestions.filter((q) => q.segmentId === resolvedExam.segmentId && !isPreviousYearQuestion(q))
     ).map((q) => {
-      if (!activeExam.randomOptionOrder || !q.options) return q;
+      if (!resolvedExam.randomOptionOrder || !q.options) return q;
       const keys = (['A', 'B', 'C', 'D'] as OptionKey[]).filter((k) => q.options[k] && q.options[k] !== '-');
       const vals = keys.map((k) => ({ origKey: k, text: q.options[k] })).sort(() => Math.random() - 0.5);
       const newOpts = { A: '-', B: '-', C: '-', D: '-' };
@@ -335,7 +356,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
       return { ...q, options: newOpts, correctAnswer: newCorrect };
     });
 
-    if (activeExam.randomQuestionOrder) {
+    if (resolvedExam.randomQuestionOrder) {
       qs = qs.slice().sort(() => Math.random() - 0.5);
     }
 
@@ -458,7 +479,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center flex-wrap gap-2.5">
               <ExamCountdownTimer
                 durationSeconds={Math.max(10, Math.round(Number(activeExam.durationMinutes || 1) * 60))}
                 sessionKey={examSessionKey}
@@ -475,9 +496,9 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
               <button
                 type="button"
                 onClick={() => handleSubmit(false)}
-                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold transition-colors"
+                className="px-5 py-2.5 sm:px-6 sm:py-3 rounded-xl bg-red-600 hover:bg-red-500 active:scale-[0.98] text-white text-sm sm:text-base font-extrabold shadow-lg shadow-red-950/50 whitespace-nowrap transition-all"
               >
-                {bn('জমা দিন', 'Submit')}
+                {bn('পরীক্ষা সাবমিট করুন', 'Submit Exam')}
               </button>
             </div>
           </div>
@@ -566,9 +587,9 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
           <button
             type="button"
             onClick={() => handleSubmit(false)}
-            className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold transition-colors"
+            className="w-full sm:w-auto px-8 py-3.5 rounded-xl bg-red-600 hover:bg-red-500 active:scale-[0.98] text-white text-base sm:text-lg font-extrabold shadow-xl shadow-red-950/50 transition-all"
           >
-            {bn('পরীক্ষা জমা দিন', 'Submit Exam')}
+            {bn('পরীক্ষা সাবমিট করুন', 'Submit Exam')}
           </button>
         </div>
       </div>
@@ -691,35 +712,78 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
             );
           })()}
 
-          {user && user.emailVerified ? (
-            <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-xs text-emerald-200 flex items-center gap-2">
-              <Check className="w-4 h-4 shrink-0" />
-              <span>
-                {bn(
-                  'আপনার স্কোর গ্লোবাল রিয়েল-টাইম লিডারবোর্ড ও প্রোফাইলে সংরক্ষিত হয়েছে!',
-                  'Score saved to your Profile & Global Real-Time Leaderboard!'
-                )}
-              </span>
-            </div>
-          ) : (
-            pendingLeaderboardAttempt?.id === lastAttempt.id && (
-              <div className="p-3.5 rounded-xl bg-indigo-500/15 border border-indigo-500/40 flex items-center justify-between flex-wrap gap-3">
-                <span className="text-xs text-indigo-100">
-                  {bn(
-                    'গ্লোবাল লিডারবোর্ডে আপনার নাম ও নম্বর প্রকাশ করতে Google সাইন-ইন করুন।',
-                    'Sign in with Google to publish this score to the Global Leaderboard.'
-                  )}
-                </span>
-                <button
-                  type="button"
-                  onClick={publishPendingAttempt}
-                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors"
-                >
-                  {bn('Google সাইন-ইন করে সেভ করুন', 'Sign in & Save Score')}
-                </button>
-              </div>
-            )
-          )}
+          {(() => {
+            const isLiveAttempt = lastAttempt.examStatus === 'live';
+            if (user && user.emailVerified) {
+              return (
+                <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-xs text-emerald-200 flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2">
+                    <Check className="w-4 h-4 shrink-0" />
+                    <span>
+                      {isLiveAttempt
+                        ? bn(
+                            'আপনার লাইভ এক্সামের স্কোর গ্লোবাল রিয়েল-টাইম লিডারবোর্ড ও নিজ প্রোফাইলে সংরক্ষিত হয়েছে!',
+                            'Live Exam score saved to Global Real-Time Leaderboard & your Profile!'
+                          )
+                        : bn(
+                            'এই পরীক্ষার ফলাফল শুধুমাত্র আপনার নিজ প্রোফাইলে সংরক্ষিত হয়েছে (গ্লোবাল লিডারবোর্ডে শুধু লাইভ এক্সাম থাকে)।',
+                            'This exam score is saved privately to your Profile (only Live Exams appear on the Global Leaderboard).'
+                          )}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate('dashboard')}
+                    className="px-3 py-1.5 rounded-lg bg-[#10452f] hover:bg-[#15573c] border border-emerald-500/40 text-white font-bold transition-colors"
+                  >
+                    {bn('নিজ প্রোফাইল দেখুন', 'View Profile')}
+                  </button>
+                </div>
+              );
+            }
+
+            if (isLiveAttempt && pendingLeaderboardAttempt?.id === lastAttempt.id) {
+              return (
+                <div className="p-3.5 rounded-xl bg-indigo-500/15 border border-indigo-500/40 flex items-center justify-between flex-wrap gap-3">
+                  <span className="text-xs text-indigo-100">
+                    {bn(
+                      'লাইভ এক্সামের ফলাফল গ্লোবাল লিডারবোর্ড ও নিজ প্রোফাইলে প্রকাশ করতে Google সাইন-ইন করুন।',
+                      'Sign in with Google to publish this Live Exam score to the Global Leaderboard & your Profile.'
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={publishPendingAttempt}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors"
+                  >
+                    {bn('Google সাইন-ইন করে সেভ করুন', 'Sign in & Save Score')}
+                  </button>
+                </div>
+              );
+            }
+
+            if (!isLiveAttempt && pendingProfileAttempt?.id === lastAttempt.id) {
+              return (
+                <div className="p-3.5 rounded-xl bg-indigo-500/15 border border-indigo-500/40 flex items-center justify-between flex-wrap gap-3">
+                  <span className="text-xs text-indigo-100">
+                    {bn(
+                      'ফলাফল আপনার লোকাল প্রোফাইলে সেভ হয়েছে (গ্লোবাল লিডারবোর্ডে শুধু লাইভ এক্সাম থাকে)। ক্লাউড প্রোফাইলে সেভ রাখতে Google সাইন-ইন করুন।',
+                      'Saved locally in your Profile (Global Leaderboard shows Live Exams only). Sign in with Google to sync to your cloud profile.'
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={savePendingProfileAttempt}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors"
+                  >
+                    {bn('Google সাইন-ইন করে প্রোফাইলে সেভ করুন', 'Sign in & Save to Profile')}
+                  </button>
+                </div>
+              );
+            }
+
+            return null;
+          })()}
         </section>
 
         <h2 className="text-lg font-extrabold text-white pt-2">{bn('বিস্তারিত উত্তর ও ব্যাখ্যা', 'Answer Sheet & Explanations')}</h2>

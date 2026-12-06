@@ -1,12 +1,14 @@
 import { registerSW } from 'virtual:pwa-register';
 
 const RELOAD_GUARD_KEY = 'jobexampro_reloaded_build_id';
-const VERSION_POLL_INTERVAL_MS = 45_000;
+const VERSION_POLL_INTERVAL_MS = 120_000;
+const MIN_CHECK_COOLDOWN_MS = 60_000;
 
 let initialized = false;
 let pendingReloadTargetId: string | null = null;
 let reloadScheduled = false;
 let checkInFlight = false;
+let lastCheckAt = 0;
 let swRegistration: ServiceWorkerRegistration | undefined;
 
 function getClientBuildId(): string {
@@ -41,7 +43,11 @@ async function clearAppCachesAndReload(targetBuildId?: string) {
   try {
     if ('caches' in window) {
       const keys = await caches.keys();
-      await Promise.all(keys.map((key) => caches.delete(key)));
+      await Promise.all(
+        keys
+          .filter((key) => !key.includes('fonts-cache'))
+          .map((key) => caches.delete(key))
+      );
     }
   } catch {
     // ignore cache deletion errors
@@ -58,20 +64,20 @@ function triggerReloadWhenSafe(targetBuildId?: string) {
   void clearAppCachesAndReload(targetBuildId);
 }
 
-async function checkForAppUpdate() {
+async function checkForAppUpdate(force = false) {
   if (checkInFlight || typeof window === 'undefined') return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 
+  const clientBuildId = getClientBuildId();
+  if (clientBuildId === 'dev') return;
+
+  const now = Date.now();
+  if (!force && now - lastCheckAt < MIN_CHECK_COOLDOWN_MS) return;
+  lastCheckAt = now;
+
   checkInFlight = true;
   try {
-    if (swRegistration) {
-      swRegistration.update().catch(() => {
-        // ignore sw check errors
-      });
-    }
-
-    const clientBuildId = getClientBuildId();
-    const res = await fetch(`/api/app-version?t=${Date.now()}`, {
+    const res = await fetch(`/api/app-version?t=${now}`, {
       cache: 'no-store',
       headers: {
         'Cache-Control': 'no-cache, no-store, must-revalidate',
@@ -86,9 +92,11 @@ async function checkForAppUpdate() {
       serverBuildId &&
       serverBuildId !== 'dev' &&
       serverBuildId !== 'unknown' &&
-      clientBuildId !== 'dev' &&
       serverBuildId !== clientBuildId
     ) {
+      if (swRegistration) {
+        await swRegistration.update().catch(() => {});
+      }
       triggerReloadWhenSafe(serverBuildId);
     }
   } catch {
@@ -107,26 +115,13 @@ export function initInstantAutoUpdate() {
   );
 
   if (!isCapacitorNative && 'serviceWorker' in navigator) {
-    const hadController = Boolean(navigator.serviceWorker.controller);
-    let controllerReloaded = false;
-
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!hadController || controllerReloaded) return;
-      controllerReloaded = true;
-      triggerReloadWhenSafe();
-    });
-
     const updateSW = registerSW({
       immediate: true,
       onRegisteredSW(_swUrl, registration) {
         swRegistration = registration;
-        if (registration) {
-          registration.update().catch(() => {});
-        }
       },
       onNeedRefresh() {
         void updateSW(true);
-        triggerReloadWhenSafe();
       },
     });
   }
@@ -150,7 +145,7 @@ export function initInstantAutoUpdate() {
   });
 
   window.addEventListener('online', () => {
-    void checkForAppUpdate();
+    void checkForAppUpdate(true);
   });
 
   window.setInterval(() => {

@@ -1,5 +1,5 @@
 import type { OptionKey, TextPreprocessingStats } from '../types';
-import { hasExternalPlatformReference, stripExternalPlatformText } from './platformSanitizer';
+import { hasExternalPlatformReference, stripExternalPlatformText } from './platformSanitizer.ts';
 
 export interface PreprocessPdfTextOptions {
   /** Split inline multi-option lines (e.g. `ক) ... খ) ... গ) ... ঘ) ...`) onto separate lines */

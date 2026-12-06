@@ -7,20 +7,32 @@ export const AdsterraNativeBanner: React.FC = () => {
   const wrapperRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const wrapper = wrapperRef.current;
-    const container = document.getElementById(AD_CONTAINER_ID);
-    if (!wrapper || !container) return;
+    const injectScript = () => {
+      const wrapper = wrapperRef.current;
+      const container = document.getElementById(AD_CONTAINER_ID);
+      if (!wrapper || !container) return;
 
-    if (container.childElementCount > 0) return;
-    if (wrapper.querySelector(`script[src="${AD_SCRIPT_SRC}"]`)) return;
+      if (container.childElementCount > 0) return;
+      if (wrapper.querySelector(`script[src="${AD_SCRIPT_SRC}"]`)) return;
 
-    const script = document.createElement('script');
-    script.async = true;
-    script.setAttribute('fetchpriority', 'high');
-    script.setAttribute('data-cfasync', 'false');
-    script.src = AD_SCRIPT_SRC;
+      const script = document.createElement('script');
+      script.async = true;
+      script.setAttribute('data-cfasync', 'false');
+      script.src = AD_SCRIPT_SRC;
 
-    wrapper.appendChild(script);
+      wrapper.appendChild(script);
+    };
+
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const idleId = w.requestIdleCallback(injectScript, { timeout: 2000 });
+      return () => w.cancelIdleCallback?.(idleId);
+    }
+    const timer = window.setTimeout(injectScript, 900);
+    return () => window.clearTimeout(timer);
   }, []);
 
   return (

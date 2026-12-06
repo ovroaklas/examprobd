@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { BookOpen, ChevronRight, FolderArchive, Play, Search, Trophy } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { isPreviousYearExam, isPreviousYearQuestion, sortExamsBySerial } from '../data/modelTestBuilder';
+import { SEED_HOME_SUMMARY } from '../data/seedLite';
 
 export const HomeView: React.FC = () => {
   const {
@@ -10,12 +11,20 @@ export const HomeView: React.FC = () => {
     questions,
     exams,
     leaderboard,
+    seedStatus,
+    ensureSeedScope,
     navigate,
     launchReadingForSegment,
     openExamInstructions,
   } = useApp();
 
   const [homeSearch, setHomeSearch] = useState('');
+
+  useEffect(() => {
+    if (homeSearch.trim()) {
+      void ensureSeedScope('regular');
+    }
+  }, [homeSearch, ensureSeedScope]);
 
   const allPublished = useMemo(
     () => questions.filter((q) => q.publicationStatus !== 'draft'),
@@ -25,13 +34,35 @@ export const HomeView: React.FC = () => {
     () => allPublished.filter((q) => !isPreviousYearQuestion(q)),
     [allPublished]
   );
-  const previousPublishedCount = allPublished.length - published.length;
+  const regularTotalCount = seedStatus.regularLoaded
+    ? published.length
+    : Math.max(published.length, SEED_HOME_SUMMARY.nonPreviousTotal);
+  const previousPublishedCount = seedStatus.previousLoaded
+    ? allPublished.length - published.length
+    : Math.max(allPublished.length - published.length, SEED_HOME_SUMMARY.previousYearTotal);
+  const totalQuestionCount = regularTotalCount + previousPublishedCount;
   const enabledSegs = useMemo(() => segments.filter((s) => s.enabled !== false), [segments]);
   const nonPreviousExams = useMemo(() => exams.filter((e) => !isPreviousYearExam(e)), [exams]);
   const liveExams = useMemo(
-    () => sortExamsBySerial(nonPreviousExams.filter((e) => e.status === 'live' || e.featured), segments),
+    () => sortExamsBySerial(nonPreviousExams.filter((e) => e.status === 'live'), segments),
     [nonPreviousExams, segments]
   );
+
+  const publishedCountBySeg = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const q of published) {
+      map.set(q.segmentId, (map.get(q.segmentId) || 0) + 1);
+    }
+    return map;
+  }, [published]);
+
+  const examCountBySeg = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const e of nonPreviousExams) {
+      map.set(e.segmentId, (map.get(e.segmentId) || 0) + 1);
+    }
+    return map;
+  }, [nonPreviousExams]);
 
   const qLower = homeSearch.trim().toLowerCase();
   const visibleSegs = useMemo(
@@ -40,10 +71,15 @@ export const HomeView: React.FC = () => {
   );
 
   const feedList = useMemo(() => {
-    const filtered = qLower
-      ? published.filter((q) => `${q.question} ${q.sourceName || ''}`.toLowerCase().includes(qLower))
-      : published;
-    return filtered.slice(0, 5);
+    if (!qLower) return published.slice(0, 5);
+    const out = [];
+    for (const q of published) {
+      if (`${q.question} ${q.sourceName || ''}`.toLowerCase().includes(qLower)) {
+        out.push(q);
+        if (out.length >= 5) break;
+      }
+    }
+    return out;
   }, [published, qLower]);
 
   const topRanks = useMemo(
@@ -65,7 +101,7 @@ export const HomeView: React.FC = () => {
               {bn('আজকের প্রস্তুতি ড্যাশবোর্ড', 'Exam Preparation Workspace')}
             </h1>
             <p className="text-xs sm:text-sm text-slate-300 mt-1 tabular-nums">
-              {enabledSegs.length} {bn('টি বিভাগ', 'Segments')} · {allPublished.length} {bn('টি প্রশ্ন', 'Questions')} ·{' '}
+              {enabledSegs.length} {bn('টি বিভাগ', 'Segments')} · {totalQuestionCount} {bn('টি প্রশ্ন', 'Questions')} ·{' '}
               {liveExams.length} {bn('টি সক্রিয় পরীক্ষা', 'Active Tests')}
             </p>
           </div>
@@ -111,7 +147,7 @@ export const HomeView: React.FC = () => {
             <div className="min-w-0">
               <div className="text-sm font-bold text-white truncate">{bn('রিডিং মোড', 'Reading Mode')}</div>
               <div className="text-xs text-slate-300 tabular-nums">
-                {published.length} {bn('টি প্রশ্ন', 'Questions')}
+                {regularTotalCount} {bn('টি প্রশ্ন', 'Questions')}
               </div>
             </div>
           </button>
@@ -207,8 +243,14 @@ export const HomeView: React.FC = () => {
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           {visibleSegs.map((s) => {
-            const cnt = published.filter((q) => q.segmentId === s.id).length;
-            const eCnt = nonPreviousExams.filter((e) => e.segmentId === s.id).length;
+            const rawCnt = publishedCountBySeg.get(s.id) ?? 0;
+            const cnt = seedStatus.regularLoaded
+              ? rawCnt
+              : Math.max(rawCnt, SEED_HOME_SUMMARY.nonPreviousCountBySegment[s.id] ?? 0);
+            const rawECnt = examCountBySeg.get(s.id) ?? 0;
+            const eCnt = seedStatus.regularLoaded
+              ? rawECnt
+              : Math.max(rawECnt, SEED_HOME_SUMMARY.nonPreviousExamCountBySegment[s.id] ?? 0);
             return (
               <button
                 key={s.id}
@@ -260,8 +302,13 @@ export const HomeView: React.FC = () => {
 
         <div className="lg:col-span-5 bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-4 sm:p-5 flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-base font-extrabold text-white">{bn('শীর্ষ লিডারবোর্ড', 'Top Leaderboard')}</h3>
+            <div className="flex items-center justify-between mb-3 gap-2">
+              <div>
+                <h3 className="text-base font-extrabold text-white">{bn('শীর্ষ লিডারবোর্ড', 'Top Leaderboard')}</h3>
+                <p className="text-[11px] text-slate-400">
+                  {bn('শুধুমাত্র লাইভ এক্সাম র‍্যাংকিং', 'Live Exams Ranking Only')}
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => navigate('leaderboard')}
@@ -273,7 +320,7 @@ export const HomeView: React.FC = () => {
 
             {topRanks.length === 0 ? (
               <p className="text-xs text-slate-400 py-4">
-                {bn('এখনো কোনো ফলাফল নেই। প্রথম পরীক্ষা দিন!', 'No attempts recorded yet.')}
+                {bn('এখনো কোনো লাইভ এক্সামের ফলাফল নেই। প্রথম লাইভ পরীক্ষা দিন!', 'No Live Exam attempts recorded yet.')}
               </p>
             ) : (
               <div className="divide-y divide-[#174a35]">
@@ -296,10 +343,10 @@ export const HomeView: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => navigate('exam')}
+            onClick={() => navigate('live_exams')}
             className="w-full mt-4 py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold transition-colors"
           >
-            {bn('মডেল টেস্ট দিয়ে র‍্যাংকিংয়ে আসুন', 'Take a Test to Rank')}
+            {bn('লাইভ এক্সাম দিয়ে র‍্যাংকিংয়ে আসুন', 'Take a Live Exam to Rank')}
           </button>
         </div>
       </section>

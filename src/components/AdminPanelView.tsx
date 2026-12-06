@@ -16,6 +16,7 @@ import {
   Loader2,
   LogOut,
   Plus,
+  Radio,
   Search,
   ShieldCheck,
   Smartphone,
@@ -79,13 +80,14 @@ export const AdminPanelView: React.FC = () => {
     updateQuestion,
     deleteQuestion,
     updateExamAndQuestions,
+    updateExamStatus,
     batchUpdateQuestionExplanations,
     adminEmails,
     seedDefaults,
     showToast,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'create' | 'edit' | 'diagnostics' | 'apk' | 'admins'>('create');
+  const [activeTab, setActiveTab] = useState<'create' | 'live_exams' | 'edit' | 'diagnostics' | 'apk' | 'admins'>('create');
   const [createMode, setCreateMode] = useState<'single' | 'bulk'>('single');
   const [lastDiagnostic, setLastDiagnostic] = useState<ExtractionDiagnosticTrace | null>(null);
 
@@ -145,7 +147,31 @@ export const AdminPanelView: React.FC = () => {
     durationMinutes: number;
     marksDistribution: string;
     negativeMarkPerWrong: number;
+    status: Exam['status'];
   } | null>(null);
+
+  // Live Exam Control Manager State
+  const [examManageSearch, setExamManageSearch] = useState('');
+  const [examManageSeg, setExamManageSeg] = useState('all');
+  const [examManageStatus, setExamManageStatus] = useState<'all' | Exam['status']>('all');
+  const [examManageLimit, setExamManageLimit] = useState(30);
+  const [updatingExamId, setUpdatingExamId] = useState<string | null>(null);
+
+  const liveExamCount = useMemo(() => exams.filter((e) => e.status === 'live').length, [exams]);
+
+  const filteredManageExams = useMemo(() => {
+    const q = examManageSearch.trim().toLowerCase();
+    return exams.filter((ex) => {
+      if (examManageSeg !== 'all' && ex.segmentId !== examManageSeg) return false;
+      if (examManageStatus !== 'all' && ex.status !== examManageStatus) return false;
+      if (q && !`${ex.titleBn} ${ex.titleEn} ${ex.id}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [exams, examManageSeg, examManageStatus, examManageSearch]);
+
+  React.useEffect(() => {
+    setExamManageLimit(30);
+  }, [examManageSeg, examManageStatus, examManageSearch]);
 
   const singleWithExpCount = useMemo(
     () => singleDrafts.filter((d) => Boolean((d.explanation || '').trim())).length,
@@ -193,6 +219,7 @@ export const AdminPanelView: React.FC = () => {
         durationMinutes: matchedExamForSource.durationMinutes,
         marksDistribution: matchedExamForSource.marksDistribution || String(matchedExamForSource.totalMarks),
         negativeMarkPerWrong: matchedExamForSource.negativeMarkPerWrong,
+        status: matchedExamForSource.status,
       });
     } else {
       setExamEditMeta(null);
@@ -1479,6 +1506,8 @@ a) 48  b) 58  c) 79  d) 100
       totalMarks,
       passingMarks: Math.max(1, Math.min(totalMarks, Math.round(totalMarks * 0.4))),
       negativeMarkPerWrong: Math.max(0, Number(examEditMeta.negativeMarkPerWrong) || 0),
+      status: examEditMeta.status,
+      featured: examEditMeta.status === 'live' ? true : matchedExamForSource.featured,
     };
     const affectedQs = questions
       .filter((q) => q.sourceName === editSourceFilter)
@@ -1571,6 +1600,19 @@ a) 48  b) 58  c) 79  d) 100
         >
           <FileText className="w-4 h-4" />
           <span>{bn('প্রশ্নপত্র তৈরি করুন', 'Create Question Paper')}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('live_exams')}
+          className={`px-4 py-2.5 rounded-xl text-sm font-bold border transition-colors flex items-center gap-2 ${
+            activeTab === 'live_exams'
+              ? 'bg-red-600 border-red-500 text-white'
+              : 'bg-[#0b3624] border-[#174a35] text-slate-300 hover:text-white'
+          }`}
+        >
+          <Radio className="w-4 h-4" />
+          <span>{bn(`লাইভ এক্সাম কন্ট্রোল (${liveExamCount})`, `Live Exam Control (${liveExamCount})`)}</span>
         </button>
 
         <button
@@ -2578,6 +2620,204 @@ a) 48  b) 58  c) 79  d) 100
         </div>
       )}
 
+      {/* TAB 1B: LIVE EXAM CONTROL MANAGER */}
+      {activeTab === 'live_exams' && (
+        <div className="space-y-4">
+          <div className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base sm:text-lg font-extrabold text-white flex items-center gap-2">
+                  <Radio className="w-5 h-5 text-red-400" />
+                  <span>{bn('যেকোনো পরীক্ষা লাইভ এক্সাম হিসেবে ঘোষণা করুন', 'Declare Any Exam as a Live Exam')}</span>
+                </h2>
+                <p className="text-xs text-slate-300 mt-1">
+                  {bn(
+                    'এখান থেকে যেকোনো মডেল টেস্ট বা প্রকাশিত পরীক্ষাকে "লাইভ এক্সাম" ঘোষণা করলে সাথে সাথে হোমপেজ, লাইভ এক্সাম সেকশন এবং গ্লোবাল লিডারবোর্ডে যুক্ত হবে।',
+                    'Declare any Model Test or published paper as Live Exam to feature it immediately in Live Exams and allow Global Leaderboard scoring.'
+                  )}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 text-xs font-bold">
+                <span className="px-3 py-1.5 rounded-xl bg-red-500/20 border border-red-500/40 text-red-200 tabular-nums">
+                  {bn(`চলমান লাইভ: ${liveExamCount} টি`, `Live Now: ${liveExamCount}`)}
+                </span>
+                <span className="px-3 py-1.5 rounded-xl bg-[#062317] border border-[#1e5c42] text-slate-300 tabular-nums">
+                  {bn(`মোট পরীক্ষা: ${exams.length} টি`, `Total Exams: ${exams.length}`)}
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={examManageSearch}
+                  onChange={(e) => setExamManageSearch(e.target.value)}
+                  placeholder={bn('পরীক্ষার নাম বা আইডি খুঁজুন...', 'Search exam title or ID...')}
+                  className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-xs text-white"
+                />
+              </div>
+
+              <select
+                value={examManageSeg}
+                onChange={(e) => setExamManageSeg(e.target.value)}
+                className="px-3 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-xs text-white"
+              >
+                <option value="all">{bn('সব বিভাগ', 'All Segments')}</option>
+                {segments.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {bn(s.nameBn, s.nameEn)}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={examManageStatus}
+                onChange={(e) => setExamManageStatus(e.target.value as 'all' | Exam['status'])}
+                className="px-3 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-xs text-white"
+              >
+                <option value="all">{bn('সকল অবস্থা', 'All Statuses')}</option>
+                <option value="live">{bn('শুধুমাত্র লাইভ এক্সাম (Live)', 'Live Exams Only')}</option>
+                <option value="practice">{bn('প্র্যাকটিস (Practice)', 'Practice Only')}</option>
+                <option value="upcoming">{bn('আসন্ন (Upcoming)', 'Upcoming')}</option>
+                <option value="archived">{bn('আর্কাইভ (Archived)', 'Archived')}</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            {filteredManageExams.length === 0 ? (
+              <div className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-8 text-center text-xs text-slate-400">
+                {bn('ফিল্টারের সাথে মিলে এমন কোনো পরীক্ষা পাওয়া যায়নি।', 'No matching exams found.')}
+              </div>
+            ) : (
+              filteredManageExams.slice(0, examManageLimit).map((ex) => {
+                const seg = segments.find((s) => s.id === ex.segmentId);
+                const isLive = ex.status === 'live';
+                const isBusy = updatingExamId === ex.id;
+                return (
+                  <div
+                    key={ex.id}
+                    className={`rounded-2xl p-4 border flex flex-col lg:flex-row lg:items-center justify-between gap-3 transition-colors ${
+                      isLive
+                        ? 'bg-emerald-950/35 border-emerald-500/50'
+                        : 'bg-[#0b3624] border-[#174a35]/80'
+                    }`}
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide border ${
+                            ex.status === 'live'
+                              ? 'bg-red-500/20 border-red-400/60 text-red-200'
+                              : ex.status === 'upcoming'
+                                ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                                : ex.status === 'archived'
+                                  ? 'bg-slate-700/60 border-slate-500/50 text-slate-300'
+                                  : 'bg-indigo-500/20 border-indigo-400/40 text-indigo-200'
+                          }`}
+                        >
+                          {ex.status === 'live' ? bn('লাইভ এক্সাম', 'LIVE EXAM') : ex.status}
+                        </span>
+                        {seg && (
+                          <span className="text-[11px] font-semibold text-emerald-300">
+                            {bn(seg.nameBn, seg.nameEn)}
+                          </span>
+                        )}
+                        {ex.fromFirestore && (
+                          <span className="text-[10px] text-cyan-300 font-semibold">
+                            · {bn('ক্লাউড সিংকড', 'Cloud Synced')}
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="text-sm sm:text-base font-bold text-white truncate">
+                        {bn(ex.titleBn, ex.titleEn)}
+                      </h3>
+                      <div className="text-[11px] text-slate-400 tabular-nums flex items-center gap-2 flex-wrap">
+                        <span>{ex.totalQuestions} {bn('টি প্রশ্ন', 'Qs')}</span>
+                        <span>·</span>
+                        <span>{ex.durationMinutes} {bn('মিনিট', 'min')}</span>
+                        <span>·</span>
+                        <span>-{ex.negativeMarkPerWrong}</span>
+                        <span className="text-slate-500">· ID: {ex.id}</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap shrink-0">
+                      <select
+                        value={ex.status}
+                        disabled={isBusy}
+                        onChange={async (e) => {
+                          const nextSt = e.target.value as Exam['status'];
+                          if (nextSt === ex.status) return;
+                          setUpdatingExamId(ex.id);
+                          try {
+                            await updateExamStatus(ex, nextSt);
+                          } finally {
+                            setUpdatingExamId(null);
+                          }
+                        }}
+                        className="px-3 py-2 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-xs font-semibold text-white disabled:opacity-60"
+                      >
+                        <option value="live">{bn('লাইভ (Live)', 'Live')}</option>
+                        <option value="practice">{bn('প্র্যাকটিস (Practice)', 'Practice')}</option>
+                        <option value="upcoming">{bn('আসন্ন (Upcoming)', 'Upcoming')}</option>
+                        <option value="archived">{bn('আর্কাইভ (Archived)', 'Archived')}</option>
+                      </select>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={async () => {
+                          setUpdatingExamId(ex.id);
+                          try {
+                            await updateExamStatus(ex, isLive ? 'practice' : 'live');
+                          } finally {
+                            setUpdatingExamId(null);
+                          }
+                        }}
+                        className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition-colors disabled:opacity-60 ${
+                          isLive
+                            ? 'bg-slate-700 hover:bg-slate-600 border border-slate-500/60 text-slate-100'
+                            : 'bg-red-600 hover:bg-red-500 text-white shadow-lg shadow-red-950/40'
+                        }`}
+                      >
+                        {isBusy ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Radio className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {isLive
+                            ? bn('লাইভ বন্ধ করুন (Practice)', 'Move to Practice')
+                            : bn('লাইভ এক্সাম ঘোষণা করুন', 'Declare Live Exam')}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+
+            {examManageLimit < filteredManageExams.length && (
+              <div className="pt-2 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setExamManageLimit((prev) => prev + 30)}
+                  className="px-5 py-2.5 rounded-xl bg-[#10452f] hover:bg-[#15573c] border border-indigo-500/40 text-xs font-bold text-indigo-200 transition-colors"
+                >
+                  {bn(
+                    `আরও পরীক্ষা দেখুন (${examManageLimit}/${filteredManageExams.length})`,
+                    `Load More Exams (${examManageLimit}/${filteredManageExams.length})`
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* TAB 2: EDIT EXISTING PAPERS & QUESTIONS */}
       {activeTab === 'edit' && (
         <div className="space-y-4">
@@ -2655,7 +2895,7 @@ a) 48  b) 58  c) 79  d) 100
               <div className="text-xs font-extrabold text-indigo-200">
                 {bn('নির্বাচিত প্রশ্নপত্র ও পরীক্ষার তথ্য সম্পাদনা', 'Edit Selected Paper & Exam Metadata')}
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
                 <input
                   type="text"
                   value={examEditMeta.titleBn}
@@ -2672,6 +2912,16 @@ a) 48  b) 58  c) 79  d) 100
                       {bn(s.nameBn, s.nameEn)}
                     </option>
                   ))}
+                </select>
+                <select
+                  value={examEditMeta.status}
+                  onChange={(e) => setExamEditMeta({ ...examEditMeta, status: e.target.value as Exam['status'] })}
+                  className="px-3 py-2 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-xs font-bold text-white"
+                >
+                  <option value="live">{bn('লাইভ এক্সাম (Live)', 'Live Exam')}</option>
+                  <option value="practice">{bn('প্র্যাকটিস (Practice)', 'Practice')}</option>
+                  <option value="upcoming">{bn('আসন্ন (Upcoming)', 'Upcoming')}</option>
+                  <option value="archived">{bn('আর্কাইভ (Archived)', 'Archived')}</option>
                 </select>
                 <input
                   type="number"

@@ -10,6 +10,7 @@ export const AdsterraSidebarBanner: React.FC = () => {
         <iframe
           title="Advertisement Banner"
           src="/ads/sidebar-banner.html"
+          loading="lazy"
           width={160}
           height={300}
           scrolling="no"

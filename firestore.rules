@@ -185,7 +185,7 @@ service cloud.firestore {
           'totalMarks', 'marksObtained', 'accuracyPercent', 'passed', 'submittedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'uid', 'examId', 'examTitle', 'segmentId', 'studentName',
+          'id', 'uid', 'examId', 'examTitle', 'segmentId', 'examStatus', 'studentName',
           'totalQuestions', 'correctCount', 'wrongCount', 'unansweredCount',
           'totalMarks', 'marksObtained', 'accuracyPercent', 'passed', 'submittedAt'
         ])
@@ -194,6 +194,7 @@ service cloud.firestore {
         && isValidId(data.examId)
         && data.examTitle is string && data.examTitle.size() >= 1 && data.examTitle.size() <= 300
         && isValidId(data.segmentId)
+        && (!('examStatus' in data) || data.examStatus in ['live', 'practice', 'upcoming', 'archived'])
         && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
         && data.totalQuestions is number && data.totalQuestions >= 1 && data.totalQuestions <= 500
         && data.correctCount is number && data.correctCount >= 0 && data.correctCount <= data.totalQuestions
@@ -209,12 +210,12 @@ service cloud.firestore {
 
     function isValidLeaderboardEntry(data) {
       return data.keys().hasAll([
-          'id', 'uid', 'studentName', 'examId', 'examTitle', 'segmentId',
+          'id', 'uid', 'studentName', 'examId', 'examTitle', 'segmentId', 'examStatus',
           'totalQuestions', 'correctCount', 'wrongCount', 'unansweredCount',
           'totalMarks', 'marksObtained', 'accuracyPercent', 'passed', 'submittedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'uid', 'studentName', 'examId', 'examTitle', 'segmentId',
+          'id', 'uid', 'studentName', 'examId', 'examTitle', 'segmentId', 'examStatus',
           'totalQuestions', 'correctCount', 'wrongCount', 'unansweredCount',
           'totalMarks', 'marksObtained', 'accuracyPercent', 'passed', 'submittedAt'
         ])
@@ -224,6 +225,7 @@ service cloud.firestore {
         && isValidId(data.examId)
         && data.examTitle is string && data.examTitle.size() >= 1 && data.examTitle.size() <= 300
         && isValidId(data.segmentId)
+        && data.examStatus == 'live'
         && data.totalQuestions is number && data.totalQuestions >= 1 && data.totalQuestions <= 500
         && data.correctCount is number && data.correctCount >= 0 && data.correctCount <= data.totalQuestions
         && data.wrongCount is number && data.wrongCount >= 0 && data.wrongCount <= data.totalQuestions
@@ -387,9 +389,16 @@ service cloud.firestore {
         && incoming().uid == request.auth.uid
         && incoming().submittedAt == request.time
         && (
-          exists(/databases/$(database)/documents/exams/$(incoming().examId)) ||
-          incoming().examId.matches('^exam-(bcs|primary|ntrca|bank|railway|govt|ministry|defence|previous|other)-mt-(0[1-9]|1[0-9]|20)$') ||
-          incoming().examId in ['exam-bcs-live-1', 'exam-primary-live-1', 'exam-bank-practice-1', 'exam-prev-upcoming-1']
+          (
+            exists(/databases/$(database)/documents/exams/$(incoming().examId)) &&
+            get(/databases/$(database)/documents/exams/$(incoming().examId)).data.status == 'live'
+          ) ||
+          (
+            !exists(/databases/$(database)/documents/exams/$(incoming().examId)) && (
+              incoming().examId.matches('^exam-(bcs|primary|ntrca|bank|railway|govt|ministry|defence|previous|other)-mt-01$') ||
+              incoming().examId in ['exam-bcs-live-1', 'exam-primary-live-1']
+            )
+          )
         );
       allow update, delete: if isValidId(entryId) && isAdmin();
     }

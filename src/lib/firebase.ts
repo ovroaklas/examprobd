@@ -314,6 +314,10 @@ export function toFirestoreAttemptOrLeaderboardPayload(att: ExamAttempt, uid: st
   const tm = Math.max(1, Math.min(1000, Number(att.totalMarks) || tq));
   const mo = Number(Math.max(0, Math.min(tm, Number(att.marksObtained) || 0)).toFixed(2));
   const acc = Math.max(0, Math.min(100, Math.round(Number(att.accuracyPercent) || 0)));
+  const examStatus: Exam['status'] =
+    att.examStatus && ['live', 'practice', 'upcoming', 'archived'].includes(att.examStatus)
+      ? att.examStatus
+      : 'practice';
 
   return {
     id: sanitizeDocId(att.id, 'att'),
@@ -322,6 +326,7 @@ export function toFirestoreAttemptOrLeaderboardPayload(att: ExamAttempt, uid: st
     examId: sanitizeDocId(att.examId, 'exam'),
     examTitle: truncStr(att.examTitle || 'মডেল টেস্ট', 300) || 'মডেল টেস্ট',
     segmentId: sanitizeDocId(att.segmentId || 'seg-other', 'seg'),
+    examStatus,
     totalQuestions: tq,
     correctCount: cc,
     wrongCount: wc,
@@ -332,6 +337,20 @@ export function toFirestoreAttemptOrLeaderboardPayload(att: ExamAttempt, uid: st
     passed: Boolean(att.passed),
     submittedAt: serverTimestamp(),
   };
+}
+
+export function isAttemptFromLiveExam(
+  att: Pick<ExamAttempt, 'examId' | 'examStatus'>,
+  examStatusById?: Map<string, Exam['status']>
+): boolean {
+  const knownStatus = examStatusById?.get(att.examId);
+  if (knownStatus !== undefined) return knownStatus === 'live';
+  if (att.examStatus !== undefined) return att.examStatus === 'live';
+  return (
+    /^exam-(bcs|primary|ntrca|bank|railway|govt|ministry|defence|previous|other)-mt-01$/.test(att.examId) ||
+    att.examId === 'exam-bcs-live-1' ||
+    att.examId === 'exam-primary-live-1'
+  );
 }
 
 export function hydrateFirestoreQuestion(d: Record<string, unknown>): Question {
@@ -428,6 +447,9 @@ export function hydrateFirestoreAttempt(d: Record<string, unknown>): ExamAttempt
     examId: String(d.examId || ''),
     examTitle: String(d.examTitle || ''),
     segmentId: String(d.segmentId || 'seg-other'),
+    examStatus: (['live', 'practice', 'upcoming', 'archived'].includes(String(d.examStatus))
+      ? d.examStatus
+      : undefined) as Exam['status'] | undefined,
     studentName: String(d.studentName || 'শিক্ষার্থী'),
     submittedAt: subIso,
     totalQuestions: Number(d.totalQuestions) || 1,
@@ -524,9 +546,12 @@ export async function saveAttemptAndLeaderboardToFirestore(att: ExamAttempt, use
   if (!user.emailVerified) return;
   const attId = sanitizeDocId(att.id, 'att');
   const payload = toFirestoreAttemptOrLeaderboardPayload(att, user.uid);
+  const isLive = payload.examStatus === 'live';
   const batch = writeBatch(db);
   batch.set(doc(db, 'attempts', attId), payload);
-  batch.set(doc(db, 'leaderboards', attId), payload);
+  if (isLive) {
+    batch.set(doc(db, 'leaderboards', attId), payload);
+  }
   try {
     await batch.commit();
   } catch (err) {

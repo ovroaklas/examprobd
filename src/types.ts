@@ -124,6 +124,7 @@ export interface ExamAttempt {
   examId: string;
   examTitle: string;
   segmentId: string;
+  examStatus?: Exam['status'];
   studentName: string;
   submittedAt: string;
   totalQuestions: number;

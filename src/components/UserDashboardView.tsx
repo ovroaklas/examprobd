@@ -13,6 +13,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { isAttemptFromLiveExam } from '../lib/firebase';
 import { McqCard } from './McqCard';
 
 export const UserDashboardView: React.FC = () => {
@@ -29,9 +30,16 @@ export const UserDashboardView: React.FC = () => {
     updateProfile,
     segments,
     questions,
+    exams,
     userAttempts,
     navigate,
   } = useApp();
+
+  const examStatusById = useMemo(() => {
+    const map = new Map<string, (typeof exams)[number]['status']>();
+    exams.forEach((e) => map.set(e.id, e.status));
+    return map;
+  }, [exams]);
 
   const [nameInput, setNameInput] = useState(profile.name);
   const [targetSegInput, setTargetSegInput] = useState(profile.targetSegmentId);
@@ -350,7 +358,15 @@ export const UserDashboardView: React.FC = () => {
               </div>
             ) : (
               <div className="space-y-3">
-                {userAttempts.map((att) => (
+                <div className="p-3 rounded-xl bg-indigo-950/35 border border-indigo-500/30 text-xs text-indigo-200">
+                  {bn(
+                    'আপনার দেওয়া লাইভ ও প্র্যাকটিস সকল পরীক্ষার ফলাফল এখানে নিজ প্রোফাইলে সংরক্ষিত থাকে। শুধুমাত্র লাইভ এক্সামের নম্বর গ্লোবাল লিডারবোর্ডে যায়।',
+                    'All your Live and Practice exam attempts are saved here in your Profile. Only Live Exam scores appear on the Global Leaderboard.'
+                  )}
+                </div>
+                {userAttempts.map((att) => {
+                  const isLiveAtt = isAttemptFromLiveExam(att, examStatusById);
+                  return (
                   <div
                     key={att.id}
                     className="p-4 rounded-xl bg-[#062317] border border-[#174a35] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -358,6 +374,15 @@ export const UserDashboardView: React.FC = () => {
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <h3 className="text-sm font-bold text-white truncate">{att.examTitle}</h3>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            isLiveAtt
+                              ? 'bg-indigo-500/20 text-indigo-200 border border-indigo-400/40'
+                              : 'bg-slate-700/50 text-slate-300 border border-slate-500/40'
+                          }`}
+                        >
+                          {isLiveAtt ? bn('লাইভ এক্সাম', 'Live Exam') : bn('প্রোফাইল রেকর্ড', 'Practice / Profile')}
+                        </span>
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                             att.passed
@@ -391,7 +416,8 @@ export const UserDashboardView: React.FC = () => {
                       </div>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
