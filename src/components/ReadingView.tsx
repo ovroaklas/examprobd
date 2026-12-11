@@ -117,6 +117,60 @@ function getBcsSortScore(name: string): number {
   return num - penalty;
 }
 
+type BankPreviousSlotId = 'senior-officer' | 'officer-general' | 'cash' | 'rural-credit';
+
+interface BankPreviousSlotConfig {
+  id: BankPreviousSlotId;
+  titleBn: string;
+  titleEn: string;
+  subtitleBn: string;
+  subtitleEn: string;
+}
+
+const BANK_PREVIOUS_SLOTS: BankPreviousSlotConfig[] = [
+  {
+    id: 'senior-officer',
+    titleBn: 'কম্বাইন্ড ব্যাংক সিনিয়র অফিসার',
+    titleEn: 'Combined Bank Senior Officer',
+    subtitleBn: 'সমন্বিত ব্যাংকগুলোর সিনিয়র অফিসার নিয়োগ পরীক্ষার বিগত প্রশ্নপত্র ও সমাধান।',
+    subtitleEn: 'Previous question papers & solutions for Combined Bank Senior Officer exams.',
+  },
+  {
+    id: 'officer-general',
+    titleBn: 'কম্বাইন্ড ব্যাংক অফিসার জেনারেল',
+    titleEn: 'Combined Bank Officer (General)',
+    subtitleBn: 'সমন্বিত ব্যাংকগুলোর অফিসার (জেনারেল) নিয়োগ পরীক্ষার বিগত প্রশ্নপত্র ও সমাধান।',
+    subtitleEn: 'Previous question papers & solutions for Combined Bank Officer (General) exams.',
+  },
+  {
+    id: 'cash',
+    titleBn: 'কম্বাইন্ড ব্যাংক ক্যাশ',
+    titleEn: 'Combined Bank Officer (Cash)',
+    subtitleBn: 'সমন্বিত ব্যাংকগুলোর অফিসার (ক্যাশ) নিয়োগ পরীক্ষার বিগত প্রশ্নপত্র ও সমাধান।',
+    subtitleEn: 'Previous question papers & solutions for Combined Bank Officer (Cash) exams.',
+  },
+  {
+    id: 'rural-credit',
+    titleBn: 'কম্বাইন্ড ব্যাংক রুরাল ক্রেডিট',
+    titleEn: 'Combined Bank Rural Credit',
+    subtitleBn: 'সমন্বিত ব্যাংকগুলোর অফিসার (রুরাল ক্রেডিট) নিয়োগ পরীক্ষার বিগত প্রশ্নপত্র ও সমাধান।',
+    subtitleEn: 'Previous question papers & solutions for Combined Bank Rural Credit exams.',
+  },
+];
+
+function getBankPreviousSlotId(paperName: string): BankPreviousSlotId {
+  if (/রুরাল\s*ক্রেডিট|rural\s*credit|\brc\b/i.test(paperName)) {
+    return 'rural-credit';
+  }
+  if (/ক্যাশ|\bcash\b/i.test(paperName)) {
+    return 'cash';
+  }
+  if (/(?:অফিসার|officer).*(?:জেনারেল|সাধারণ|general)/i.test(paperName)) {
+    return 'officer-general';
+  }
+  return 'senior-officer';
+}
+
 export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 'previous_year' }> = ({
   modeType,
 }) => {
@@ -132,6 +186,7 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
     goBack,
     registerBackHandler,
     ensureSeedScope,
+    seedStatus,
   } = useApp();
 
   const [search, setSearch] = useState('');
@@ -140,13 +195,15 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
   const [visibleCount, setVisibleCount] = useState(50);
 
-  // 3-step state for Previous Year Questions: Category -> Exam Paper -> Questions
+  // 3-step state for Previous Year Questions: Category -> (Bank Sub-slot ->) Exam Paper -> Questions
   const [prevCategoryId, setPrevCategoryId] = useState<string | null>(null);
+  const [prevBankSlot, setPrevBankSlot] = useState<BankPreviousSlotId | null>(null);
   const [prevPaperFilter, setPrevPaperFilter] = useState<string | null>(null);
   const [prevSubjectFilter, setPrevSubjectFilter] = useState<string>('all');
   const [paperSearch, setPaperSearch] = useState('');
 
   const prevCategoryIdRef = useRef<string | null>(null);
+  const prevBankSlotRef = useRef<BankPreviousSlotId | null>(null);
   const prevPaperFilterRef = useRef<string | null>(null);
 
   const prevOnly = modeType === 'previous_year';
@@ -156,22 +213,29 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
   }, [prevCategoryId]);
 
   useEffect(() => {
+    prevBankSlotRef.current = prevBankSlot;
+  }, [prevBankSlot]);
+
+  useEffect(() => {
     prevPaperFilterRef.current = prevPaperFilter;
   }, [prevPaperFilter]);
 
   useEffect(() => {
     setVisibleCount(50);
-  }, [modeType, readingSegFilter, bookmarkedOnly, search, prevCategoryId, prevPaperFilter, prevSubjectFilter]);
+  }, [modeType, readingSegFilter, bookmarkedOnly, search, prevCategoryId, prevBankSlot, prevPaperFilter, prevSubjectFilter]);
 
   useEffect(() => {
     if (prevOnly) {
       void ensureSeedScope('previous', { fastMode: true });
       const nextCat = readingSegFilter !== 'all' ? readingSegFilter : null;
       prevCategoryIdRef.current = nextCat;
+      prevBankSlotRef.current = null;
       prevPaperFilterRef.current = null;
       setPrevCategoryId(nextCat);
+      setPrevBankSlot(null);
       setPrevPaperFilter(null);
       setPrevSubjectFilter('all');
+      setPaperSearch('');
       setSearch('');
       setBookmarkedOnly(false);
     }
@@ -187,11 +251,19 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
         setSearch('');
         return true;
       }
+      if (prevBankSlotRef.current !== null) {
+        prevBankSlotRef.current = null;
+        setPrevBankSlot(null);
+        setPaperSearch('');
+        return true;
+      }
       if (prevCategoryIdRef.current !== null) {
         prevCategoryIdRef.current = null;
         setPrevCategoryId(null);
+        setPrevBankSlot(null);
         setPrevPaperFilter(null);
         setPrevSubjectFilter('all');
+        setPaperSearch('');
         setReadingSegFilter('all');
         setSearch('');
         return true;
@@ -403,7 +475,7 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
     const bcsMatch = toEnDigits(paperName).match(/^(\d+)/);
     const firstIdPrefix = (paperQs[0]?.id || '').replace(/-q-\d+$/, '');
     const paperSlug =
-      (seg.id === 'seg-primary-head' || seg.id === 'seg-ntrca') && firstIdPrefix
+      (seg.id === 'seg-primary-head' || seg.id === 'seg-ntrca' || seg.id === 'seg-bank') && firstIdPrefix
         ? firstIdPrefix
         : bcsMatch
           ? `bcs-${bcsMatch[1]}-${paperName.length}-${totalQuestions}`
@@ -476,8 +548,10 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
                 type="button"
                 onClick={() => {
                   setPrevCategoryId(segment.id);
+                  setPrevBankSlot(null);
                   setPrevPaperFilter(null);
                   setPrevSubjectFilter('all');
+                  setPaperSearch('');
                   setSearch('');
                 }}
                 className={`group text-left rounded-2xl p-4 sm:p-5 border transition-all flex flex-col justify-between gap-3 active:scale-[0.99] ${
@@ -541,22 +615,133 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
     );
   }
 
-  // --- PREVIOUS YEAR: STEP 2 (EXAM PAPER LIST INSIDE CATEGORY, e.g. ৫০তম বিসিএস) ---
+  // --- PREVIOUS YEAR: STEP 2 (EXAM PAPER LIST INSIDE CATEGORY, e.g. ৫০তম বিসিএস / ব্যাংক পরীক্ষার স্লট) ---
   if (prevOnly && activePrevCategory && prevPaperFilter === null) {
     const catTitle = getPrevCategoryLabel(
       activePrevCategory.segment.id,
       activePrevCategory.segment.nameBn,
       activePrevCategory.segment.nameEn
     );
+    const isBankCat = activePrevCategory.segment.id === 'seg-bank';
+    const activeBankSlotConfig = isBankCat && prevBankSlot
+      ? BANK_PREVIOUS_SLOTS.find((s) => s.id === prevBankSlot) || null
+      : null;
+
+    const displayedPapers =
+      isBankCat && prevBankSlot
+        ? activePrevCategory.papers.filter((p) => getBankPreviousSlotId(p.name) === prevBankSlot)
+        : activePrevCategory.papers;
+    const displayedQuestionCount = displayedPapers.reduce((acc, p) => acc + p.count, 0);
+
+    const renderPaperCard = (paper: { name: string; count: number; latestYear: number }) => {
+      const isLatestBcs =
+        activePrevCategory.segment.id === 'seg-bcs' &&
+        extractBcsNumber(paper.name) === bcsRange.max &&
+        !/মেডিকেল|ডেন্টাল|বাতিলকৃত/i.test(paper.name);
+      const is50th = paper.name.includes('৫০তম বিসিএস');
+      const estMinutes =
+        activePrevCategory.segment.id === 'seg-primary-head'
+          ? 80
+          : paper.count >= 200
+            ? 120
+            : paper.count >= 100
+              ? 60
+              : Math.max(30, Math.ceil(paper.count * 0.6));
+      const negMark = activePrevCategory.segment.defaultNegativeMark ?? 0.5;
+      return (
+        <div
+          key={paper.name}
+          className={`rounded-2xl p-5 border flex flex-col justify-between gap-4 transition-all ${
+            isLatestBcs
+              ? 'bg-[#0e432d] border-amber-400/55 shadow-lg shadow-emerald-950/50'
+              : 'bg-[#0b3624] border-[#174a35]/85'
+          }`}
+        >
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-amber-300">
+                {paper.latestYear > 0
+                  ? bn(`পরীক্ষার সাল: ${toBnDigits(paper.latestYear)}`, `Year: ${paper.latestYear}`)
+                  : bn('বিগত প্রশ্নপত্র', 'Past Paper')}
+              </span>
+              {isLatestBcs && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-400/20 border border-amber-400/50 text-[10px] font-extrabold text-amber-200">
+                  <Sparkles className="w-3 h-3" />
+                  {bn('নতুন যুক্ত', 'Featured')}
+                </span>
+              )}
+            </div>
+
+            <h2 className="text-xl font-extrabold text-white mt-1.5">
+              {is50th ? bn('৫০তম বিসিএস', '50th BCS') : paper.name}
+            </h2>
+            <p className="text-xs text-slate-300 mt-1">{paper.name}</p>
+
+            <div className="mt-3 flex flex-wrap gap-2 text-[11px] font-semibold text-slate-200 tabular-nums">
+              <span className="px-2.5 py-1 rounded-lg bg-[#062317] border border-[#174a35]">
+                {bn(`${toBnDigits(paper.count)}টি প্রশ্ন`, `${paper.count} Questions`)}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-[#062317] border border-[#174a35]">
+                {bn(`সময়: ${toBnDigits(estMinutes)} মি.`, `${estMinutes} Min`)}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-[#062317] border border-[#174a35] text-rose-300">
+                {bn(`নেগেটিভ: -${toBnDigits(negMark)}`, `Negative: -${negMark}`)}
+              </span>
+            </div>
+          </div>
+
+          <div className="pt-3 border-t border-[#174a35]/80 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => handleStartPreviousPaperExam(paper.name)}
+              className="w-full py-2.5 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors active:scale-[0.98]"
+            >
+              <Play className="w-4 h-4 fill-white shrink-0" />
+              <span>{bn('পরীক্ষা দিন', 'Take Exam')}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setPrevPaperFilter(paper.name);
+                setPrevSubjectFilter('all');
+                setSearch('');
+                setVisibleCount(50);
+              }}
+              className="w-full py-2.5 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors active:scale-[0.98]"
+            >
+              <BookOpen className="w-4 h-4 shrink-0" />
+              <span>{bn('উত্তরসহ প্রশ্ন পড়ুন', 'Read with Answers')}</span>
+            </button>
+          </div>
+        </div>
+      );
+    };
+
     return (
       <div className="my-5 space-y-5">
         <div className="flex items-center gap-2 flex-wrap">
+          {activeBankSlotConfig ? (
+            <button
+              type="button"
+              onClick={() => {
+                setPrevBankSlot(null);
+                setPaperSearch('');
+              }}
+              className="px-3.5 py-2 rounded-xl bg-[#10452f] border border-[#1e5c42]/60 text-sm font-semibold text-slate-100 hover:border-indigo-500 inline-flex items-center gap-1.5"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>{catTitle}</span>
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => {
               setPrevCategoryId(null);
+              setPrevBankSlot(null);
               setPrevPaperFilter(null);
               setPrevSubjectFilter('all');
+              setPaperSearch('');
               setReadingSegFilter('all');
               setSearch('');
             }}
@@ -576,155 +761,173 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
 
         <section className="rounded-3xl p-5 sm:p-6 bg-gradient-to-br from-[#0d3e2a] via-[#114c34] to-[#0b3624] border border-[#1e5c42]/60">
           <div className="text-xs font-bold text-amber-300">
-            {bn('বিগত প্রশ্ন › ক্যাটেগরি', 'Previous Questions › Category')}
+            {activeBankSlotConfig
+              ? `${bn('বিগত প্রশ্ন', 'Previous Questions')} › ${catTitle}`
+              : bn('বিগত প্রশ্ন › ক্যাটেগরি', 'Previous Questions › Category')}
           </div>
           <h1 className="text-2xl font-extrabold text-white mt-1">
-            {catTitle}{' '}
+            {activeBankSlotConfig ? bn(activeBankSlotConfig.titleBn, activeBankSlotConfig.titleEn) : catTitle}{' '}
             <span className="text-base font-bold text-amber-300 tabular-nums">
-              ({bn(`${toBnDigits(activePrevCategory.papers.length)}টি প্রশ্নপত্র · ${toBnDigits(activePrevCategory.count)} প্রশ্ন`, `${activePrevCategory.papers.length} Papers · ${activePrevCategory.count} Qs`)})
+              ({bn(
+                `${toBnDigits(displayedPapers.length)}টি প্রশ্নপত্র · ${toBnDigits(displayedQuestionCount)} প্রশ্ন`,
+                `${displayedPapers.length} Papers · ${displayedQuestionCount} Qs`
+              )})
             </span>
           </h1>
-            <p className="text-xs sm:text-sm text-slate-300 mt-1.5">
-            {bn(
-              'প্রশ্নপত্রে প্রবেশের পূর্বে আপনার পছন্দের পদ্ধতি বেছে নিন — পরীক্ষা দিন অথবা উত্তরসহ প্রশ্ন পড়ুন।',
-              'Choose how you want to practice this paper — Take Exam or Read with Answers.'
-            )}
+          <p className="text-xs sm:text-sm text-slate-300 mt-1.5">
+            {isBankCat && !activeBankSlotConfig
+              ? bn(
+                  'ব্যাংক পরীক্ষার পদ অনুযায়ী নিচের যেকোনো একটি বাটনে প্রবেশ করুন — কম্বাইন্ড ব্যাংক সিনিয়র অফিসার, অফিসার জেনারেল, ক্যাশ অথবা রুরাল ক্রেডিট।',
+                  'Select a Combined Bank exam category below — Senior Officer, Officer General, Cash, or Rural Credit.'
+                )
+              : bn(
+                  'প্রশ্নপত্রে প্রবেশের পূর্বে আপনার পছন্দের পদ্ধতি বেছে নিন — পরীক্ষা দিন অথবা উত্তরসহ প্রশ্ন পড়ুন।',
+                  'Choose how you want to practice this paper — Take Exam or Read with Answers.'
+                )}
           </p>
         </section>
 
-        {activePrevCategory.papers.length > 6 && (
-          <div>
-            <input
-              type="search"
-              value={paperSearch}
-              onChange={(e) => setPaperSearch(e.target.value)}
-              placeholder={
-                activePrevCategory.segment.id === 'seg-primary-head'
-                  ? bn(
-                      'প্রশ্নপত্র খুঁজুন (যেমন: ২০১২, ২০০৯, নাগলিঙ্গম, গোলাপ, পদ্ম)...',
-                      'Search paper (e.g. 2012, 2009, Golap, Padma)...'
-                    )
-                  : activePrevCategory.segment.id === 'seg-ntrca'
-                    ? bn(
-                        'প্রশ্নপত্র খুঁজুন (যেমন: ১৮তম, ১৭তম, কলেজ, স্কুল, ২০২৩)...',
-                        'Search NTRCA paper (e.g. 18th, 17th, College, School, 2023)...'
-                      )
-                    : bn(
-                        `বিসিএস প্রশ্নপত্র খুঁজুন (যেমন: ${toBnDigits(bcsRange.max)}তম, ৪৫তম, ৩৮তম, মেডিকেল, ১০ম)...`,
-                        `Search BCS paper (e.g. ${toEnOrdinal(bcsRange.max)}, 45th, 38th, Medical, 10th)...`
-                      )
-              }
-              className="w-full sm:w-96 px-4 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-white placeholder:text-slate-400"
-            />
-          </div>
-        )}
-
-        {activePrevCategory.papers.length === 0 ? (
-          <div className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-8 text-center">
-            <p className="text-sm text-slate-300">
-              {bn(
-                `এই ক্যাটেগরিতে এখনো কোনো বিগত বছরের প্রশ্ন যুক্ত করা হয়নি। ${toBnDigits(bcsRange.min)} থেকে ${toBnDigits(bcsRange.max)} তম বিসিএসের সকল প্রশ্ন ওই বিসিএস ক্যাটেগরিতে রয়েছে।`,
-                `No past-year paper has been added to this category yet. All ${toEnOrdinal(bcsRange.min)} to ${toEnOrdinal(bcsRange.max)} BCS papers are available in that BCS category.`
-              )}
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {activePrevCategory.papers
-              .filter((paper) => {
-                const q = paperSearch.trim().toLowerCase();
-                if (!q) return true;
-                return (
-                  paper.name.toLowerCase().includes(q) ||
-                  toEnDigits(paper.name).toLowerCase().includes(q) ||
-                  String(paper.latestYear).includes(toEnDigits(q))
+        {isBankCat && !activeBankSlotConfig ? (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {BANK_PREVIOUS_SLOTS.map((slot) => {
+                const slotPapers = activePrevCategory.papers.filter(
+                  (p) => getBankPreviousSlotId(p.name) === slot.id
                 );
-              })
-              .map((paper) => {
-              const isLatestBcs =
-                activePrevCategory.segment.id === 'seg-bcs' &&
-                extractBcsNumber(paper.name) === bcsRange.max &&
-                !/মেডিকেল|ডেন্টাল|বাতিলকৃত/i.test(paper.name);
-              const is50th = paper.name.includes('৫০তম বিসিএস');
-              const estMinutes =
-                activePrevCategory.segment.id === 'seg-primary-head'
-                  ? 80
-                  : paper.count >= 200
-                    ? 120
-                    : paper.count >= 100
-                      ? 60
-                      : Math.max(30, Math.ceil(paper.count * 0.6));
-              const negMark = activePrevCategory.segment.defaultNegativeMark ?? 0.5;
-              return (
-                <div
-                  key={paper.name}
-                  className={`rounded-2xl p-5 border flex flex-col justify-between gap-4 transition-all ${
-                    isLatestBcs
-                      ? 'bg-[#0e432d] border-amber-400/55 shadow-lg shadow-emerald-950/50'
-                      : 'bg-[#0b3624] border-[#174a35]/85'
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-bold text-amber-300">
-                        {paper.latestYear > 0
-                          ? bn(`পরীক্ষার সাল: ${toBnDigits(paper.latestYear)}`, `Year: ${paper.latestYear}`)
-                          : bn('বিগত প্রশ্নপত্র', 'Past Paper')}
-                      </span>
-                      {isLatestBcs && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-400/20 border border-amber-400/50 text-[10px] font-extrabold text-amber-200">
-                          <Sparkles className="w-3 h-3" />
-                          {bn('নতুন যুক্ত', 'Featured')}
+                const slotQuestionCount = slotPapers.reduce((acc, p) => acc + p.count, 0);
+                return (
+                  <button
+                    key={slot.id}
+                    type="button"
+                    onClick={() => {
+                      setPrevBankSlot(slot.id);
+                      setPaperSearch('');
+                    }}
+                    className={`group text-left rounded-2xl p-5 border transition-all flex flex-col justify-between gap-4 active:scale-[0.99] ${
+                      slotPapers.length > 0
+                        ? 'bg-[#0e432d] border-amber-400/50 hover:border-amber-300 shadow-lg shadow-emerald-950/50'
+                        : 'bg-[#0b3624] border-[#174a35]/85 hover:border-emerald-400/50 hover:bg-[#0e402b]'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-emerald-300 truncate">
+                          {slot.titleEn}
                         </span>
-                      )}
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 border ${
+                            slotPapers.length > 0
+                              ? 'bg-amber-400/20 border-amber-400/50 text-amber-200'
+                              : 'bg-[#062317] border-[#174a35] text-slate-300'
+                          }`}
+                        >
+                          {slotPapers.length > 0
+                            ? bn(`${toBnDigits(slotPapers.length)}টি প্রশ্নপত্র`, `${slotPapers.length} Papers`)
+                            : !seedStatus.previousLoaded && slot.id === 'senior-officer'
+                              ? bn('লোড হচ্ছে...', 'Loading...')
+                              : bn('প্রস্তুত হচ্ছে', 'Coming Soon')}
+                        </span>
+                      </div>
+
+                      <h2 className="text-lg sm:text-xl font-extrabold text-white mt-1.5 group-hover:text-emerald-200 transition-colors">
+                        {bn(slot.titleBn, slot.titleEn)}
+                      </h2>
+                      <p className="text-xs text-slate-300 mt-1.5 line-clamp-2">
+                        {bn(slot.subtitleBn, slot.subtitleEn)}
+                      </p>
                     </div>
 
-                    <h2 className="text-xl font-extrabold text-white mt-1.5">
-                      {is50th ? bn('৫০তম বিসিএস', '50th BCS') : paper.name}
-                    </h2>
-                    <p className="text-xs text-slate-300 mt-1">{paper.name}</p>
-
-                    <div className="mt-3 flex flex-wrap gap-2 text-[11px] font-semibold text-slate-200 tabular-nums">
-                      <span className="px-2.5 py-1 rounded-lg bg-[#062317] border border-[#174a35]">
-                        {bn(`${toBnDigits(paper.count)}টি প্রশ্ন`, `${paper.count} Questions`)}
+                    <div className="flex items-center justify-between pt-3 border-t border-[#174a35]/80 text-xs">
+                      <span className="font-bold text-slate-200 tabular-nums inline-flex items-center gap-1.5">
+                        <Layers className="w-3.5 h-3.5 text-emerald-400" />
+                        {slotQuestionCount > 0
+                          ? bn(
+                              `${toBnDigits(slotPapers.length)}টি প্রশ্নপত্র · ${toBnDigits(slotQuestionCount)} প্রশ্ন`,
+                              `${slotPapers.length} Papers · ${slotQuestionCount} Qs`
+                            )
+                          : !seedStatus.previousLoaded && slot.id === 'senior-officer'
+                            ? bn('প্রশ্নপত্র লোড হচ্ছে...', 'Loading papers...')
+                            : bn('০টি প্রশ্নপত্র', '0 Papers')}
                       </span>
-                      <span className="px-2.5 py-1 rounded-lg bg-[#062317] border border-[#174a35]">
-                        {bn(`সময়: ${toBnDigits(estMinutes)} মি.`, `${estMinutes} Min`)}
-                      </span>
-                      <span className="px-2.5 py-1 rounded-lg bg-[#062317] border border-[#174a35] text-rose-300">
-                        {bn(`নেগেটিভ: -${toBnDigits(negMark)}`, `Negative: -${negMark}`)}
+                      <span className="font-bold text-amber-300 group-hover:text-white inline-flex items-center gap-1">
+                        {bn('প্রবেশ করুন', 'Open')}
+                        <ChevronRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
                       </span>
                     </div>
-                  </div>
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        ) : (
+          <>
+            {displayedPapers.length > 6 && (
+              <div>
+                <input
+                  type="search"
+                  value={paperSearch}
+                  onChange={(e) => setPaperSearch(e.target.value)}
+                  placeholder={
+                    activePrevCategory.segment.id === 'seg-primary-head'
+                      ? bn(
+                          'প্রশ্নপত্র খুঁজুন (যেমন: ২০১২, ২০০৯, নাগলিঙ্গম, গোলাপ, পদ্ম)...',
+                          'Search paper (e.g. 2012, 2009, Golap, Padma)...'
+                        )
+                      : activePrevCategory.segment.id === 'seg-ntrca'
+                        ? bn(
+                            'প্রশ্নপত্র খুঁজুন (যেমন: ১৮তম, ১৭তম, কলেজ, স্কুল, ২০২৩)...',
+                            'Search NTRCA paper (e.g. 18th, 17th, College, School, 2023)...'
+                          )
+                        : activePrevCategory.segment.id === 'seg-bank'
+                          ? bn(
+                              'প্রশ্নপত্র খুঁজুন (যেমন: ২০২৫, ২০২৪, ২০২৬, সিনিয়র অফিসার)...',
+                              'Search Bank paper (e.g. 2025, 2024, 2026, Senior Officer)...'
+                            )
+                          : bn(
+                              `বিসিএস প্রশ্নপত্র খুঁজুন (যেমন: ${toBnDigits(bcsRange.max)}তম, ৪৫তম, ৩৮তম, মেডিকেল, ১০ম)...`,
+                              `Search BCS paper (e.g. ${toEnOrdinal(bcsRange.max)}, 45th, 38th, Medical, 10th)...`
+                            )
+                  }
+                  className="w-full sm:w-96 px-4 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-white placeholder:text-slate-400"
+                />
+              </div>
+            )}
 
-                  <div className="pt-3 border-t border-[#174a35]/80 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => handleStartPreviousPaperExam(paper.name)}
-                      className="w-full py-2.5 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors active:scale-[0.98]"
-                    >
-                      <Play className="w-4 h-4 fill-white shrink-0" />
-                      <span>{bn('পরীক্ষা দিন', 'Take Exam')}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPrevPaperFilter(paper.name);
-                        setPrevSubjectFilter('all');
-                        setSearch('');
-                        setVisibleCount(50);
-                      }}
-                      className="w-full py-2.5 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors active:scale-[0.98]"
-                    >
-                      <BookOpen className="w-4 h-4 shrink-0" />
-                      <span>{bn('উত্তরসহ প্রশ্ন পড়ুন', 'Read with Answers')}</span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+            {displayedPapers.length === 0 ? (
+              <div className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-8 text-center">
+                <p className="text-sm text-slate-300">
+                  {!seedStatus.previousLoaded
+                    ? bn(
+                        'বিগত বছরের প্রশ্নপত্র লোড হচ্ছে, অনুগ্রহ করে কয়েক মুহূর্ত অপেক্ষা করুন...',
+                        'Loading previous-year exam papers, please wait a moment...'
+                      )
+                    : activeBankSlotConfig
+                      ? bn(
+                          `${activeBankSlotConfig.titleBn} বিভাগে এখনো কোনো বিগত প্রশ্নপত্র যুক্ত করা হয়নি। খুব শীঘ্রই প্রশ্নপত্র যুক্ত করা হবে।`,
+                          `No past-year paper has been added under ${activeBankSlotConfig.titleEn} yet. Papers will be added soon.`
+                        )
+                      : bn(
+                          `এই ক্যাটেগরিতে এখনো কোনো বিগত বছরের প্রশ্ন যুক্ত করা হয়নি। ${toBnDigits(bcsRange.min)} থেকে ${toBnDigits(bcsRange.max)} তম বিসিএসের সকল প্রশ্ন ওই বিসিএস ক্যাটেগরিতে রয়েছে।`,
+                          `No past-year paper has been added to this category yet. All ${toEnOrdinal(bcsRange.min)} to ${toEnOrdinal(bcsRange.max)} BCS papers are available in that BCS category.`
+                        )}
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {displayedPapers
+                  .filter((paper) => {
+                    const q = paperSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      paper.name.toLowerCase().includes(q) ||
+                      toEnDigits(paper.name).toLowerCase().includes(q) ||
+                      String(paper.latestYear).includes(toEnDigits(q))
+                    );
+                  })
+                  .map((paper) => renderPaperCard(paper))}
+              </div>
+            )}
+          </>
         )}
       </div>
     );
@@ -738,10 +941,18 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
       )
     : bn('বিগত প্রশ্ন', 'Previous Year');
 
+  const activeBankSlotLabel =
+    activePrevCategory?.segment.id === 'seg-bank' && prevBankSlot
+      ? (() => {
+          const found = BANK_PREVIOUS_SLOTS.find((s) => s.id === prevBankSlot);
+          return found ? bn(found.titleBn, found.titleEn) : null;
+        })()
+      : null;
+
   const activeCategoryTitle = prevOnly
     ? prevPaperFilter?.includes('৫০তম বিসিএস')
       ? bn('৫০তম বিসিএস', '50th BCS')
-      : prevPaperFilter || activeCategoryLabel
+      : prevPaperFilter || activeBankSlotLabel || activeCategoryLabel
     : bn('সিরিয়াল প্রশ্ন অধ্যয়ন', 'Serial Question Study');
 
   return (
@@ -761,7 +972,7 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
           className="px-3.5 py-2 rounded-xl bg-[#10452f] border border-[#1e5c42]/60 text-sm font-semibold text-slate-100 hover:border-indigo-500 inline-flex items-center gap-1.5"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>{prevOnly ? activeCategoryLabel : bn('পূর্বের পেজে ফিরে যান', 'Back')}</span>
+          <span>{prevOnly ? (activeBankSlotLabel || activeCategoryLabel) : bn('পূর্বের পেজে ফিরে যান', 'Back')}</span>
         </button>
 
         {prevOnly && (
@@ -769,8 +980,10 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
             type="button"
             onClick={() => {
               setPrevCategoryId(null);
+              setPrevBankSlot(null);
               setPrevPaperFilter(null);
               setPrevSubjectFilter('all');
+              setPaperSearch('');
               setReadingSegFilter('all');
               setSearch('');
             }}
@@ -785,7 +998,7 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
         <div>
           <div className="text-xs font-bold text-emerald-400">
             {prevOnly
-              ? `${bn('বিগত প্রশ্ন', 'Previous Year')} › ${activeCategoryLabel}${prevPaperFilter ? ` › ${prevPaperFilter}` : ''}`
+              ? `${bn('বিগত প্রশ্ন', 'Previous Year')} › ${activeCategoryLabel}${activeBankSlotLabel ? ` › ${activeBankSlotLabel}` : ''}${prevPaperFilter ? ` › ${prevPaperFilter}` : ''}`
               : bn('রিডিং মোড', 'Reading Mode')}
           </div>
           <h1 className="text-2xl font-extrabold text-white mt-0.5">

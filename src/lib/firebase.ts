@@ -10,7 +10,7 @@ import {
   getFirestore,
   initializeFirestore,
   persistentLocalCache,
-  persistentMultipleTabManager,
+  persistentSingleTabManager,
   doc,
   getDoc,
   getDocFromServer,
@@ -44,9 +44,9 @@ function createFirestoreInstance() {
       return initializeFirestore(
         app,
         {
-          experimentalForceLongPolling: true,
+          experimentalAutoDetectLongPolling: true,
           localCache: persistentLocalCache({
-            tabManager: persistentMultipleTabManager(),
+            tabManager: persistentSingleTabManager({ forceOwnership: true }),
           }),
         },
         FIRESTORE_DB_ID
@@ -55,7 +55,7 @@ function createFirestoreInstance() {
       try {
         return initializeFirestore(
           app,
-          { experimentalForceLongPolling: true },
+          { experimentalAutoDetectLongPolling: true },
           FIRESTORE_DB_ID
         );
       } catch {
@@ -148,13 +148,43 @@ async function testConnection() {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
+    return;
+  } catch (firstErr) {
+    const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr || '');
+    if (!firstMsg.includes('the client is offline')) return;
+  }
+
+  // Retry once after initial browser/IndexedDB handshake settles
+  await new Promise((r) => setTimeout(r, 1500));
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
+      try {
+        const probeUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+          firebaseConfig.projectId
+        )}/databases/${encodeURIComponent(FIRESTORE_DB_ID)}/documents/test/connection?key=${encodeURIComponent(
+          firebaseConfig.apiKey
+        )}`;
+        const res = await fetch(probeUrl);
+        if (res.ok) return;
+        if (res.status === 404) {
+          const text = await res.text();
+          if (text.includes('not found') && !text.includes('Database')) {
+            return;
+          }
+        }
+      } catch {
+        // Network itself may be temporarily blocked or offline
+        return;
+      }
       console.error('Please check your Firebase configuration.');
     }
   }
 }
-testConnection();
+void testConnection();
 
 export function isFirebaseAdminUser(user: User | null): boolean {
   return Boolean(

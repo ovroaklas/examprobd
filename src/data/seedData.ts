@@ -4,6 +4,7 @@ import {
   readOfflineBankCache,
   writeOfflineBankCache,
 } from '../utils/offlineBankCache';
+import { SEED_HOME_SUMMARY } from './seedLite';
 
 export {
   DEFAULT_SITE_SETTINGS,
@@ -53,7 +54,11 @@ export function loadRegularSeedData(
         const cached = await readOfflineBankCache('regular');
         const currentBuildId = getBuildId();
         const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-        if (cached && cached.exams && (isOffline || cached.buildId === currentBuildId || currentBuildId === 'dev')) {
+        const cacheMatchesBuild =
+          currentBuildId !== 'dev' &&
+          cached?.buildId === currentBuildId &&
+          (cached?.questions?.length || 0) >= SEED_HOME_SUMMARY.nonPreviousTotal;
+        if (cached && cached.exams && (isOffline || cacheMatchesBuild)) {
           return { questions: cached.questions, exams: cached.exams };
         }
       }
@@ -61,7 +66,7 @@ export function loadRegularSeedData(
       const partAPromise = import('./seedRegularBanksA');
       const partBPromise = callbacks?.fastMode
         ? import('./seedRegularBanksB')
-        : waitMs(250).then(() => import('./seedRegularBanksB'));
+        : waitMs(200).then(() => import('./seedRegularBanksB'));
 
       const partA = await partAPromise;
       callbacks?.onRegularPart?.({
@@ -70,7 +75,7 @@ export function loadRegularSeedData(
       });
 
       if (!callbacks?.fastMode) {
-        await yieldToBrowserFrame(60);
+        await yieldToBrowserFrame(40);
       }
 
       const partB = await partBPromise;
@@ -102,21 +107,23 @@ export function loadPreviousSeedData(
         const cached = await readOfflineBankCache('previous');
         const currentBuildId = getBuildId();
         const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-        if (cached && (isOffline || cached.buildId === currentBuildId || currentBuildId === 'dev')) {
+        const cacheMatchesBuild =
+          currentBuildId !== 'dev' &&
+          cached?.buildId === currentBuildId &&
+          (cached?.questions?.length || 0) >= SEED_HOME_SUMMARY.previousYearTotal;
+        if (cached && (isOffline || cacheMatchesBuild)) {
           return cached.questions;
         }
       }
 
       const partAPromise = import('./seedPreviousBanksA');
-      const partBPromise = callbacks?.fastMode
-        ? import('./seedPreviousBanksB')
-        : waitMs(350).then(() => import('./seedPreviousBanksB'));
+      const partBPromise = import('./seedPreviousBanksB');
 
       const partA = await partAPromise;
       callbacks?.onPreviousPart?.(partA.PREVIOUS_BANK_A_QUESTIONS);
 
       if (!callbacks?.fastMode) {
-        await yieldToBrowserFrame(60);
+        await yieldToBrowserFrame(40);
       }
 
       const partB = await partBPromise;
