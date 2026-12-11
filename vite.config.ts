@@ -78,6 +78,10 @@ export default defineConfig(() => {
           ],
           runtimeCaching: [
             {
+              urlPattern: /^\/api\//i,
+              handler: 'NetworkOnly',
+            },
+            {
               urlPattern: /\/(?:api\/app-version|version\.json)(?:\?.*)?$/i,
               handler: 'NetworkOnly',
             },

@@ -5,6 +5,8 @@ export interface ServerApkInfo {
   available: boolean;
   sizeBytes: number;
   filename: string;
+  version?: string;
+  revision?: string;
   downloadUrl: string;
 }
 
@@ -16,9 +18,15 @@ export function notifyApkUpdated() {
   }
 }
 
+export function isInAppApkPath(raw: string): boolean {
+  const trimmed = raw.trim();
+  return /^\/api\/download-apk(?:\?rev=[a-zA-Z0-9_-]+)?$/i.test(trimmed);
+}
+
 export function normalizeApkUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';
+  if (isInAppApkPath(trimmed)) return trimmed;
   const driveFileMatch = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
   if (driveFileMatch) {
     return `https://drive.google.com/uc?export=download&id=${driveFileMatch[1]}`;
@@ -35,14 +43,32 @@ export function formatApkSizeMb(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function extractRevisionParam(url: string): string {
+  const m = url.match(/[?&]rev=([a-zA-Z0-9_-]+)/);
+  return m?.[1] || '';
+}
+
 export function useApkDownload() {
   const { siteSettings } = useApp();
   const [serverApk, setServerApk] = useState<ServerApkInfo | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const configuredUrl = useMemo(
+    () => normalizeApkUrl(siteSettings.apkDownloadUrl || ''),
+    [siteSettings.apkDownloadUrl]
+  );
+
+  const configuredRevision = useMemo(
+    () => (isInAppApkPath(configuredUrl) ? extractRevisionParam(configuredUrl) : ''),
+    [configuredUrl]
+  );
+
   const refresh = useCallback(async () => {
     try {
-      const res = await fetch('/api/apk-info');
+      const infoUrl = configuredRevision
+        ? `/api/apk-info?rev=${encodeURIComponent(configuredRevision)}`
+        : '/api/apk-info';
+      const res = await fetch(infoUrl);
       if (res.ok) {
         const data = (await res.json()) as ServerApkInfo;
         setServerApk(data);
@@ -52,12 +78,12 @@ export function useApkDownload() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [configuredRevision]);
 
   useEffect(() => {
-    refresh();
+    void refresh();
     const onUpdated = () => {
-      refresh();
+      void refresh();
     };
     window.addEventListener(APK_UPDATED_EVENT, onUpdated);
     return () => {
@@ -65,21 +91,18 @@ export function useApkDownload() {
     };
   }, [refresh]);
 
-  const externalApkUrl = useMemo(
-    () => normalizeApkUrl(siteSettings.apkDownloadUrl || ''),
-    [siteSettings.apkDownloadUrl]
-  );
-
-  const isServerApk = Boolean(serverApk?.available);
-  const hasApk = Boolean(externalApkUrl) || isServerApk;
-  const usingServerApk = !externalApkUrl && isServerApk;
-  const downloadUrl = externalApkUrl || (isServerApk ? '/api/download-apk' : '');
-  const sizeLabel = externalApkUrl
-    ? (siteSettings.apkSizeLabel || '').trim()
-    : isServerApk
+  const isConfiguredInApp = isInAppApkPath(configuredUrl);
+  const isServerAvailable = Boolean(serverApk?.available);
+  const hasApk = Boolean(configuredUrl) || isServerAvailable;
+  const usingServerApk = isConfiguredInApp || (!configuredUrl && isServerAvailable);
+  const downloadUrl = configuredUrl || (isServerAvailable ? serverApk?.downloadUrl || '/api/download-apk' : '');
+  const sizeLabel = configuredUrl
+    ? (siteSettings.apkSizeLabel || '').trim() ||
+      (isConfiguredInApp && serverApk?.sizeBytes ? formatApkSizeMb(serverApk.sizeBytes) : '')
+    : isServerAvailable
       ? formatApkSizeMb(serverApk!.sizeBytes)
       : '';
-  const versionLabel = (siteSettings.apkVersion || '').trim();
+  const versionLabel = (siteSettings.apkVersion || serverApk?.version || '').trim();
 
   return {
     loading,

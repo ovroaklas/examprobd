@@ -94,4 +94,17 @@ export const DIRTY_DOZEN_CASES = [
     path: 'questions/q-draft-1',
     expected: 'PERMISSION_DENIED',
   },
+  {
+    name: '13. Exceeding Maximum 2 Admins Limit',
+    auth: { uid: 'admin-1', email: 'aklashossain1@gmail.com', email_verified: true },
+    operation: 'create',
+    path: 'admin_emails/third-admin@example.com',
+    payload: {
+      email: 'third-admin@example.com',
+      displayName: 'Third Admin',
+      addedByUid: 'admin-1',
+      addedByEmail: 'aklashossain1@gmail.com',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
 ];

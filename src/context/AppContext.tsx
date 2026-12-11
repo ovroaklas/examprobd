@@ -27,6 +27,8 @@ import {
   isAttemptFromLiveExam,
   isFirebaseAdminUser,
   isValidAdminEmailFormat,
+  MAX_CO_ADMINS,
+  MAX_TOTAL_ADMINS,
   normalizeAdminEmail,
   OperationType,
   removeAdminEmailDoc,
@@ -128,7 +130,8 @@ interface AppContextValue {
   authReady: boolean;
   isAdmin: boolean;
   authErrorHint: string;
-  signInWithGoogle: (selectAccount?: boolean) => Promise<User | null>;
+  clearAuthErrorHint: () => void;
+  signInWithGoogle: (selectAccount?: boolean, loginIntent?: 'user' | 'admin') => Promise<User | null>;
   signOutUser: () => Promise<void>;
   siteSettings: SiteSettings;
   segments: ExamSegment[];
@@ -1000,11 +1003,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const signInWithGoogle = async (selectAccount = false): Promise<User | null> => {
+  const signInWithGoogle = async (
+    selectAccount = false,
+    loginIntent: 'user' | 'admin' = 'user'
+  ): Promise<User | null> => {
     try {
       const signedUser = await signInWithGooglePopup(selectAccount);
+      if (loginIntent === 'admin') {
+        const isAllowedAdmin = await checkUserIsFirestoreAdmin(signedUser);
+        if (!isAllowedAdmin) {
+          await signOutFirebase();
+          setIsCloudAdmin(false);
+          const deniedMsg = bn(
+            `${signedUser.email || 'এই অ্যাকাউন্ট'} অনুমোদিত অ্যাডমিন নয়। অ্যাডমিন অ্যাক্সেস সর্বোচ্চ ২ জনের জন্য সীমাবদ্ধ; সাধারণ ব্যবহারের জন্য শিক্ষার্থী লগইন ব্যবহার করুন।`,
+            `${signedUser.email || 'This account'} is not an authorized Admin. Admin access is strictly limited to 2 accounts; please use Student Login for regular access.`
+          );
+          setAuthErrorHint(deniedMsg);
+          showToast(deniedMsg, 'error');
+          return null;
+        }
+        setIsCloudAdmin(true);
+        setAuthErrorHint('');
+        showToast(bn('অ্যাডমিন Google লগইন সফল হয়েছে!', 'Signed in as Admin!'), 'success');
+        return signedUser;
+      }
+
       setAuthErrorHint('');
-      showToast(bn('Google সাইন-ইন সফল হয়েছে!', 'Signed in with Google!'), 'success');
+      showToast(bn('শিক্ষার্থী হিসেবে Google লগইন সফল হয়েছে!', 'Signed in as Student with Google!'), 'success');
       return signedUser;
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
@@ -1488,6 +1513,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast(bn('এই ইমেইলটি ইতিমধ্যে অ্যাডমিন তালিকায় রয়েছে।', 'This email is already in the admin list.'), 'info');
       return false;
     }
+    const currentCoAdmins = adminEmails.filter(
+      (a) => normalizeAdminEmail(a.email) !== AUTHORIZED_ADMIN_EMAIL
+    );
+    if (currentCoAdmins.length >= MAX_CO_ADMINS) {
+      showToast(
+        bn(
+          `সর্বোচ্চ ${MAX_TOTAL_ADMINS} জন অ্যাডমিন অনুমোদিত (১ জন প্রধান ও ১ জন সহকারী)। নতুন কাউকে যুক্ত করতে হলে আগের সহকারী অ্যাডমিনকে আগে সরান।`,
+          `Maximum ${MAX_TOTAL_ADMINS} admins allowed (1 Primary + 1 Co-Admin). Remove the existing co-admin first.`
+        ),
+        'error'
+      );
+      return false;
+    }
     try {
       await addAdminEmailDoc(email, displayNameRaw || '', user);
       showToast(bn(`${email} কে অ্যাডমিন হিসেবে যুক্ত করা হয়েছে!`, `Added ${email} as admin!`), 'success');
@@ -1549,6 +1587,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     authReady,
     isAdmin,
     authErrorHint,
+    clearAuthErrorHint: () => setAuthErrorHint(''),
     signInWithGoogle,
     signOutUser,
     siteSettings,

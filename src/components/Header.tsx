@@ -5,6 +5,7 @@ import {
   LogIn,
   LogOut,
   Menu,
+  ShieldCheck,
   User as UserIcon,
   X,
 } from 'lucide-react';
@@ -139,7 +140,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
             })}
           </nav>
 
-          {/* Zone 3: Install App + User Auth / Profile + Menu */}
+          {/* Zone 3: Install App + Separate User Login & Admin Login + Menu */}
           <div className="flex items-center gap-2 shrink-0">
             <PWAInstallButton />
             <div className="relative">
@@ -148,7 +149,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
                 onClick={() => {
                   setProfileOpen((v) => !v);
                 }}
-                className="h-9 px-3 rounded-full bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/40 text-indigo-100 text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors"
+                className="h-9 px-3 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-100 text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors"
               >
                 {user?.photoURL ? (
                   <img
@@ -158,10 +159,10 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
                     className="w-5 h-5 rounded-full object-cover"
                   />
                 ) : (
-                  <UserIcon className="w-4 h-4 text-indigo-300" />
+                  <UserIcon className="w-4 h-4 text-emerald-300" />
                 )}
-                <span className="hidden sm:inline max-w-[120px] truncate">
-                  {user ? profile.name : bn('লগইন / অ্যাকাউন্ট', 'Login / Account')}
+                <span className="hidden sm:inline max-w-[125px] truncate">
+                  {user ? profile.name : bn('শিক্ষার্থী লগইন', 'Student Login')}
                 </span>
               </button>
 
@@ -171,9 +172,9 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
                     <div className="text-[11px] font-bold text-emerald-400">
                       {user
                         ? isAdmin
-                          ? bn('অ্যাডমিন ও শিক্ষার্থী অ্যাকাউন্ট (Verified)', 'Verified Admin & Student')
-                          : bn('Google ভেরিফাইড শিক্ষার্থী অ্যাকাউন্ট', 'Verified Google Student')
-                        : bn('অতিথি শিক্ষার্থী মোড', 'Guest Student Mode')}
+                          ? bn('অ্যাডমিন ও শিক্ষার্থী (Verified)', 'Verified Admin & Student')
+                          : bn('Google ভেরিফাইড শিক্ষার্থী (সীমাহীন)', 'Verified Google Student')
+                        : bn('অতিথি শিক্ষার্থী মোড (সীমাহীন লগইন)', 'Guest Student Mode (Unlimited)')}
                     </div>
                     <div className="text-sm font-bold text-white mt-0.5 truncate">{profile.name}</div>
                     {user?.email && <div className="text-xs text-slate-400 truncate">{user.email}</div>}
@@ -205,7 +206,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
                         className="w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors"
                       >
                         <LogIn className="w-3.5 h-3.5" />
-                        <span>{bn('Google দিয়ে লগইন করুন', 'Sign in with Google')}</span>
+                        <span>{bn('শিক্ষার্থী Google লগইন', 'Student Google Sign-In')}</span>
                       </button>
                     )}
 
@@ -215,7 +216,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
                       className="w-full py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors"
                     >
                       <LayoutDashboard className="w-3.5 h-3.5" />
-                      <span>{bn('ইউজার প্রোফাইল ও অ্যাক্টিভিটি', 'Profile & Activity Dashboard')}</span>
+                      <span>{bn('শিক্ষার্থী প্রোফাইল ও অ্যাক্টিভিটি', 'Student Profile & Activity')}</span>
                     </button>
 
                     <button
@@ -246,6 +247,31 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
                 </div>
               )}
             </div>
+
+            {/* Dedicated Separate Admin Login / Panel Trigger */}
+            <button
+              type="button"
+              title={isAdmin ? bn('অ্যাডমিন প্যানেল', 'Admin Panel') : bn('অ্যাডমিন লগইন (সর্বোচ্চ ২ জন)', 'Admin Login (Max 2)')}
+              onClick={() => {
+                setProfileOpen(false);
+                setMobileDrawerOpen(false);
+                if (isAdmin) {
+                  handleNav('admin');
+                } else {
+                  onOpenLogin('admin');
+                }
+              }}
+              className={`h-9 px-2.5 sm:px-3 rounded-full border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                route === 'admin' || isAdmin
+                  ? 'bg-indigo-600/30 hover:bg-indigo-600/40 border-indigo-400/60 text-indigo-100'
+                  : 'bg-[#082b1c] hover:bg-indigo-500/20 border-[#1e5c42]/80 hover:border-indigo-400/50 text-indigo-200'
+              }`}
+            >
+              <ShieldCheck className="w-4 h-4 text-indigo-300 shrink-0" />
+              <span className="hidden md:inline">
+                {isAdmin ? bn('অ্যাডমিন প্যানেল', 'Admin Panel') : bn('অ্যাডমিন লগইন', 'Admin Login')}
+              </span>
+            </button>
 
             {/* Mobile Drawer Trigger */}
             <button
@@ -279,19 +305,47 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
 
         {/* Mobile Drawer */}
         {mobileDrawerOpen && (
-          <div className="lg:hidden px-4 py-3 border-t border-[#174a35] bg-[#082b1c] grid grid-cols-2 gap-2">
-            {secondaryNav.map((item) => (
+          <div className="lg:hidden px-4 py-3 border-t border-[#174a35] bg-[#082b1c] space-y-3">
+            <div className="grid grid-cols-2 gap-2">
+              {secondaryNav.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleNav(item.id)}
+                  className={`px-3 py-2.5 rounded-xl text-left text-xs font-semibold ${
+                    route === item.id ? 'bg-indigo-600 text-white' : 'bg-[#0b3624]/90 text-slate-300'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#174a35]/70">
               <button
-                key={item.id}
                 type="button"
-                onClick={() => handleNav(item.id)}
-                className={`px-3 py-2.5 rounded-xl text-left text-xs font-semibold ${
-                  route === item.id ? 'bg-indigo-600 text-white' : 'bg-[#0b3624]/90 text-slate-300'
-                }`}
+                onClick={() => {
+                  setMobileDrawerOpen(false);
+                  if (user) handleNav('dashboard');
+                  else onOpenLogin('user');
+                }}
+                className="px-3 py-2.5 rounded-xl bg-emerald-600/25 border border-emerald-500/40 text-emerald-100 text-xs font-bold flex items-center justify-center gap-1.5"
               >
-                {item.label}
+                <UserIcon className="w-3.5 h-3.5" />
+                <span>{user ? bn('শিক্ষার্থী প্রোফাইল', 'Student Profile') : bn('শিক্ষার্থী লগইন', 'Student Login')}</span>
               </button>
-            ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileDrawerOpen(false);
+                  if (isAdmin) handleNav('admin');
+                  else onOpenLogin('admin');
+                }}
+                className="px-3 py-2.5 rounded-xl bg-indigo-600/25 border border-indigo-500/40 text-indigo-100 text-xs font-bold flex items-center justify-center gap-1.5"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>{isAdmin ? bn('অ্যাডমিন প্যানেল', 'Admin Panel') : bn('অ্যাডমিন লগইন', 'Admin Login')}</span>
+              </button>
+            </div>
           </div>
         )}
       </header>

@@ -579,6 +579,77 @@
         }
       },
       "required": ["email", "displayName", "addedByUid", "addedByEmail", "createdAt"]
+    },
+    "AdminSlot": {
+      "title": "AdminSlot",
+      "description": "Singleton secondary admin slot ensuring at most 1 co-admin (2 admins total including the primary owner).",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 200,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "assignedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "displayName", "assignedByUid", "createdAt"]
+    },
+    "ApkPackage": {
+      "title": "ApkPackage",
+      "description": "Metadata for the active directly-uploaded Android APK stored persistently across server instances.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "filename": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "version": { "type": "string", "maxLength": 40 },
+        "sizeBytes": { "type": "number" },
+        "sizeLabel": { "type": "string", "maxLength": 40 },
+        "revision": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sha256": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "chunkCount": { "type": "number" },
+        "uploadedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "filename",
+        "version",
+        "sizeBytes",
+        "sizeLabel",
+        "revision",
+        "sha256",
+        "chunkCount",
+        "uploadedByUid",
+        "updatedAt"
+      ]
+    },
+    "ApkChunk": {
+      "title": "ApkChunk",
+      "description": "Base64-encoded binary slice of the directly-uploaded Android APK.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "revision": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "index": { "type": "number" },
+        "data": { "type": "string", "minLength": 1, "maxLength": 720000 },
+        "uploadedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "revision", "index", "data", "uploadedByUid", "createdAt"]
     }
   },
   "firestore": {
@@ -612,7 +683,19 @@
     },
     "/admin_emails/{emailId}": {
       "schema": { "$ref": "#/entities/AdminEmail" },
-      "description": "Co-admin email allowlist; individual user can check their own email doc, full list and management restricted to verified admins."
+      "description": "Co-admin email allowlist (strictly capped at 1 co-admin alongside the primary owner); individual user can check their own email doc, full list and management restricted to verified admins."
+    },
+    "/admin_slots/{slotId}": {
+      "schema": { "$ref": "#/entities/AdminSlot" },
+      "description": "Singleton slot ('secondary') enforcing a strict cap of 2 admins total."
+    },
+    "/apk_packages/{packageId}": {
+      "schema": { "$ref": "#/entities/ApkPackage" },
+      "description": "Active uploaded Android APK metadata ('current'); publicly readable for server hydration, writable only by verified admins."
+    },
+    "/apk_chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/ApkChunk" },
+      "description": "Binary slices of the uploaded Android APK; active revision chunks are readable by server/users, managed only by verified admins."
     }
   }
 }

@@ -254,7 +254,11 @@ service cloud.firestore {
         && (!('helpBn' in data) || (data.helpBn is string && data.helpBn.size() <= 2000))
         && (!('helpEn' in data) || (data.helpEn is string && data.helpEn.size() <= 2000))
         && data.defaultLanguage in ['bn', 'en']
-        && (!('apkDownloadUrl' in data) || (data.apkDownloadUrl is string && data.apkDownloadUrl.size() <= 1000 && (data.apkDownloadUrl == '' || data.apkDownloadUrl.matches('^https?://.+'))))
+        && (!('apkDownloadUrl' in data) || (data.apkDownloadUrl is string && data.apkDownloadUrl.size() <= 1000 && (
+          data.apkDownloadUrl == '' ||
+          data.apkDownloadUrl.matches('^https?://.+') ||
+          data.apkDownloadUrl.matches('^/api/download-apk(\\?rev=[a-zA-Z0-9_\\-]+)?$')
+        )))
         && (!('apkVersion' in data) || (data.apkVersion is string && data.apkVersion.size() <= 40))
         && (!('apkSizeLabel' in data) || (data.apkSizeLabel is string && data.apkSizeLabel.size() <= 40))
         && (!('updatedAt' in data) || data.updatedAt is timestamp);
@@ -270,10 +274,69 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidAdminSlot(data) {
+      return data.keys().hasAll(['email', 'displayName', 'assignedByUid', 'createdAt'])
+        && data.keys().hasOnly(['email', 'displayName', 'assignedByUid', 'createdAt'])
+        && isValidEmailId(data.email)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.assignedByUid is string && data.assignedByUid.size() >= 1 && data.assignedByUid.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidApkPackage(data) {
+      return data.keys().hasAll([
+          'id', 'filename', 'version', 'sizeBytes', 'sizeLabel',
+          'revision', 'sha256', 'chunkCount', 'uploadedByUid', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'filename', 'version', 'sizeBytes', 'sizeLabel',
+          'revision', 'sha256', 'chunkCount', 'uploadedByUid', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == 'current'
+        && data.filename is string && data.filename.size() >= 1 && data.filename.size() <= 120
+        && data.version is string && data.version.size() <= 40
+        && data.sizeBytes is number && data.sizeBytes >= 1024 && data.sizeBytes <= 20971520
+        && data.sizeLabel is string && data.sizeLabel.size() <= 40
+        && isValidId(data.revision) && data.revision.size() <= 64
+        && data.sha256 is string && data.sha256.size() == 64 && data.sha256.matches('^[a-f0-9]{64}$')
+        && data.chunkCount is number && data.chunkCount >= 1 && data.chunkCount <= 40
+        && data.uploadedByUid is string && data.uploadedByUid.size() >= 1 && data.uploadedByUid.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidApkChunk(data) {
+      return data.keys().hasAll(['id', 'revision', 'index', 'data', 'uploadedByUid', 'createdAt'])
+        && data.keys().hasOnly(['id', 'revision', 'index', 'data', 'uploadedByUid', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.revision) && data.revision.size() <= 64
+        && data.index is number && data.index >= 0 && data.index <= 40
+        && data.data is string && data.data.size() >= 1 && data.data.size() <= 720000
+        && data.uploadedByUid is string && data.uploadedByUid.size() >= 1 && data.uploadedByUid.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
     // --- Collections ---
     match /admins/{adminUid} {
       allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
       allow list, create, update, delete: if false;
+    }
+
+    match /admin_slots/{slotId} {
+      allow get: if isValidId(slotId) && isAdmin();
+      allow list: if false;
+      allow create: if isValidId(slotId)
+        && slotId == 'secondary'
+        && isAdmin()
+        && isValidAdminSlot(incoming())
+        && incoming().email != 'aklashossain1@gmail.com'
+        && incoming().assignedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/admin_emails/$(incoming().email));
+      allow update: if false;
+      allow delete: if isValidId(slotId)
+        && slotId == 'secondary'
+        && isAdmin()
+        && !existsAfter(/databases/$(database)/documents/admin_emails/$(existing().email));
     }
 
     match /admin_emails/{emailId} {
@@ -282,12 +345,23 @@ service cloud.firestore {
         (isVerifiedUser() && 'email' in request.auth.token && request.auth.token.email is string && request.auth.token.email.lower() == emailId)
       );
       allow list: if isAdmin();
-      allow create: if isValidEmailId(emailId) && isAdmin() && isValidAdminEmailDoc(incoming())
+      allow create: if isValidEmailId(emailId)
+        && isAdmin()
+        && emailId != 'aklashossain1@gmail.com'
+        && isValidAdminEmailDoc(incoming())
         && incoming().email == emailId
         && incoming().addedByUid == request.auth.uid
-        && incoming().createdAt == request.time;
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/admin_slots/secondary)
+        && getAfter(/databases/$(database)/documents/admin_slots/secondary).data.email == emailId;
       allow update: if false;
-      allow delete: if isValidEmailId(emailId) && isAdmin() && emailId != 'aklashossain1@gmail.com';
+      allow delete: if isValidEmailId(emailId)
+        && isAdmin()
+        && emailId != 'aklashossain1@gmail.com'
+        && (
+          !exists(/databases/$(database)/documents/admin_slots/secondary) ||
+          !existsAfter(/databases/$(database)/documents/admin_slots/secondary)
+        );
     }
 
     match /segments/{segmentId} {
@@ -409,6 +483,33 @@ service cloud.firestore {
       allow create, update: if isValidId(settingId) && isAdmin() && isValidSiteSettings(incoming())
         && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
       allow delete: if isValidId(settingId) && isAdmin();
+    }
+
+    match /apk_packages/{packageId} {
+      allow get: if isValidId(packageId) && packageId == 'current';
+      allow list: if false;
+      allow create, update: if isValidId(packageId)
+        && packageId == 'current'
+        && isAdmin()
+        && isValidApkPackage(incoming())
+        && incoming().uploadedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(packageId) && isAdmin();
+    }
+
+    match /apk_chunks/{chunkId} {
+      allow get: if isValidId(chunkId)
+        && exists(/databases/$(database)/documents/apk_packages/current)
+        && existing().revision == get(/databases/$(database)/documents/apk_packages/current).data.revision;
+      allow list: if isAdmin();
+      allow create: if isValidId(chunkId)
+        && isAdmin()
+        && isValidApkChunk(incoming())
+        && incoming().id == chunkId
+        && incoming().uploadedByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(chunkId) && isAdmin();
     }
   }
 }

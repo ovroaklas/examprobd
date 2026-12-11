@@ -62,6 +62,7 @@ import {
 import { AdminApkManager } from './AdminApkManager';
 import { AdminTeamManager } from './AdminTeamManager';
 import { PdfDiagnosticPanel } from './PdfDiagnosticPanel';
+import { AUTHORIZED_ADMIN_EMAIL, MAX_TOTAL_ADMINS, normalizeAdminEmail } from '../lib/firebase';
 
 export const AdminPanelView: React.FC = () => {
   const {
@@ -226,7 +227,7 @@ export const AdminPanelView: React.FC = () => {
     }
   }, [matchedExamForSource]);
 
-  // --- Auth Gate ---
+  // --- Auth Gate (Separate Admin Login — Strictly Max 2 Admins) ---
   if (!user || !isAdmin) {
     return (
       <div className="max-w-lg mx-auto py-8">
@@ -236,12 +237,12 @@ export const AdminPanelView: React.FC = () => {
           </div>
           <div>
             <h1 className="text-xl font-extrabold text-white">
-              {bn('সুপার ইউজার প্যানেল লগইন', 'Super User Panel Sign-In')}
+              {bn('অ্যাডমিন প্যানেল লগইন', 'Admin Panel Sign-In')}
             </h1>
-            <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
+            <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
               {bn(
-                'প্রশ্নপত্র তৈরি, PDF থেকে MCQ এক্সট্র্যাক্ট, 1-Click AI ব্যাখ্যা এবং Firebase-এ পরীক্ষা প্রকাশ করতে অনুমোদিত সুপার ইউজার Google অ্যাকাউন্ট দিয়ে সাইন-ইন করুন।',
-                'Sign in with an authorized Super User Google account to convert PDFs, generate AI explanations, and publish exams.'
+                `অ্যাডমিন অ্যাক্সেস শুধুমাত্র সর্বোচ্চ ${MAX_TOTAL_ADMINS} জন অনুমোদিত ব্যক্তির জন্য সীমাবদ্ধ। প্রশ্নপত্র ও লাইভ এক্সাম পরিচালনার জন্য অনুমোদিত অ্যাডমিন Google অ্যাকাউন্ট দিয়ে লগইন করুন।`,
+                `Admin access is strictly limited to ${MAX_TOTAL_ADMINS} authorized accounts. Sign in with an authorized Admin Google account to manage exams and questions.`
               )}
             </p>
           </div>
@@ -250,8 +251,8 @@ export const AdminPanelView: React.FC = () => {
             <div className="p-3.5 rounded-xl bg-rose-950/50 border border-rose-500/40 text-xs text-rose-200 text-left space-y-2">
               <div>
                 {bn(
-                  `বর্তমান অ্যাকাউন্ট (${user.email}) শিক্ষার্থী হিসেবে লগইন করা আছে, সুপার ইউজার অনুমোদিত নয়।`,
-                  `Signed in as ${user.email}, which is a student account without Super User privileges.`
+                  `বর্তমান অ্যাকাউন্ট (${user.email}) শিক্ষার্থী হিসেবে লগইন করা আছে, অ্যাডমিন অনুমোদিত নয়।`,
+                  `Signed in as ${user.email}, which is a student account without Admin privileges.`
                 )}
               </div>
               <button
@@ -273,17 +274,24 @@ export const AdminPanelView: React.FC = () => {
           <div className="space-y-2.5">
             <button
               type="button"
-              onClick={() => signInWithGoogle(false)}
+              onClick={() => signInWithGoogle(Boolean(user), 'admin')}
               className="w-full py-3 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-sm flex items-center justify-center gap-3 transition-colors"
             >
-              <span>{bn('Google দিয়ে সুপার ইউজার লগইন করুন', 'Continue with Google (Super User)')}</span>
+              <span>{bn('Google দিয়ে অ্যাডমিন লগইন করুন', 'Continue with Google (Admin)')}</span>
             </button>
             <button
               type="button"
-              onClick={() => signInWithGoogle(true)}
+              onClick={() => signInWithGoogle(true, 'admin')}
               className="w-full py-2.5 px-4 rounded-xl bg-[#10452f] hover:bg-[#15573c] border border-[#1e5c42]/70 text-slate-200 font-semibold text-xs transition-colors"
             >
               {bn('অন্য Google অ্যাকাউন্ট নির্বাচন করুন', 'Switch Google Account')}
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('dashboard')}
+              className="w-full py-2 px-4 rounded-xl bg-[#062317] hover:bg-[#0d3b27] border border-[#1e5c42]/60 text-emerald-300 font-semibold text-xs transition-colors"
+            >
+              {bn('শিক্ষার্থী লগইন ও প্রোফাইলে যান (সীমাহীন)', 'Go to Student Login & Profile (Unlimited)')}
             </button>
           </div>
         </div>
@@ -1545,10 +1553,10 @@ a) 48  b) 58  c) 79  d) 100
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-lg font-extrabold text-white">
-                {bn('সুপার ইউজার', 'Super User')}
+                {bn('অ্যাডমিন প্যানেল', 'Admin Panel')}
               </h1>
               <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/35">
-                Firebase Cloud Live
+                {bn(`সর্বোচ্চ ${MAX_TOTAL_ADMINS} অ্যাডমিন · ক্লাউড লাইভ`, `Max ${MAX_TOTAL_ADMINS} Admins · Cloud Live`)}
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
@@ -1668,7 +1676,15 @@ a) 48  b) 58  c) 79  d) 100
           }`}
         >
           <Users className="w-4 h-4" />
-          <span>{bn(`সুপার ইউজার টিম (${1 + adminEmails.length})`, `Super User Team (${1 + adminEmails.length})`)}</span>
+          <span>
+            {(() => {
+              const coCount = adminEmails.filter(
+                (a) => normalizeAdminEmail(a.email) !== AUTHORIZED_ADMIN_EMAIL
+              ).length;
+              const total = 1 + coCount;
+              return bn(`অ্যাডমিন টিম (${total}/${MAX_TOTAL_ADMINS})`, `Admin Team (${total}/${MAX_TOTAL_ADMINS})`);
+            })()}
+          </span>
         </button>
       </div>
 

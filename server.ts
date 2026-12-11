@@ -278,33 +278,240 @@ async function startServer() {
     ]);
   });
 
-  const getApkFilePath = () => path.resolve(__dirname, 'downloads/job-exam-pro.apk');
+  const downloadsDir = path.resolve(__dirname, 'downloads');
+  const getApkFilePath = () => path.join(downloadsDir, 'job-exam-pro.apk');
+  const getApkMetaPath = () => path.join(downloadsDir, 'apk-meta.json');
 
-  app.get('/api/apk-info', (_req, res) => {
+  interface LocalApkMeta {
+    revision: string;
+    version: string;
+    sizeBytes: number;
+    sha256: string;
+    filename: string;
+    updatedAt: string;
+  }
+
+  function readLocalApkMeta(): LocalApkMeta | null {
+    try {
+      const metaPath = getApkMetaPath();
+      if (!fs.existsSync(metaPath)) return null;
+      const parsed = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as Partial<LocalApkMeta>;
+      if (!parsed || typeof parsed.revision !== 'string') return null;
+      return {
+        revision: parsed.revision,
+        version: String(parsed.version || ''),
+        sizeBytes: Number(parsed.sizeBytes) || 0,
+        sha256: String(parsed.sha256 || ''),
+        filename: String(parsed.filename || 'JOB-EXAM-PRO.apk'),
+        updatedAt: String(parsed.updatedAt || ''),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  function writeLocalApkMeta(meta: LocalApkMeta) {
+    fs.mkdirSync(downloadsDir, { recursive: true });
+    const tmpMeta = `${getApkMetaPath()}.tmp-${Date.now()}`;
+    fs.writeFileSync(tmpMeta, JSON.stringify(meta, null, 2), 'utf8');
+    fs.renameSync(tmpMeta, getApkMetaPath());
+  }
+
+  function parseFirestoreStringField(
+    fields: Record<string, Record<string, unknown>> | undefined,
+    key: string
+  ): string {
+    const val = fields?.[key]?.stringValue;
+    return typeof val === 'string' ? val : '';
+  }
+
+  function parseFirestoreNumberField(
+    fields: Record<string, Record<string, unknown>> | undefined,
+    key: string
+  ): number {
+    const entry = fields?.[key];
+    if (!entry) return 0;
+    if (typeof entry.integerValue === 'string' || typeof entry.integerValue === 'number') {
+      return Number(entry.integerValue) || 0;
+    }
+    if (typeof entry.doubleValue === 'number') {
+      return entry.doubleValue || 0;
+    }
+    return 0;
+  }
+
+  let hydratingApkPromise: Promise<boolean> | null = null;
+  let lastMissingCloudCheckAt = 0;
+
+  async function ensureApkFromFirestoreIfNeeded(requestedRevision?: string): Promise<boolean> {
+    const apkPath = getApkFilePath();
+    const cleanReqRev =
+      typeof requestedRevision === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(requestedRevision)
+        ? requestedRevision
+        : '';
+    const localExists = fs.existsSync(apkPath) && fs.statSync(apkPath).size >= 1024;
+    const localMeta = localExists ? readLocalApkMeta() : null;
+
+    if (localExists && (!cleanReqRev || localMeta?.revision === cleanReqRev)) {
+      return true;
+    }
+
+    const now = Date.now();
+    if (!cleanReqRev && !localExists && now - lastMissingCloudCheckAt < 30_000) {
+      return false;
+    }
+
+    if (hydratingApkPromise) {
+      return hydratingApkPromise;
+    }
+
+    hydratingApkPromise = (async () => {
+      try {
+        const { projectId, firestoreDatabaseId } = getFirebaseAppletConfig();
+        if (!projectId) return localExists;
+
+        const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+          projectId
+        )}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents`;
+
+        const pkgResp = await fetch(`${baseUrl}/apk_packages/current`);
+        if (!pkgResp.ok) {
+          lastMissingCloudCheckAt = Date.now();
+          return localExists;
+        }
+
+        const pkgDoc = (await pkgResp.json()) as {
+          fields?: Record<string, Record<string, unknown>>;
+        };
+        const fields = pkgDoc.fields;
+        const remoteRev = parseFirestoreStringField(fields, 'revision');
+        const remoteSha = parseFirestoreStringField(fields, 'sha256');
+        const remoteVersion = parseFirestoreStringField(fields, 'version');
+        const remoteFilename = parseFirestoreStringField(fields, 'filename') || 'JOB-EXAM-PRO.apk';
+        const chunkCount = parseFirestoreNumberField(fields, 'chunkCount');
+
+        if (
+          !/^[a-zA-Z0-9_-]{1,64}$/.test(remoteRev) ||
+          !/^[a-f0-9]{64}$/.test(remoteSha) ||
+          chunkCount < 1 ||
+          chunkCount > 40
+        ) {
+          lastMissingCloudCheckAt = Date.now();
+          return localExists;
+        }
+
+        if (localExists && localMeta?.revision === remoteRev && localMeta?.sha256 === remoteSha) {
+          return true;
+        }
+
+        const chunkBuffers: Buffer[] = new Array(chunkCount);
+        const concurrency = 4;
+        for (let i = 0; i < chunkCount; i += concurrency) {
+          const batchIndices = Array.from(
+            { length: Math.min(concurrency, chunkCount - i) },
+            (_, offset) => i + offset
+          );
+          await Promise.all(
+            batchIndices.map(async (idx) => {
+              const chunkId = `${remoteRev}_chunk_${idx}`;
+              const cResp = await fetch(`${baseUrl}/apk_chunks/${encodeURIComponent(chunkId)}`);
+              if (!cResp.ok) {
+                throw new Error(`Failed to fetch APK chunk ${idx} (${cResp.status})`);
+              }
+              const cDoc = (await cResp.json()) as {
+                fields?: Record<string, Record<string, unknown>>;
+              };
+              const b64 = parseFirestoreStringField(cDoc.fields, 'data');
+              if (!b64) {
+                throw new Error(`Empty APK chunk ${idx}`);
+              }
+              chunkBuffers[idx] = Buffer.from(b64, 'base64');
+            })
+          );
+        }
+
+        const fullBuf = Buffer.concat(chunkBuffers);
+        if (
+          fullBuf.length < 1024 ||
+          fullBuf[0] !== 0x50 ||
+          fullBuf[1] !== 0x4b ||
+          fullBuf[2] !== 0x03 ||
+          fullBuf[3] !== 0x04
+        ) {
+          throw new Error('Invalid APK signature from cloud chunks');
+        }
+
+        const actualSha = crypto.createHash('sha256').update(fullBuf).digest('hex');
+        if (actualSha !== remoteSha) {
+          throw new Error('APK integrity checksum mismatch');
+        }
+
+        fs.mkdirSync(downloadsDir, { recursive: true });
+        const tmpPath = `${apkPath}.tmp-${Date.now()}`;
+        fs.writeFileSync(tmpPath, fullBuf);
+        fs.renameSync(tmpPath, apkPath);
+        writeLocalApkMeta({
+          revision: remoteRev,
+          version: remoteVersion,
+          sizeBytes: fullBuf.length,
+          sha256: actualSha,
+          filename: remoteFilename,
+          updatedAt: new Date().toISOString(),
+        });
+        return true;
+      } catch (err) {
+        console.warn('APK hydration warning:', err instanceof Error ? err.message : err);
+        lastMissingCloudCheckAt = Date.now();
+        return fs.existsSync(apkPath) && fs.statSync(apkPath).size >= 1024;
+      } finally {
+        hydratingApkPromise = null;
+      }
+    })();
+
+    return hydratingApkPromise;
+  }
+
+  app.get('/api/apk-info', async (req, res) => {
+    const requestedRev = typeof req.query.rev === 'string' ? req.query.rev : undefined;
+    await ensureApkFromFirestoreIfNeeded(requestedRev);
     const apkPath = getApkFilePath();
     if (!fs.existsSync(apkPath)) {
-      res.json({ available: false, sizeBytes: 0, filename: 'JOB-EXAM-PRO.apk', downloadUrl: '/api/download-apk' });
+      res.json({
+        available: false,
+        sizeBytes: 0,
+        filename: 'JOB-EXAM-PRO.apk',
+        version: '',
+        revision: '',
+        downloadUrl: '/api/download-apk',
+      });
       return;
     }
     const stat = fs.statSync(apkPath);
+    const meta = readLocalApkMeta();
+    const revQuery = meta?.revision ? `?rev=${encodeURIComponent(meta.revision)}` : '';
     res.json({
-      available: stat.isFile() && stat.size > 0,
+      available: stat.isFile() && stat.size >= 1024,
       sizeBytes: stat.size,
       filename: 'JOB-EXAM-PRO.apk',
-      downloadUrl: '/api/download-apk',
+      version: meta?.version || '',
+      revision: meta?.revision || '',
+      downloadUrl: `/api/download-apk${revQuery}`,
     });
   });
 
-  const handleApkDownload: express.RequestHandler = (_req, res) => {
+  const handleApkDownload: express.RequestHandler = async (req, res) => {
+    const requestedRev = typeof req.query.rev === 'string' ? req.query.rev : undefined;
+    await ensureApkFromFirestoreIfNeeded(requestedRev);
     const apkPath = getApkFilePath();
     if (!fs.existsSync(apkPath)) {
-      res.status(404).json({ error: 'APK ফাইলটি এখনো তৈরি করা হয়নি।' });
+      res.status(404).json({ error: 'APK ফাইলটি এখনো আপলোড করা হয়নি।' });
       return;
     }
     res.setHeader('Content-Type', 'application/vnd.android.package-archive');
     res.setHeader('Content-Disposition', 'attachment; filename="JOB-EXAM-PRO.apk"');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.download(apkPath, 'JOB-EXAM-PRO.apk');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.sendFile(apkPath);
   };
 
   app.get('/api/download-apk', handleApkDownload);
@@ -340,17 +547,34 @@ async function startServer() {
           res.status(400).json({ error: 'ফাইলটি বৈধ Android .apk প্যাকেজ নয়।' });
           return;
         }
+        const rawRev = String(req.headers['x-apk-revision'] || '').trim();
+        const revision = /^[a-zA-Z0-9_-]{1,64}$/.test(rawRev) ? rawRev : `rev-${Date.now()}`;
+        const rawVer = String(req.headers['x-apk-version'] || '').trim().slice(0, 40);
+        const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+
         const apkPath = getApkFilePath();
-        fs.mkdirSync(path.dirname(apkPath), { recursive: true });
+        fs.mkdirSync(downloadsDir, { recursive: true });
         const tmpPath = `${apkPath}.tmp-${Date.now()}`;
         fs.writeFileSync(tmpPath, buf);
         fs.renameSync(tmpPath, apkPath);
+        writeLocalApkMeta({
+          revision,
+          version: rawVer,
+          sizeBytes: buf.length,
+          sha256,
+          filename: 'JOB-EXAM-PRO.apk',
+          updatedAt: new Date().toISOString(),
+        });
+
         res.json({
           ok: true,
           available: true,
           sizeBytes: buf.length,
+          sha256,
+          revision,
+          version: rawVer,
           filename: 'JOB-EXAM-PRO.apk',
-          downloadUrl: '/api/download-apk',
+          downloadUrl: `/api/download-apk?rev=${encodeURIComponent(revision)}`,
         });
       } catch (err) {
         res.status(500).json({
@@ -363,8 +587,12 @@ async function startServer() {
   app.delete('/api/admin/apk', requireAdminAuth, (_req, res) => {
     try {
       const apkPath = getApkFilePath();
+      const metaPath = getApkMetaPath();
       if (fs.existsSync(apkPath)) {
         fs.unlinkSync(apkPath);
+      }
+      if (fs.existsSync(metaPath)) {
+        fs.unlinkSync(metaPath);
       }
       res.json({ ok: true, available: false });
     } catch (err) {

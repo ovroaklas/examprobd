@@ -142,15 +142,15 @@ export const UserDashboardView: React.FC = () => {
               <>
                 <button
                   type="button"
-                  onClick={() => signInWithGoogle(false)}
+                  onClick={() => signInWithGoogle(false, 'user')}
                   className="px-4 py-2.5 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-xs flex items-center gap-2 transition-colors"
                 >
                   <LogIn className="w-4 h-4 text-indigo-600" />
-                  <span>{bn('Google দিয়ে সাইন-ইন করুন', 'Sign in with Google')}</span>
+                  <span>{bn('শিক্ষার্থী Google লগইন', 'Student Google Sign-In')}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => signInWithGoogle(true)}
+                  onClick={() => signInWithGoogle(true, 'user')}
                   className="px-3.5 py-2.5 rounded-xl bg-[#10452f] hover:bg-[#15573c] border border-[#1e5c42]/70 text-slate-200 font-semibold text-xs transition-colors"
                 >
                   {bn('অ্যাকাউন্ট নির্বাচন', 'Choose Account')}
@@ -160,7 +160,7 @@ export const UserDashboardView: React.FC = () => {
               <>
                 <button
                   type="button"
-                  onClick={() => signInWithGoogle(true)}
+                  onClick={() => signInWithGoogle(true, 'user')}
                   className="px-3.5 py-2.5 rounded-xl bg-[#10452f] hover:bg-[#15573c] border border-[#1e5c42]/70 text-slate-200 font-semibold text-xs transition-colors"
                 >
                   {bn('অ্যাকাউন্ট পরিবর্তন', 'Switch Account')}
@@ -181,8 +181,8 @@ export const UserDashboardView: React.FC = () => {
         {!user && (
           <div className="mt-4 p-3.5 rounded-xl bg-indigo-950/40 border border-indigo-500/30 text-xs text-indigo-200 leading-relaxed">
             {bn(
-              'Google দিয়ে সাইন-ইন করলে আপনার প্রোফাইল, সংরক্ষিত প্রশ্ন, পঠিত তালিকা ও পরীক্ষার ফলাফল স্বয়ংক্রিয়ভাবে ক্লাউডে সংরক্ষিত হবে এবং যেকোনো ডিভাইস থেকে অ্যাক্সেস করতে পারবেন।',
-              'Sign in with Google to automatically sync your profile, bookmarks, studied questions, and exam attempts to the cloud across devices.'
+              'সকল শিক্ষার্থীর জন্য উন্মুক্ত (কোনো সীমা নেই) — Google দিয়ে সাইন-ইন করলে আপনার প্রোফাইল, সংরক্ষিত প্রশ্ন, পঠিত তালিকা ও পরীক্ষার ফলাফল স্বয়ংক্রিয়ভাবে ক্লাউডে সংরক্ষিত হবে।',
+              'Open to all students (unlimited) — Sign in with Google to automatically sync your profile, bookmarks, studied questions, and exam attempts across devices.'
             )}
           </div>
         )}

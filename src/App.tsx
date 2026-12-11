@@ -24,7 +24,7 @@ const LoginModal = lazy(() =>
 );
 
 const AppShell: React.FC = () => {
-  const { bn, route, navigate, registerBackHandler, siteSettings, toast, clearToast } = useApp();
+  const { bn, route, navigate, registerBackHandler, siteSettings, toast, clearToast, isAdmin, clearAuthErrorHint } = useApp();
   const [loginModalState, setLoginModalState] = useState<{ open: boolean; mode: 'user' | 'admin' }>({
     open: false,
     mode: 'user',
@@ -127,8 +127,16 @@ const AppShell: React.FC = () => {
             <button type="button" onClick={() => navigate('dashboard')} className="hover:text-white">
               {bn('শিক্ষার্থী অ্যাকাউন্ট', 'Student Account')}
             </button>
-            <button type="button" onClick={() => navigate('admin')} className="text-indigo-300 hover:text-indigo-200 font-semibold">
-              {bn('সুপার ইউজার', 'Super User')}
+            <button
+              type="button"
+              onClick={() => {
+                clearAuthErrorHint();
+                if (isAdmin) navigate('admin');
+                else setLoginModalState({ open: true, mode: 'admin' });
+              }}
+              className="text-indigo-300 hover:text-indigo-200 font-semibold"
+            >
+              {isAdmin ? bn('অ্যাডমিন প্যানেল', 'Admin Panel') : bn('অ্যাডমিন লগইন', 'Admin Login')}
             </button>
           </div>
         </div>
@@ -140,6 +148,10 @@ const AppShell: React.FC = () => {
             open={loginModalState.open}
             mode={loginModalState.mode}
             onClose={() => setLoginModalState((prev) => ({ ...prev, open: false }))}
+            onSwitchMode={(nextMode) => {
+              clearAuthErrorHint();
+              setLoginModalState({ open: true, mode: nextMode });
+            }}
           />
         </Suspense>
       )}

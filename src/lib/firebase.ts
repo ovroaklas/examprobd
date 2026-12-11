@@ -11,8 +11,10 @@ import {
   initializeFirestore,
   persistentLocalCache,
   persistentSingleTabManager,
+  collection,
   doc,
   getDoc,
+  getDocs,
   getDocFromServer,
   setDoc,
   updateDoc,
@@ -32,6 +34,8 @@ import {
 } from '../utils/platformSanitizer';
 
 export const AUTHORIZED_ADMIN_EMAIL = 'aklashossain1@gmail.com';
+export const MAX_TOTAL_ADMINS = 2;
+export const MAX_CO_ADMINS = 1;
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 const FIRESTORE_DB_ID =
@@ -702,16 +706,51 @@ export async function addAdminEmailDoc(emailRaw: string, displayNameRaw: string,
   if (!isValidAdminEmailFormat(email)) {
     throw new Error('সঠিক ইমেইল ঠিকানা দিন।');
   }
+  if (email === AUTHORIZED_ADMIN_EMAIL) {
+    throw new Error('এই ইমেইলটি আগে থেকেই প্রধান অ্যাডমিন।');
+  }
+
+  const existingSnap = await getDocs(collection(db, 'admin_emails'));
+  const coAdminDocs = existingSnap.docs.filter(
+    (d) => normalizeAdminEmail(d.id) !== AUTHORIZED_ADMIN_EMAIL
+  );
+  if (coAdminDocs.some((d) => normalizeAdminEmail(d.id) === email)) {
+    throw new Error('এই ইমেইলটি ইতিমধ্যে অ্যাডমিন তালিকায় রয়েছে।');
+  }
+  if (coAdminDocs.length >= MAX_CO_ADMINS) {
+    throw new Error(
+      `সর্বোচ্চ ${MAX_TOTAL_ADMINS} জন অ্যাডমিন অনুমোদিত (১ জন প্রধান ও ১ জন সহকারী)। নতুন অ্যাডমিন যুক্ত করতে হলে আগের সহকারী অ্যাডমিনকে আগে সরান।`
+    );
+  }
+
+  const slotRef = doc(db, 'admin_slots', 'secondary');
+  try {
+    const slotSnap = await getDoc(slotRef);
+    if (slotSnap.exists()) {
+      await deleteDoc(slotRef);
+    }
+  } catch {
+    // If slot cannot be deleted because a live co-admin doc exists, batch commit below will enforce the rule
+  }
+
   const cleanName = truncStr(displayNameRaw || email.split('@')[0] || 'Admin', 120) || 'Admin';
   const path = `admin_emails/${email}`;
   try {
-    await setDoc(doc(db, 'admin_emails', email), {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'admin_emails', email), {
       email,
       displayName: cleanName,
       addedByUid: String(actor.uid).slice(0, 128),
       addedByEmail: normalizeAdminEmail(actor.email || AUTHORIZED_ADMIN_EMAIL).slice(0, 200),
       createdAt: serverTimestamp(),
     });
+    batch.set(slotRef, {
+      email,
+      displayName: cleanName,
+      assignedByUid: String(actor.uid).slice(0, 128),
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
   }
@@ -723,8 +762,15 @@ export async function removeAdminEmailDoc(emailRaw: string) {
     throw new Error('প্রধান অ্যাডমিনকে সরানো যাবে না।');
   }
   const path = `admin_emails/${email}`;
+  const slotRef = doc(db, 'admin_slots', 'secondary');
   try {
-    await deleteDoc(doc(db, 'admin_emails', email));
+    const slotSnap = await getDoc(slotRef);
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'admin_emails', email));
+    if (slotSnap.exists() && normalizeAdminEmail(String(slotSnap.data()?.email || '')) === email) {
+      batch.delete(slotRef);
+    }
+    await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
