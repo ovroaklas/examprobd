@@ -455,7 +455,7 @@ export const SEED_CORE_QUESTIONS: Question[] = [
 
 export const SEED_HOME_SUMMARY = {
   nonPreviousTotal: 15016,
-  previousYearTotal: 9111,
+  previousYearTotal: 9411,
   nonPreviousCountBySegment: {
     'seg-bcs': 1505,
     'seg-primary': 1502,

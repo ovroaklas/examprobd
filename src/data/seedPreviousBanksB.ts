@@ -14,6 +14,9 @@ import { NTRCA_PREV_15TH_QUESTIONS } from './banks/ntrcaPrev15thBank';
 import { NTRCA_PREV_12_TO_14_QUESTIONS } from './banks/ntrcaPrev12to14Bank';
 import { NTRCA_PREV_9_TO_11_QUESTIONS } from './banks/ntrcaPrev9to11Bank';
 import { NTRCA_PREV_6_TO_8_QUESTIONS } from './banks/ntrcaPrev6to8Bank';
+import { BANK_SENIOR_OFFICER_2024_QUESTIONS } from './banks/bankSeniorOfficer2024Bank';
+import { BANK_SENIOR_OFFICER_2025_QUESTIONS } from './banks/bankSeniorOfficer2025Bank';
+import { BANK_OFFICER_2026_QUESTIONS } from './banks/bankOfficer2026Bank';
 
 export const PREVIOUS_BANK_B_QUESTIONS: Question[] = [
   ...BCS_PREV_20_29_QUESTIONS,
@@ -31,4 +34,7 @@ export const PREVIOUS_BANK_B_QUESTIONS: Question[] = [
   ...NTRCA_PREV_12_TO_14_QUESTIONS,
   ...NTRCA_PREV_9_TO_11_QUESTIONS,
   ...NTRCA_PREV_6_TO_8_QUESTIONS,
+  ...BANK_SENIOR_OFFICER_2024_QUESTIONS,
+  ...BANK_SENIOR_OFFICER_2025_QUESTIONS,
+  ...BANK_OFFICER_2026_QUESTIONS,
 ];
