@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import type { AppRoute } from '../types';
+import { NotificationBell } from './NotificationBell';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeaderProps {
@@ -140,9 +141,10 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
             })}
           </nav>
 
-          {/* Zone 3: Install App + Separate User Login & Admin Login + Menu */}
+          {/* Zone 3: Install App + Notifications + Separate User Login & Admin Login + Menu */}
           <div className="flex items-center gap-2 shrink-0">
             <PWAInstallButton />
+            <NotificationBell />
             <div className="relative">
               <button
                 type="button"

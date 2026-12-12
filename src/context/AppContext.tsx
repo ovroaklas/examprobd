@@ -16,13 +16,16 @@ import {
   AUTHORIZED_ADMIN_EMAIL,
   checkUserIsFirestoreAdmin,
   commitBatchOps,
+  createNotificationDoc,
   db,
+  deleteNotificationDoc,
   deleteQuestionDoc,
   formatFriendlyFirestoreError,
   handleFirestoreError,
   hydrateFirestoreAdminEmail,
   hydrateFirestoreAttempt,
   hydrateFirestoreExam,
+  hydrateFirestoreNotification,
   hydrateFirestoreQuestion,
   isAttemptFromLiveExam,
   isFirebaseAdminUser,
@@ -36,6 +39,7 @@ import {
   saveAttemptAndLeaderboardToFirestore,
   saveSiteSettingsToFirestore,
   seedDefaultsToFirestore,
+  setNotificationActiveDoc,
   signInWithGooglePopup,
   signOutFirebase,
   syncUserProfileDoc,
@@ -56,16 +60,21 @@ import { stripExternalPlatformText } from '../utils/platformSanitizer';
 import { writeOfflineBankCache } from '../utils/offlineBankCache';
 import type {
   AdminEmailRecord,
+  AppNotification,
   AppRoute,
   Exam,
   ExamAttempt,
   ExamSegment,
+  NotificationActionRoute,
+  NotificationCategory,
   Question,
   SiteSettings,
   UserProfile,
 } from '../types';
 
 const LOCAL_STORAGE_KEY = 'job_exam_pro_aistudio_v1';
+const READ_NOTIFS_STORAGE_KEY = 'job_exam_pro_read_notifs_v1';
+const BROWSER_NOTIF_STORAGE_KEY = 'job_exam_pro_browser_notif_v1';
 
 interface LocalPersistedData {
   lang: 'bn' | 'en';
@@ -177,6 +186,23 @@ interface AppContextValue {
   showToast: (text: string, type?: 'success' | 'error' | 'info') => void;
   clearToast: () => void;
   cloudSyncedCount: { questions: number; exams: number; leaderboard: number };
+  notifications: AppNotification[];
+  allNotifications: AppNotification[];
+  readNotificationIds: string[];
+  unreadNotificationCount: number;
+  browserNotifEnabled: boolean;
+  toggleBrowserNotifications: (enabled: boolean) => Promise<boolean>;
+  markNotificationRead: (notifId: string) => void;
+  markAllNotificationsRead: () => void;
+  sendNotification: (input: {
+    title: string;
+    message: string;
+    category: NotificationCategory;
+    targetSegmentId: string;
+    actionRoute: NotificationActionRoute;
+  }) => Promise<boolean>;
+  toggleNotificationActive: (notifId: string, active: boolean) => Promise<boolean>;
+  deleteNotification: (notifId: string) => Promise<boolean>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -226,6 +252,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [pendingProfileAttempt, setPendingProfileAttempt] = useState<ExamAttempt | null>(null);
   const pendingAttemptRef = useRef<ExamAttempt | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [cloudNotifications, setCloudNotifications] = useState<AppNotification[]>([]);
+  const [readNotificationIds, setReadNotificationIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(READ_NOTIFS_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string').slice(0, 200) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [browserNotifEnabled, setBrowserNotifEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(BROWSER_NOTIF_STORAGE_KEY);
+      if (saved === 'false') return false;
+      if (saved === 'true') return true;
+      return typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted';
+    } catch {
+      return false;
+    }
+  });
+  const knownNotifIdsRef = useRef<Set<string> | null>(null);
+  const browserNotifEnabledRef = useRef<boolean>(browserNotifEnabled);
+  browserNotifEnabledRef.current = browserNotifEnabled;
+  const readNotifIdsRef = useRef<string[]>(readNotificationIds);
+  readNotifIdsRef.current = readNotificationIds;
 
   const isAdmin = useMemo(() => isFirebaseAdminUser(user) || isCloudAdmin, [user, isCloudAdmin]);
 
@@ -531,6 +582,73 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           },
           (err) => {
             console.warn('Site settings snapshot:', err);
+          }
+        )
+      );
+    } catch {
+      // ignore
+    }
+
+    try {
+      const notifQuery = isAdmin
+        ? query(collection(db, 'notifications'), limit(100))
+        : query(collection(db, 'notifications'), where('active', '==', true), limit(50));
+      unsubs.push(
+        onSnapshot(
+          notifQuery,
+          (snap) => {
+            const list = snap.docs.map((d) => hydrateFirestoreNotification(d.data()));
+            list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+            setCloudNotifications(list);
+
+            const activeItems = list.filter((n) => n.active);
+            if (knownNotifIdsRef.current === null) {
+              knownNotifIdsRef.current = new Set(activeItems.map((n) => n.id));
+              return;
+            }
+            const readSet = new Set(readNotifIdsRef.current);
+            const brandNew = activeItems.filter(
+              (n) => !knownNotifIdsRef.current!.has(n.id) && !readSet.has(n.id)
+            );
+            activeItems.forEach((n) => knownNotifIdsRef.current!.add(n.id));
+
+            if (brandNew.length > 0) {
+              const latest = brandNew[0];
+              setToast({ id: Date.now(), text: `🔔 ${latest.title}`, type: 'info' });
+              if (
+                browserNotifEnabledRef.current &&
+                typeof window !== 'undefined' &&
+                'Notification' in window &&
+                Notification.permission === 'granted'
+              ) {
+                const payloadOpts: NotificationOptions = {
+                  body: latest.message,
+                  icon: '/pwa-192x192.png',
+                  badge: '/pwa-192x192.png',
+                  tag: `job-exam-${latest.id}`,
+                };
+                if ('serviceWorker' in navigator) {
+                  navigator.serviceWorker.ready
+                    .then((reg) => reg.showNotification(latest.title, payloadOpts))
+                    .catch(() => {
+                      try {
+                        new Notification(latest.title, payloadOpts);
+                      } catch {
+                        // ignore
+                      }
+                    });
+                } else {
+                  try {
+                    new Notification(latest.title, payloadOpts);
+                  } catch {
+                    // ignore
+                  }
+                }
+              }
+            }
+          },
+          (err) => {
+            console.warn('Notifications snapshot:', err);
           }
         )
       );
@@ -1567,6 +1685,146 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const activeNotifications = useMemo(
+    () => cloudNotifications.filter((n) => n.active),
+    [cloudNotifications]
+  );
+
+  const unreadNotificationCount = useMemo(() => {
+    const readSet = new Set(readNotificationIds);
+    return activeNotifications.filter((n) => !readSet.has(n.id)).length;
+  }, [activeNotifications, readNotificationIds]);
+
+  const markNotificationRead = useCallback((notifId: string) => {
+    setReadNotificationIds((prev) => {
+      if (prev.includes(notifId)) return prev;
+      const next = [notifId, ...prev].slice(0, 200);
+      try {
+        localStorage.setItem(READ_NOTIFS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const markAllNotificationsRead = useCallback(() => {
+    setReadNotificationIds((prev) => {
+      const merged = Array.from(new Set([...activeNotifications.map((n) => n.id), ...prev])).slice(0, 200);
+      try {
+        localStorage.setItem(READ_NOTIFS_STORAGE_KEY, JSON.stringify(merged));
+      } catch {
+        // ignore
+      }
+      return merged;
+    });
+  }, [activeNotifications]);
+
+  const toggleBrowserNotifications = async (enabled: boolean): Promise<boolean> => {
+    if (!enabled) {
+      setBrowserNotifEnabled(false);
+      try {
+        localStorage.setItem(BROWSER_NOTIF_STORAGE_KEY, 'false');
+      } catch {
+        // ignore
+      }
+      showToast(bn('ডিভাইস নোটিফিকেশন অ্যালার্ট বন্ধ করা হয়েছে।', 'Device notification alerts turned off.'), 'info');
+      return false;
+    }
+
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      showToast(
+        bn('আপনার ব্রাউজারে ডিভাইস নোটিফিকেশন সাপোর্ট করে না।', 'Browser notifications are not supported here.'),
+        'error'
+      );
+      return false;
+    }
+
+    let perm = Notification.permission;
+    if (perm === 'default') {
+      try {
+        perm = await Notification.requestPermission();
+      } catch {
+        perm = Notification.permission;
+      }
+    }
+    if (perm !== 'granted') {
+      setBrowserNotifEnabled(false);
+      try {
+        localStorage.setItem(BROWSER_NOTIF_STORAGE_KEY, 'false');
+      } catch {
+        // ignore
+      }
+      showToast(
+        bn(
+          'ব্রাউজার সেটিংস থেকে নোটিফিকেশন পারমিশন Allow করুন।',
+          'Please allow notification permission in your browser settings.'
+        ),
+        'error'
+      );
+      return false;
+    }
+
+    setBrowserNotifEnabled(true);
+    try {
+      localStorage.setItem(BROWSER_NOTIF_STORAGE_KEY, 'true');
+    } catch {
+      // ignore
+    }
+    showToast(bn('ডিভাইস নোটিফিকেশন অ্যালার্ট চালু হয়েছে!', 'Device notification alerts enabled!'), 'success');
+    return true;
+  };
+
+  const sendNotification = async (input: {
+    title: string;
+    message: string;
+    category: NotificationCategory;
+    targetSegmentId: string;
+    actionRoute: NotificationActionRoute;
+  }): Promise<boolean> => {
+    if (!user || !isAdmin) {
+      showToast(bn('নোটিফিকেশন পাঠাতে অ্যাডমিন লগইন প্রয়োজন।', 'Admin sign-in required to send notifications.'), 'error');
+      return false;
+    }
+    try {
+      await createNotificationDoc(input, user);
+      showToast(bn('সব ইউজারের কাছে নোটিফিকেশন পাঠানো হয়েছে!', 'Notification sent to all users!'), 'success');
+      return true;
+    } catch (err) {
+      showToast(formatFriendlyFirestoreError(err, lang), 'error');
+      return false;
+    }
+  };
+
+  const toggleNotificationActive = async (notifId: string, active: boolean): Promise<boolean> => {
+    if (!user || !isAdmin) return false;
+    try {
+      await setNotificationActiveDoc(notifId, active);
+      showToast(
+        active
+          ? bn('নোটিফিকেশন পুনরায় চালু করা হয়েছে।', 'Notification activated.')
+          : bn('নোটিফিকেশন বন্ধ রাখা হয়েছে।', 'Notification paused.'),
+        'info'
+      );
+      return true;
+    } catch (err) {
+      showToast(formatFriendlyFirestoreError(err, lang), 'error');
+      return false;
+    }
+  };
+
+  const deleteNotification = async (notifId: string): Promise<boolean> => {
+    if (!user || !isAdmin) return false;
+    try {
+      await deleteNotificationDoc(notifId);
+      showToast(bn('নোটিফিকেশন মুছে ফেলা হয়েছে।', 'Notification deleted.'), 'info');
+      return true;
+    } catch (err) {
+      showToast(formatFriendlyFirestoreError(err, lang), 'error');
+      return false;
+    }
+  };
+
   const value: AppContextValue = {
     lang,
     bn,
@@ -1631,6 +1889,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       exams: cloudExams.length,
       leaderboard: cloudLeaderboard.filter((item) => isAttemptFromLiveExam(item, examStatusById)).length,
     },
+    notifications: activeNotifications,
+    allNotifications: cloudNotifications,
+    readNotificationIds,
+    unreadNotificationCount,
+    browserNotifEnabled,
+    toggleBrowserNotifications,
+    markNotificationRead,
+    markAllNotificationsRead,
+    sendNotification,
+    toggleNotificationActive,
+    deleteNotification,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

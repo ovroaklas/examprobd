@@ -37,6 +37,33 @@ export interface AdminEmailRecord {
   createdAt: string;
 }
 
+export type NotificationCategory = 'exam' | 'question' | 'announcement' | 'update';
+
+export type NotificationActionRoute =
+  | ''
+  | 'home'
+  | 'segments'
+  | 'live_exams'
+  | 'latest_questions'
+  | 'previous_year'
+  | 'exam'
+  | 'reading'
+  | 'leaderboard';
+
+export interface AppNotification {
+  id: string;
+  title: string;
+  message: string;
+  category: NotificationCategory;
+  targetSegmentId: string;
+  actionRoute: NotificationActionRoute;
+  active: boolean;
+  authorUid: string;
+  authorName: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface ExamSegment {
   id: string;
   slug: string;

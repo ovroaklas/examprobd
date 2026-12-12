@@ -650,6 +650,36 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "revision", "index", "data", "uploadedByUid", "createdAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Broadcast announcement or live alert sent by an admin to app users.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "category": { "type": "string", "enum": ["exam", "question", "announcement", "update"] },
+        "targetSegmentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actionRoute": { "type": "string", "enum": ["", "home", "segments", "live_exams", "latest_questions", "previous_year", "exam", "reading", "leaderboard"] },
+        "active": { "type": "boolean" },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "title",
+        "message",
+        "category",
+        "targetSegmentId",
+        "actionRoute",
+        "active",
+        "authorUid",
+        "authorName",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -696,6 +726,10 @@
     "/apk_chunks/{chunkId}": {
       "schema": { "$ref": "#/entities/ApkChunk" },
       "description": "Binary slices of the uploaded Android APK; active revision chunks are readable by server/users, managed only by verified admins."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Admin broadcast notifications and exam alerts; active alerts are publicly readable, created and managed strictly by verified admins."
     }
   }
 }

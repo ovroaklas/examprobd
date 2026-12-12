@@ -145,8 +145,8 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
         <p className="text-sm text-slate-300 mt-1.5 max-w-3xl">{bn(seg.descriptionBn, seg.descriptionEn)}</p>
         <p className="text-xs text-indigo-200/90 mt-2.5 font-semibold tabular-nums">
           {bn(
-            `মোট ${toBnDigits(segExams.length)}টি সিরিয়াল মডেল টেস্ট · ${toBnDigits(segQs.length)}টি প্রশ্ন · প্রতিটি টেস্টে ন্যূনতম ১০০টি প্রশ্ন`,
-            `${segExams.length} Serial Model Tests · ${segQs.length} Questions · Min 100 Questions Each`
+            `মোট ${toBnDigits(segExams.length)}টি সিরিয়াল মডেল টেস্ট · ${toBnDigits(segQs.length)}টি প্রশ্ন · ১০০ ও ২০০ মার্কের পূর্ণাঙ্গ মডেল টেস্ট`,
+            `${segExams.length} Serial Model Tests · ${segQs.length} Questions · 100 & 200 Mark Full Model Tests`
           )}
         </p>
         <div className="flex flex-wrap gap-3 mt-4">
@@ -258,7 +258,11 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
                         <h3 className="text-base font-extrabold text-white group-hover:text-indigo-200 transition-colors leading-snug">
                           {bn(`মডেল টেস্ট — ${serialStrBn}`, `Model Test — ${serialStrEn}`)}
                         </h3>
-                        <p className="text-xs text-slate-400 truncate mt-0.5">{bn(seg.nameBn, seg.nameEn)}</p>
+                        <p className="text-xs text-slate-400 truncate mt-0.5">
+                          {ex.totalMarks === 200
+                            ? bn('বিসিএস সিলেবাস · ২০০ মার্ক', 'BCS Syllabus · 200 Marks')
+                            : bn(seg.nameBn, seg.nameEn)}
+                        </p>
                       </div>
                     </div>
 

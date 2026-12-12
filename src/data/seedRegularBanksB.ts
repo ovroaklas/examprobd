@@ -1,4 +1,6 @@
 import type { Exam, Question } from '../types';
+import { getBcs200Pools } from './bcs200';
+import { buildBcs200ModelTestsForSegment } from './bcs200/bcsSyllabusBuilder';
 import { buildSegmentModelTests } from './modelTestBuilder';
 import { SEED_CORE_QUESTIONS, SEED_SEGMENTS } from './seedLite';
 import { GOVT_EXTRA_QUESTIONS } from './banks/govtBank';
@@ -38,8 +40,10 @@ import { PREVIOUS_EXTRA_QUESTIONS_7 } from './banks/previousBank7';
 import { OTHER_EXTRA_QUESTIONS_7 } from './banks/otherBank7';
 
 const PART_B_SEGMENT_IDS = new Set(['seg-govt', 'seg-ministry', 'seg-defence', 'seg-previous', 'seg-other']);
+const PART_B_SEGMENTS = SEED_SEGMENTS.filter((s) => PART_B_SEGMENT_IDS.has(s.id));
+const PART_B_ACTIVE_BCS200_SEGMENTS = PART_B_SEGMENTS.filter((s) => s.id !== 'seg-previous');
 
-export const REGULAR_BANK_B_QUESTIONS: Question[] = [
+const BASE_REGULAR_BANK_B_QUESTIONS: Question[] = [
   ...SEED_CORE_QUESTIONS.filter((q) => PART_B_SEGMENT_IDS.has(q.segmentId)),
   ...GOVT_EXTRA_QUESTIONS,
   ...MINISTRY_EXTRA_QUESTIONS,
@@ -78,8 +82,23 @@ export const REGULAR_BANK_B_QUESTIONS: Question[] = [
   ...OTHER_EXTRA_QUESTIONS_7,
 ];
 
-export const REGULAR_BANK_B_EXAMS: Exam[] = buildSegmentModelTests(
-  SEED_SEGMENTS.filter((s) => PART_B_SEGMENT_IDS.has(s.id)),
-  REGULAR_BANK_B_QUESTIONS,
+const BASE_REGULAR_BANK_B_EXAMS: Exam[] = buildSegmentModelTests(
+  PART_B_SEGMENTS,
+  BASE_REGULAR_BANK_B_QUESTIONS,
   100
 );
+
+const bcs200Pools = getBcs200Pools();
+const partBBcs200 = PART_B_ACTIVE_BCS200_SEGMENTS.map((seg) =>
+  buildBcs200ModelTestsForSegment(seg, bcs200Pools, 16, 10)
+);
+
+export const REGULAR_BANK_B_QUESTIONS: Question[] = [
+  ...BASE_REGULAR_BANK_B_QUESTIONS,
+  ...partBBcs200.flatMap((bundle) => bundle.questions),
+];
+
+export const REGULAR_BANK_B_EXAMS: Exam[] = [
+  ...BASE_REGULAR_BANK_B_EXAMS,
+  ...partBBcs200.flatMap((bundle) => bundle.exams),
+];

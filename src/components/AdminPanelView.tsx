@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Bell,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -60,6 +61,7 @@ import {
   stripLeadingQuestionNumber,
 } from '../utils/pdfExtractor';
 import { AdminApkManager } from './AdminApkManager';
+import { AdminNotificationManager } from './AdminNotificationManager';
 import { AdminTeamManager } from './AdminTeamManager';
 import { PdfDiagnosticPanel } from './PdfDiagnosticPanel';
 import { AUTHORIZED_ADMIN_EMAIL, MAX_TOTAL_ADMINS, normalizeAdminEmail } from '../lib/firebase';
@@ -88,7 +90,7 @@ export const AdminPanelView: React.FC = () => {
     showToast,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'create' | 'live_exams' | 'edit' | 'diagnostics' | 'apk' | 'admins'>('create');
+  const [activeTab, setActiveTab] = useState<'create' | 'live_exams' | 'edit' | 'diagnostics' | 'notifications' | 'apk' | 'admins'>('create');
   const [createMode, setCreateMode] = useState<'single' | 'bulk'>('single');
   const [lastDiagnostic, setLastDiagnostic] = useState<ExtractionDiagnosticTrace | null>(null);
 
@@ -1655,6 +1657,19 @@ a) 48  b) 58  c) 79  d) 100
 
         <button
           type="button"
+          onClick={() => setActiveTab('notifications')}
+          className={`px-4 py-2.5 rounded-xl text-sm font-bold border transition-colors flex items-center gap-2 ${
+            activeTab === 'notifications'
+              ? 'bg-amber-500 border-amber-400 text-slate-950'
+              : 'bg-[#0b3624] border-[#174a35] text-slate-300 hover:text-white'
+          }`}
+        >
+          <Bell className="w-4 h-4" />
+          <span>{bn('নোটিফিকেশন পাঠান', 'Send Notifications')}</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveTab('apk')}
           className={`px-4 py-2.5 rounded-xl text-sm font-bold border transition-colors flex items-center gap-2 ${
             activeTab === 'apk'
@@ -3127,10 +3142,13 @@ a) 48  b) 58  c) 79  d) 100
         />
       )}
 
-      {/* TAB 4: APK UPLOAD & DOWNLOAD SETTINGS */}
+      {/* TAB 4: NOTIFICATIONS BROADCAST */}
+      {activeTab === 'notifications' && <AdminNotificationManager />}
+
+      {/* TAB 5: APK UPLOAD & DOWNLOAD SETTINGS */}
       {activeTab === 'apk' && <AdminApkManager />}
 
-      {/* TAB 5: ADMIN TEAM MANAGEMENT */}
+      {/* TAB 6: ADMIN TEAM MANAGEMENT */}
       {activeTab === 'admins' && <AdminTeamManager />}
 
       {/* Verify Segment & Publish Modal */}

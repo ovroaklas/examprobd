@@ -438,9 +438,17 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
             </div>
           </div>
 
-          <div className="p-4 rounded-xl bg-[#062317] border border-[#174a35] text-sm text-slate-300 space-y-1.5">
-            <strong className="text-white">{bn('নির্দেশনাবলি:', 'Instructions:')}</strong>
-            <p className="leading-relaxed">{bn(activeExam.instructionsBn, activeExam.instructionsEn)}</p>
+          <div className="p-4 rounded-xl bg-[#062317] border border-[#174a35] text-sm text-slate-300 space-y-2">
+            <div>
+              <strong className="text-white">{bn('নির্দেশনাবলি:', 'Instructions:')}</strong>
+              <p className="leading-relaxed mt-1">{bn(activeExam.instructionsBn, activeExam.instructionsEn)}</p>
+            </div>
+            {activeExam.totalMarks === 200 && activeExam.marksDistribution && (
+              <div className="pt-2 border-t border-[#174a35]/80 text-xs text-amber-200/95 leading-relaxed">
+                <strong className="text-amber-300">{bn('বিষয়ভিত্তিক মানবণ্টন:', 'Subject Marks Distribution:')}</strong>{' '}
+                {activeExam.marksDistribution}
+              </div>
+            )}
           </div>
 
           <button
@@ -534,12 +542,27 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
             const picked = answers[q.id];
             const flagged = Boolean(flags[q.id]);
             const optKeys = (['A', 'B', 'C', 'D'] as OptionKey[]).filter((k) => q.options?.[k] && q.options[k] !== '-');
+            const showSectionHeader =
+              activeExam.totalMarks === 200 &&
+              Boolean(q.subject) &&
+              (idx === 0 || q.subject !== examQuestions[idx - 1]?.subject);
             return (
-              <div key={q.id} className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-4 sm:p-5 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-indigo-300 tabular-nums">
-                    {bn('প্রশ্ন', 'Question')} {idx + 1} / {examQuestions.length}
-                  </span>
+              <React.Fragment key={q.id}>
+                {showSectionHeader && (
+                  <div className="pt-2 pb-1 px-1 flex items-center justify-between border-b border-[#1e5c42]/70">
+                    <span className="text-xs sm:text-sm font-extrabold text-amber-300 tracking-wide">
+                      {q.subject}
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-400 tabular-nums">
+                      {bn(`প্রশ্ন ${toBnDigits(idx + 1)}`, `Q${idx + 1}`)}
+                    </span>
+                  </div>
+                )}
+                <div className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-4 sm:p-5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-indigo-300 tabular-nums">
+                      {bn('প্রশ্ন', 'Question')} {idx + 1} / {examQuestions.length}
+                    </span>
                   <button
                     type="button"
                     onClick={() => setFlags((prev) => ({ ...prev, [q.id]: !prev[q.id] }))}
@@ -576,6 +599,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
                   ))}
                 </div>
               </div>
+              </React.Fragment>
             );
           })}
         </div>
@@ -786,18 +810,32 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
           })()}
         </section>
 
-        <h2 className="text-lg font-extrabold text-white pt-2">{bn('বিস্তারিত উত্তর ও ব্যাখ্যা', 'Answer Sheet & Explanations')}</h2>
+        <h2 className="text-lg font-extrabold text-white pt-2">
+          {examQuestions.some((q) => !q.hideExplanation && Boolean((q.explanation || '').trim()))
+            ? bn('বিস্তারিত উত্তর ও ব্যাখ্যা', 'Answer Sheet & Explanations')
+            : bn('বিস্তারিত উত্তরপত্র', 'Answer Sheet')}
+        </h2>
         <div className="space-y-3">
           {examQuestions.map((q, idx) => {
             const picked = answers[q.id];
             const isOpen = Boolean(resultExp[q.id]);
             const optKeys = (['A', 'B', 'C', 'D'] as OptionKey[]).filter((k) => q.options?.[k] && q.options[k] !== '-');
+            const showSectionHeader =
+              lastAttempt.totalMarks === 200 &&
+              Boolean(q.subject) &&
+              (idx === 0 || q.subject !== examQuestions[idx - 1]?.subject);
             return (
-              <div key={q.id} className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-4 sm:p-5 space-y-3">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-400">
-                    #{idx + 1} {q.sourceName ? `· ${q.sourceName}` : ''}
-                  </span>
+              <React.Fragment key={q.id}>
+                {showSectionHeader && (
+                  <div className="pt-2 pb-1 px-1 border-b border-[#1e5c42]/70 text-xs sm:text-sm font-extrabold text-amber-300">
+                    {q.subject}
+                  </div>
+                )}
+                <div className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-4 sm:p-5 space-y-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-400">
+                      #{idx + 1} {q.sourceName ? `· ${q.sourceName}` : ''}
+                    </span>
                   <span
                     className={`font-bold ${
                       !picked
@@ -861,6 +899,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
                   </div>
                 )}
               </div>
+              </React.Fragment>
             );
           })}
         </div>

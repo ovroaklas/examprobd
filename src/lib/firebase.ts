@@ -24,7 +24,17 @@ import {
   type Timestamp,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import type { AdminEmailRecord, Exam, ExamAttempt, ExamSegment, Question, SiteSettings } from '../types';
+import type {
+  AdminEmailRecord,
+  AppNotification,
+  Exam,
+  ExamAttempt,
+  ExamSegment,
+  NotificationActionRoute,
+  NotificationCategory,
+  Question,
+  SiteSettings,
+} from '../types';
 import {
   isExamDirtyWithExternalRef,
   isQuestionDirtyWithExternalRef,
@@ -771,6 +781,116 @@ export async function removeAdminEmailDoc(emailRaw: string) {
       batch.delete(slotRef);
     }
     await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+const VALID_NOTIFICATION_CATEGORIES: NotificationCategory[] = ['exam', 'question', 'announcement', 'update'];
+const VALID_NOTIFICATION_ROUTES: NotificationActionRoute[] = [
+  '',
+  'home',
+  'segments',
+  'live_exams',
+  'latest_questions',
+  'previous_year',
+  'exam',
+  'reading',
+  'leaderboard',
+];
+
+export function hydrateFirestoreNotification(d: Record<string, unknown>): AppNotification {
+  const ts = d.createdAt as Timestamp | string | undefined;
+  const createdIso =
+    ts && typeof ts === 'object' && typeof ts.toDate === 'function'
+      ? ts.toDate().toISOString()
+      : typeof ts === 'string'
+        ? ts
+        : new Date().toISOString();
+  const uts = d.updatedAt as Timestamp | string | undefined;
+  const updatedIso =
+    uts && typeof uts === 'object' && typeof uts.toDate === 'function'
+      ? uts.toDate().toISOString()
+      : typeof uts === 'string'
+        ? uts
+        : undefined;
+  const rawCat = String(d.category || 'announcement') as NotificationCategory;
+  const category = VALID_NOTIFICATION_CATEGORIES.includes(rawCat) ? rawCat : 'announcement';
+  const rawRoute = String(d.actionRoute || '') as NotificationActionRoute;
+  const actionRoute = VALID_NOTIFICATION_ROUTES.includes(rawRoute) ? rawRoute : '';
+  return {
+    id: String(d.id || ''),
+    title: String(d.title || ''),
+    message: String(d.message || ''),
+    category,
+    targetSegmentId: String(d.targetSegmentId || 'all'),
+    actionRoute,
+    active: d.active !== false,
+    authorUid: String(d.authorUid || ''),
+    authorName: String(d.authorName || 'Admin'),
+    createdAt: createdIso,
+    updatedAt: updatedIso,
+  };
+}
+
+export async function createNotificationDoc(
+  input: {
+    title: string;
+    message: string;
+    category: NotificationCategory;
+    targetSegmentId: string;
+    actionRoute: NotificationActionRoute;
+  },
+  actor: User
+): Promise<string> {
+  const notifId = sanitizeDocId(`notif-${Date.now()}-${Math.floor(Math.random() * 1000)}`, 'notif');
+  const title = truncStr(stripExternalPlatformText(input.title), 160);
+  const message = truncStr(stripExternalPlatformText(input.message), 1000);
+  if (!title || !message) {
+    throw new Error('শিরোনাম ও বার্তা পূরণ করুন।');
+  }
+  const category = VALID_NOTIFICATION_CATEGORIES.includes(input.category) ? input.category : 'announcement';
+  const targetSegmentId = sanitizeDocId(input.targetSegmentId || 'all', 'seg') || 'all';
+  const actionRoute = VALID_NOTIFICATION_ROUTES.includes(input.actionRoute) ? input.actionRoute : '';
+  const authorName = truncStr(actor.displayName || 'Admin', 120) || 'Admin';
+  const path = `notifications/${notifId}`;
+  try {
+    await setDoc(doc(db, 'notifications', notifId), {
+      id: notifId,
+      title,
+      message,
+      category,
+      targetSegmentId,
+      actionRoute,
+      active: true,
+      authorUid: String(actor.uid).slice(0, 128),
+      authorName,
+      createdAt: serverTimestamp(),
+    });
+    return notifId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function setNotificationActiveDoc(notifId: string, active: boolean): Promise<void> {
+  const cleanId = sanitizeDocId(notifId, 'notif');
+  const path = `notifications/${cleanId}`;
+  try {
+    await updateDoc(doc(db, 'notifications', cleanId), {
+      active: Boolean(active),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteNotificationDoc(notifId: string): Promise<void> {
+  const cleanId = sanitizeDocId(notifId, 'notif');
+  const path = `notifications/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'notifications', cleanId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }

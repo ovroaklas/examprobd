@@ -1,4 +1,6 @@
 import type { Exam, Question } from '../types';
+import { getBcs200Pools } from './bcs200';
+import { buildBcs200ModelTestsForSegment } from './bcs200/bcsSyllabusBuilder';
 import { buildSegmentModelTests } from './modelTestBuilder';
 import { SEED_CORE_QUESTIONS, SEED_SEGMENTS } from './seedLite';
 import { BCS_EXTRA_QUESTIONS } from './banks/bcsBank';
@@ -38,8 +40,9 @@ import { BANK_EXTRA_QUESTIONS_7 } from './banks/bankJobBank7';
 import { RAILWAY_EXTRA_QUESTIONS_7 } from './banks/railwayBank7';
 
 const PART_A_SEGMENT_IDS = new Set(['seg-bcs', 'seg-primary', 'seg-ntrca', 'seg-bank', 'seg-railway']);
+const PART_A_SEGMENTS = SEED_SEGMENTS.filter((s) => PART_A_SEGMENT_IDS.has(s.id));
 
-export const REGULAR_BANK_A_QUESTIONS: Question[] = [
+const BASE_REGULAR_BANK_A_QUESTIONS: Question[] = [
   ...SEED_CORE_QUESTIONS.filter((q) => PART_A_SEGMENT_IDS.has(q.segmentId)),
   ...BCS_EXTRA_QUESTIONS,
   ...PRIMARY_EXTRA_QUESTIONS,
@@ -78,8 +81,21 @@ export const REGULAR_BANK_A_QUESTIONS: Question[] = [
   ...RAILWAY_EXTRA_QUESTIONS_7,
 ];
 
-export const REGULAR_BANK_A_EXAMS: Exam[] = buildSegmentModelTests(
-  SEED_SEGMENTS.filter((s) => PART_A_SEGMENT_IDS.has(s.id)),
-  REGULAR_BANK_A_QUESTIONS,
+const BASE_REGULAR_BANK_A_EXAMS: Exam[] = buildSegmentModelTests(
+  PART_A_SEGMENTS,
+  BASE_REGULAR_BANK_A_QUESTIONS,
   100
 );
+
+const bcs200Pools = getBcs200Pools();
+const partABcs200 = PART_A_SEGMENTS.map((seg) => buildBcs200ModelTestsForSegment(seg, bcs200Pools, 16, 10));
+
+export const REGULAR_BANK_A_QUESTIONS: Question[] = [
+  ...BASE_REGULAR_BANK_A_QUESTIONS,
+  ...partABcs200.flatMap((bundle) => bundle.questions),
+];
+
+export const REGULAR_BANK_A_EXAMS: Exam[] = [
+  ...BASE_REGULAR_BANK_A_EXAMS,
+  ...partABcs200.flatMap((bundle) => bundle.exams),
+];

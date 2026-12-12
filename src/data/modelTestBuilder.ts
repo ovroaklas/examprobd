@@ -87,6 +87,22 @@ export function isPreviousYearExam(e: Pick<Exam, 'id'>): boolean {
   return e.id.startsWith('exam-previous-');
 }
 
+export function getBcsSubjectOrderIndex(subjectRaw?: string): number {
+  const s = (subjectRaw || '').trim().toLowerCase();
+  if (!s) return 99;
+  if (s.includes('বাংলাদেশ')) return 2;
+  if (s.includes('বাংলা')) return 0;
+  if (s.includes('english') || s.includes('ইংরেজি')) return 1;
+  if (s.includes('আন্তর্জাতিক')) return 3;
+  if (s.includes('ভূগোল') || s.includes('পরিবেশ') || s.includes('দুর্যোগ')) return 4;
+  if (s.includes('বিজ্ঞান')) return 5;
+  if (s.includes('কম্পিউটার') || s.includes('তথ্যপ্রযুক্তি') || s.includes('তথ্য ও যোগাযোগ')) return 6;
+  if (s.includes('গণিত') || s.includes('গাণিতিক')) return 7;
+  if (s.includes('মানসিক')) return 8;
+  if (s.includes('নৈতিকতা') || s.includes('সুশাসন') || s.includes('মূল্যবোধ')) return 9;
+  return 99;
+}
+
 export function buildSegmentModelTests(
   segments: ExamSegment[],
   questions: Question[],
@@ -105,7 +121,14 @@ export function buildSegmentModelTests(
     for (let i = 0; i < testCount; i++) {
       const start = i * minQuestionsPerTest;
       const end = i === testCount - 1 ? segQs.length : (i + 1) * minQuestionsPerTest;
-      const chunk = segQs.slice(start, end);
+      const rawChunk = segQs.slice(start, end);
+      const chunk =
+        seg.id === 'seg-bcs'
+          ? rawChunk
+              .map((q, idx) => ({ q, idx, rank: getBcsSubjectOrderIndex(q.subject) }))
+              .sort((a, b) => a.rank - b.rank || a.idx - b.idx)
+              .map((item) => item.q)
+          : rawChunk;
       const numStr = String(i + 1).padStart(2, '0');
       const numBn = toBnDigits(numStr);
 

@@ -315,6 +315,28 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'message', 'category', 'targetSegmentId',
+          'actionRoute', 'active', 'authorUid', 'authorName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'message', 'category', 'targetSegmentId',
+          'actionRoute', 'active', 'authorUid', 'authorName', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 1000
+        && data.category in ['exam', 'question', 'announcement', 'update']
+        && isValidId(data.targetSegmentId)
+        && data.actionRoute in ['', 'home', 'segments', 'live_exams', 'latest_questions', 'previous_year', 'exam', 'reading', 'leaderboard']
+        && data.active is bool
+        && data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
     // --- Collections ---
     match /admins/{adminUid} {
       allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
@@ -510,6 +532,31 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isValidId(chunkId) && isAdmin();
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && (existing().active == true || isAdmin());
+      allow list: if resource.data.active == true || isAdmin();
+      allow create: if isValidId(notificationId)
+        && isSignedIn()
+        && isValidNotification(incoming())
+        && incoming().id == notificationId
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && !('updatedAt' in incoming())
+        && isAdmin();
+      allow update: if isValidId(notificationId)
+        && isSignedIn()
+        && isValidNotification(incoming())
+        && incoming().id == existing().id
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'message', 'category', 'targetSegmentId', 'actionRoute', 'active', 'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isValidId(notificationId) && isAdmin();
     }
   }
 }
