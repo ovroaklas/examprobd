@@ -1,6 +1,6 @@
 import type { Exam, Question } from '../types';
-import { getBcs200Pools } from './bcs200';
-import { buildBcs200ModelTestsForSegment } from './bcs200/bcsSyllabusBuilder';
+import { getCategoryAllocationForPart } from './bcs200';
+import { buildCategorySyllabusModelTests } from './bcs200/bcsSyllabusBuilder';
 import { buildSegmentModelTests } from './modelTestBuilder';
 import { SEED_CORE_QUESTIONS, SEED_SEGMENTS } from './seedLite';
 import { BCS_EXTRA_QUESTIONS } from './banks/bcsBank';
@@ -87,15 +87,17 @@ const BASE_REGULAR_BANK_A_EXAMS: Exam[] = buildSegmentModelTests(
   100
 );
 
-const bcs200Pools = getBcs200Pools();
-const partABcs200 = PART_A_SEGMENTS.map((seg) => buildBcs200ModelTestsForSegment(seg, bcs200Pools, 16, 10));
+const partAAlloc = getCategoryAllocationForPart('A', 10);
+const partACategoryTests = PART_A_SEGMENTS.map((seg) =>
+  buildCategorySyllabusModelTests(seg, partAAlloc, 16, 10)
+);
 
 export const REGULAR_BANK_A_QUESTIONS: Question[] = [
   ...BASE_REGULAR_BANK_A_QUESTIONS,
-  ...partABcs200.flatMap((bundle) => bundle.questions),
+  ...partACategoryTests.flatMap((bundle) => bundle.questions),
 ];
 
 export const REGULAR_BANK_A_EXAMS: Exam[] = [
   ...BASE_REGULAR_BANK_A_EXAMS,
-  ...partABcs200.flatMap((bundle) => bundle.exams),
+  ...partACategoryTests.flatMap((bundle) => bundle.exams),
 ];

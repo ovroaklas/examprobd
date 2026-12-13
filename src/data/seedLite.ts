@@ -454,19 +454,19 @@ export const SEED_CORE_QUESTIONS: Question[] = [
 ];
 
 export const SEED_HOME_SUMMARY = {
-  nonPreviousTotal: 33016,
+  nonPreviousTotal: 25016,
   previousYearTotal: 9411,
   nonPreviousCountBySegment: {
     'seg-bcs': 3505,
-    'seg-primary': 3502,
-    'seg-ntrca': 3501,
-    'seg-bank': 3502,
-    'seg-railway': 3501,
-    'seg-govt': 3501,
-    'seg-ministry': 3501,
-    'seg-defence': 3501,
+    'seg-primary': 2502,
+    'seg-ntrca': 2501,
+    'seg-bank': 2502,
+    'seg-railway': 2501,
+    'seg-govt': 2501,
+    'seg-ministry': 2501,
+    'seg-defence': 2501,
     'seg-previous': 1501,
-    'seg-other': 3501,
+    'seg-other': 2501,
   } as Record<string, number>,
   nonPreviousExamCountBySegment: {
     'seg-bcs': 25,

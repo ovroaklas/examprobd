@@ -761,9 +761,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   setRegularSeedQuestions((prev) =>
                     prev.length >= partial.questions.length ? prev : partial.questions
                   );
-                  setRegularSeedExams((prev) =>
-                    prev.length >= partial.exams.length ? prev : partial.exams
-                  );
+                  setRegularSeedExams((prev) => {
+                    if (prev.length >= partial.exams.length && partial.exams.length === 0) return prev;
+                    const loadedIds = new Set(partial.exams.map((e) => e.id));
+                    const remainingStarters = SEED_HOME_SUMMARY.starterLiveExams.filter((s) => !loadedIds.has(s.id));
+                    return [...partial.exams, ...remainingStarters];
+                  });
                 });
               },
             });
@@ -924,11 +927,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const exams = useMemo(() => {
     const legacySmallSeedRe =
       /^exam-(bcs|primary|ntrca|bank|railway|govt|ministry|defence|prev|previous|other)-(live|practice|upcoming)-\d+$/;
-    const filteredCloud = cloudExams.filter(
-      (e) =>
-        !deletedIds.has(e.id) &&
-        !(legacySmallSeedRe.test(e.id) && (Number(e.totalQuestions) || 0) < 100)
-    );
+    const seedExamById = new Map(regularSeedExams.map((e) => [e.id, e]));
+    const filteredCloud = cloudExams
+      .filter(
+        (e) =>
+          !deletedIds.has(e.id) &&
+          !(legacySmallSeedRe.test(e.id) && (Number(e.totalQuestions) || 0) < 100)
+      )
+      .map((ce) => {
+        const seedMatch = seedExamById.get(ce.id);
+        if (seedMatch && seedMatch.questionIds.length > ce.questionIds.length) {
+          return {
+            ...ce,
+            questionIds: seedMatch.questionIds,
+            totalQuestions: seedMatch.totalQuestions,
+            totalMarks: seedMatch.totalMarks,
+            marksDistribution: seedMatch.marksDistribution,
+            durationMinutes: seedMatch.durationMinutes,
+          };
+        }
+        return ce;
+      });
     const cloudIds = new Set(filteredCloud.map((e) => e.id));
     const localSeed = regularSeedExams.filter((e) => !cloudIds.has(e.id) && !deletedIds.has(e.id));
     return sortExamsBySerial([...filteredCloud, ...localSeed], segments);

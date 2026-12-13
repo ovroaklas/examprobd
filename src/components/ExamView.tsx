@@ -323,12 +323,22 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
 
     let resolvedExam = exams.find((e) => e.id === activeExam.id) || activeExam;
     let availableQuestions = questions;
-    if (!seedStatus.regularLoaded || resolvedExam.questionIds.length === 0) {
-      const reg = await ensureSeedScope('regular');
+    const expectedTotal = Math.max(1, Number(resolvedExam.totalQuestions) || 100);
+    const needsFullHydration =
+      !seedStatus.regularLoaded ||
+      resolvedExam.questionIds.length === 0 ||
+      resolvedExam.questionIds.length < expectedTotal;
+
+    if (needsFullHydration) {
+      const reg = await ensureSeedScope('all', { fastMode: true });
       const fullMatch = reg.exams.find((e) => e.id === activeExam.id);
-      if (fullMatch && resolvedExam.questionIds.length === 0) {
-        resolvedExam = fullMatch;
-        setActiveExam(fullMatch);
+      if (fullMatch && fullMatch.questionIds.length > resolvedExam.questionIds.length) {
+        resolvedExam = {
+          ...fullMatch,
+          status: resolvedExam.status || fullMatch.status,
+          featured: resolvedExam.featured ?? fullMatch.featured,
+        };
+        setActiveExam(resolvedExam);
       }
       const qMap = new Map<string, Question>();
       reg.questions.forEach((q) => qMap.set(q.id, q));
@@ -336,12 +346,21 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
       availableQuestions = Array.from(qMap.values());
     }
 
-    const qById = new Map(availableQuestions.map((q) => [q.id, q]));
-    const pool = resolvedExam.questionIds.map((id) => qById.get(id)).filter(Boolean) as Question[];
+    let qById = new Map(availableQuestions.map((q) => [q.id, q]));
+    let pool = resolvedExam.questionIds.map((id) => qById.get(id)).filter(Boolean) as Question[];
+    if (pool.length < resolvedExam.questionIds.length && !seedStatus.previousLoaded) {
+      const fullAll = await ensureSeedScope('all', { fastMode: true });
+      const qMap = new Map<string, Question>();
+      fullAll.questions.forEach((q) => qMap.set(q.id, q));
+      availableQuestions.forEach((q) => qMap.set(q.id, q));
+      availableQuestions = Array.from(qMap.values());
+      qById = new Map(availableQuestions.map((q) => [q.id, q]));
+      pool = resolvedExam.questionIds.map((id) => qById.get(id)).filter(Boolean) as Question[];
+    }
     let qs = (
-      pool.length
+      pool.length >= Math.min(expectedTotal, resolvedExam.questionIds.length || expectedTotal)
         ? pool
-        : availableQuestions.filter((q) => q.segmentId === resolvedExam.segmentId && !isPreviousYearQuestion(q))
+        : availableQuestions.filter((q) => q.segmentId === resolvedExam.segmentId && !isPreviousYearQuestion(q)).slice(0, expectedTotal)
     ).map((q) => {
       if (!resolvedExam.randomOptionOrder || !q.options) return q;
       const keys = (['A', 'B', 'C', 'D'] as OptionKey[]).filter((k) => q.options[k] && q.options[k] !== '-');
@@ -443,7 +462,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
               <strong className="text-white">{bn('নির্দেশনাবলি:', 'Instructions:')}</strong>
               <p className="leading-relaxed mt-1">{bn(activeExam.instructionsBn, activeExam.instructionsEn)}</p>
             </div>
-            {activeExam.totalMarks === 200 && activeExam.marksDistribution && (
+            {activeExam.marksDistribution && activeExam.marksDistribution.includes('=') && (
               <div className="pt-2 border-t border-[#174a35]/80 text-xs text-amber-200/95 leading-relaxed">
                 <strong className="text-amber-300">{bn('বিষয়ভিত্তিক মানবণ্টন:', 'Subject Marks Distribution:')}</strong>{' '}
                 {activeExam.marksDistribution}
@@ -543,7 +562,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
             const flagged = Boolean(flags[q.id]);
             const optKeys = (['A', 'B', 'C', 'D'] as OptionKey[]).filter((k) => q.options?.[k] && q.options[k] !== '-');
             const showSectionHeader =
-              activeExam.totalMarks === 200 &&
+              Boolean(activeExam.marksDistribution?.includes('=')) &&
               Boolean(q.subject) &&
               (idx === 0 || q.subject !== examQuestions[idx - 1]?.subject);
             return (
@@ -821,7 +840,7 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
             const isOpen = Boolean(resultExp[q.id]);
             const optKeys = (['A', 'B', 'C', 'D'] as OptionKey[]).filter((k) => q.options?.[k] && q.options[k] !== '-');
             const showSectionHeader =
-              lastAttempt.totalMarks === 200 &&
+              Boolean(activeExam?.marksDistribution?.includes('=') || lastAttempt.totalMarks === 200) &&
               Boolean(q.subject) &&
               (idx === 0 || q.subject !== examQuestions[idx - 1]?.subject);
             return (

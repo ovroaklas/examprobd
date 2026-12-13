@@ -2065,15 +2065,18 @@ export function buildEnglishPool(needed = 3150): CompactMcq[] {
     for (const w of works) {
       if (out.length >= needed) break;
       const other = allWorks.filter((x) => !works.includes(x));
+      const d1 = other[(k * 7) % other.length];
+      let d2 = other[(k * 13 + 5) % other.length];
+      if (d2 === d1) d2 = other[(k * 13 + 6) % other.length];
+      let d3 = other[(k * 19 + 11) % other.length];
+      while (d3 === d1 || d3 === d2) {
+        d3 = other[(other.indexOf(d3) + 1) % other.length];
+      }
       push(
         buildShuffledMcq(
           `Which of the following famous works was written by ${auth}?`,
           w,
-          [
-            other[(k * 7) % other.length],
-            other[(k * 13 + 5) % other.length],
-            other[(k * 19 + 9) % other.length],
-          ],
+          [d1, d2, d3],
           `en-lit-rev-${k}`,
           'English Literature'
         )

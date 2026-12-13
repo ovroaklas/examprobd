@@ -2130,15 +2130,18 @@ export function buildBanglaPool(needed = 3150): CompactMcq[] {
     for (const title of titlesByAuth) {
       if (out.length >= needed) break;
       const nonAuthTitles = allTitles.filter((t) => !titlesByAuth.includes(t));
+      const d1 = nonAuthTitles[(extraIdx * 7) % nonAuthTitles.length];
+      let d2 = nonAuthTitles[(extraIdx * 13 + 5) % nonAuthTitles.length];
+      if (d2 === d1) d2 = nonAuthTitles[(extraIdx * 13 + 6) % nonAuthTitles.length];
+      let d3 = nonAuthTitles[(extraIdx * 19 + 11) % nonAuthTitles.length];
+      while (d3 === d1 || d3 === d2) {
+        d3 = nonAuthTitles[(nonAuthTitles.indexOf(d3) + 1) % nonAuthTitles.length];
+      }
       push(
         buildShuffledMcq(
           `নিচের কোন গ্রন্থটি ${author}-এর রচনা?`,
           title,
-          [
-            nonAuthTitles[(extraIdx * 7) % nonAuthTitles.length],
-            nonAuthTitles[(extraIdx * 13 + 5) % nonAuthTitles.length],
-            nonAuthTitles[(extraIdx * 19 + 11) % nonAuthTitles.length],
-          ],
+          [d1, d2, d3],
           `bn-rev-w-${extraIdx}`,
           'বাংলা সাহিত্য'
         )

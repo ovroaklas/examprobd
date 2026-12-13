@@ -144,10 +144,15 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
         <h1 className="text-2xl font-extrabold text-white mt-1">{bn(seg.nameBn, seg.nameEn)}</h1>
         <p className="text-sm text-slate-300 mt-1.5 max-w-3xl">{bn(seg.descriptionBn, seg.descriptionEn)}</p>
         <p className="text-xs text-indigo-200/90 mt-2.5 font-semibold tabular-nums">
-          {bn(
-            `মোট ${toBnDigits(segExams.length)}টি সিরিয়াল মডেল টেস্ট · ${toBnDigits(segQs.length)}টি প্রশ্ন · ১০০ ও ২০০ মার্কের পূর্ণাঙ্গ মডেল টেস্ট`,
-            `${segExams.length} Serial Model Tests · ${segQs.length} Questions · 100 & 200 Mark Full Model Tests`
-          )}
+          {seg.id === 'seg-bcs'
+            ? bn(
+                `মোট ${toBnDigits(segExams.length)}টি সিরিয়াল মডেল টেস্ট · ${toBnDigits(segQs.length)}টি প্রশ্ন · ১০০ ও ২০০ মার্কের পূর্ণাঙ্গ মডেল টেস্ট`,
+                `${segExams.length} Serial Model Tests · ${segQs.length} Questions · 100 & 200 Mark Full Model Tests`
+              )
+            : bn(
+                `মোট ${toBnDigits(segExams.length)}টি সিরিয়াল মডেল টেস্ট · ${toBnDigits(segQs.length)}টি প্রশ্ন · প্রতিটি টেস্টে ন্যূনতম ১০০টি প্রশ্ন`,
+                `${segExams.length} Serial Model Tests · ${segQs.length} Questions · Min 100 Questions Each`
+              )}
         </p>
         <div className="flex flex-wrap gap-3 mt-4">
           {segExams[0] && (
@@ -259,9 +264,11 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
                           {bn(`মডেল টেস্ট — ${serialStrBn}`, `Model Test — ${serialStrEn}`)}
                         </h3>
                         <p className="text-xs text-slate-400 truncate mt-0.5">
-                          {ex.totalMarks === 200
+                          {ex.totalMarks === 200 && seg.id === 'seg-bcs'
                             ? bn('বিসিএস সিলেবাস · ২০০ মার্ক', 'BCS Syllabus · 200 Marks')
-                            : bn(seg.nameBn, seg.nameEn)}
+                            : ex.marksDistribution && ex.marksDistribution.includes('=')
+                              ? bn('ক্যাটাগরি সিলেবাস · ১০০ মার্ক', 'Category Syllabus · 100 Marks')
+                              : bn(seg.nameBn, seg.nameEn)}
                         </p>
                       </div>
                     </div>
