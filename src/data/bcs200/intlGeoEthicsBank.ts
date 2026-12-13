@@ -1290,30 +1290,6 @@ export function buildGeoPool(needed = 900): CompactMcq[] {
       )
     );
   }
-  const allGeoTriplets: Array<[string, string, string]> = [
-    ...GEO_PEAKS_MOUNTAINS,
-    ...GEO_DESERTS_GRASSLANDS_LAKES,
-    ...GEO_WORLD_RIVERS_OCEANS,
-    ...GEO_ENV_DISASTER,
-    ...BD_PARKS_WATERFALLS,
-    ...WORLD_GEO_LANDMARKS,
-  ];
-  for (let i = 0; i < allGeoTriplets.length && out.length < Math.max(needed + 80, 980); i++) {
-    const [a, b, c] = allGeoTriplets[i];
-    const p1 = allGeoTriplets[(i + 7) % allGeoTriplets.length];
-    const p2 = allGeoTriplets[(i + 23) % allGeoTriplets.length];
-    const p3 = allGeoTriplets[(i + 47) % allGeoTriplets.length];
-    push(
-      buildShuffledMcq(
-        `${c} সংক্রান্ত নিচের কোন তথ্য-জোড়াটি সঠিক?`,
-        `${a} => ${b}`,
-        [`${p1[0]} => ${p2[1]}`, `${p2[0]} => ${p3[1]}`, `${p3[0]} => ${p1[1]}`],
-        `geo-mch-${i}`,
-        c
-      )
-    );
-  }
-
   return out;
 }
 
@@ -1888,52 +1864,7 @@ export function buildEthicsPool(needed = 900): CompactMcq[] {
     'নৈতিকতা ও সুশাসনের উচ্চতর ধারণা'
   );
 
-  // Clean Pairwise & Case Verification up to >= 980
-  const allCombinedPairs: Array<[string, string, string]> = [
-    ...ETHICS_THINKERS.map(([a, b]) => [a, b, 'দার্শনিক পরিচিতি'] as [string, string, string]),
-    ...VALUES_CLASSIFICATION.map(([a, b]) => [a, b, 'মূল্যবোধের ধরন'] as [string, string, string]),
-    ...CONST_ETHICS_ARTICLES.map(([a, b]) => [a, b, 'সাংবিধানিক বিধান'] as [string, string, string]),
-    ...ETHICAL_THEORIES_MATRIX.map(([a, b]) => [a, b, 'নৈতিক তত্ত্ব'] as [string, string, string]),
-    ...PUBLIC_ADMIN_VIRTUES.map(([a, b]) => [a, b, 'প্রশাসনিক নীতি'] as [string, string, string]),
-    ...GOVERNANCE_FRAMEWORKS_CONCEPTS.map(([a, b]) => [a, b, 'সুশাসন ধারণা'] as [string, string, string]),
-    ...ETHICAL_MAXIMS.map(([a, b]) => [a, b, 'দার্শনিক উক্তি'] as [string, string, string]),
-    ...GOV_INDICES_INSTITUTIONS.map(([a, b]) => [a, b, 'প্রতিষ্ঠান ও সূচক'] as [string, string, string]),
-    ...HUMAN_RIGHTS_UDHR_ARTICLES.map(([a, b]) => [a, b, 'মানবাধিকার ও সনদ'] as [string, string, string]),
-    ...PUBLIC_SERVICE_DILEMMAS.map(([a, b]) => [a, b, 'জবাবদিহিতা ও নীতি'] as [string, string, string]),
-    ...ETHICAL_GOVERNANCE_DISTINCTIONS.map(([a, b]) => [a, b, 'নৈতিক ও সুশাসন ধারণা'] as [string, string, string]),
-  ];
-
-  for (let i = 0; i < allCombinedPairs.length && out.length < Math.max(needed + 80, 980); i++) {
-    const [k, v, cat] = allCombinedPairs[i];
-    const p1 = allCombinedPairs[(i + 7) % allCombinedPairs.length];
-    const p2 = allCombinedPairs[(i + 23) % allCombinedPairs.length];
-    const p3 = allCombinedPairs[(i + 47) % allCombinedPairs.length];
-    push(
-      buildShuffledMcq(
-        `${cat} বিষয়ক নিচের কোন তথ্য-জোড়াটি সম্পূর্ণ সঠিক?`,
-        `${k} => ${v}`,
-        [`${p1[0]} => ${p2[1]}`, `${p2[0]} => ${p3[1]}`, `${p3[0]} => ${p1[1]}`],
-        `eth-mch1-${i}`,
-        cat
-      )
-    );
-  }
-
-  for (let i = 0; i < ETHICS_SCENARIO_TUPLES.length && out.length < Math.max(needed + 80, 980); i++) {
-    const [act, outcome] = ETHICS_SCENARIO_TUPLES[i];
-    const s1 = ETHICS_SCENARIO_TUPLES[(i + 3) % ETHICS_SCENARIO_TUPLES.length];
-    const s2 = ETHICS_SCENARIO_TUPLES[(i + 7) % ETHICS_SCENARIO_TUPLES.length];
-    const s3 = ETHICS_SCENARIO_TUPLES[(i + 13) % ETHICS_SCENARIO_TUPLES.length];
-    push(
-      buildShuffledMcq(
-        `নৈতিকতা ও সুশাসন প্রতিষ্ঠায় নিচের কোন কর্মকাণ্ড ও তার তাৎপর্যটি সঠিক?`,
-        `${act} -> ${outcome}`,
-        [`${s1[0]} -> ${s2[1]}`, `${s2[0]} -> ${s3[1]}`, `${s3[0]} -> ${s1[1]}`],
-        `eth-mch2-${i}`,
-        'বাস্তব নৈতিক আচরণ'
-      )
-    );
-  }
+  // Administrative case study MCQs (direct scenarios)
 
   const CASE_ACTIONS: Array<[string, string]> = [
     ['তহবিল তছরুপের প্রমাণ পেয়েও ঊর্ধ্বতনের চাপে তদন্ত প্রতিবেদন বদলে দেওয়া', 'সততা ও পেশাগত জবাবদিহিতার চরম লঙ্ঘন'],
@@ -1971,29 +1902,6 @@ export function buildEthicsPool(needed = 900): CompactMcq[] {
       )
     );
   });
-
-  // Diverse multi-principle combinations up to needed + headroom
-  for (let i = 0; i < GOV_PILLARS_COMPARE.length && out.length < Math.max(needed + 60, 980); i++) {
-    for (let j = i + 1; j < GOV_PILLARS_COMPARE.length && out.length < Math.max(needed + 60, 980); j++) {
-      const pA = GOV_PILLARS_COMPARE[i];
-      const pB = GOV_PILLARS_COMPARE[j];
-      const pC = GOV_PILLARS_COMPARE[(j + 3) % GOV_PILLARS_COMPARE.length];
-      const pD = GOV_PILLARS_COMPARE[(j + 5) % GOV_PILLARS_COMPARE.length];
-      push(
-        buildShuffledMcq(
-          `'${pA[0]}' এবং '${pB[0]}' উভয়ই সুশাসনের কোন কাঠামোর মৌলিক বৈশিষ্ট্য? (সম্পূরক নীতি: '${pA[3]}' ও '${pB[3]}')`,
-          `${pA[2]} এবং ${pB[2]}`,
-          [
-            `${pC[1]} এবং ${pD[1]}`,
-            `${pA[1]} এবং ${pB[1]}`,
-            `${pD[1]} এবং ${pC[1]}`,
-          ],
-          `eth-deep-${i}-${j}`,
-          'সুশাসনের সমন্বিত ধারণা'
-        )
-      );
-    }
-  }
 
   return out;
 }

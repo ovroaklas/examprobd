@@ -1434,17 +1434,8 @@ export function buildBangladeshPool(needed = 2700): CompactMcq[] {
   }
 
   for (let i = 0; i < BD_DISTRICTS.length && out.length < needed; i++) {
-    const [dist, div, site, , , specialty] = BD_DISTRICTS[i];
+    const [dist, div, , , , specialty] = BD_DISTRICTS[i];
     const otherDivs = allDivisions.filter((d) => d !== div);
-    push(
-      buildShuffledMcq(
-        `কোন বিভাগে '${dist}' জেলার '${site}' অবস্থিত? (${toBnDigits(i + 1)})`,
-        div,
-        otherDivs,
-        `bd-top-1-${i}`,
-        'বাংলাদেশের বিভাগ ও জেলা'
-      )
-    );
     push(
       buildShuffledMcq(
         `বাংলাদেশের '${specialty}' খ্যাত ${dist} জেলা কোন বিভাগের অংশ?`,

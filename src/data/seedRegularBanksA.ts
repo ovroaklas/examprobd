@@ -1,6 +1,6 @@
 import type { Exam, Question } from '../types';
 import { getCategoryAllocationForPart } from './bcs200';
-import { buildCategorySyllabusModelTests } from './bcs200/bcsSyllabusBuilder';
+import { buildBcsInitial15ModelTests, buildCategorySyllabusModelTests } from './bcs200/bcsSyllabusBuilder';
 import { buildSegmentModelTests } from './modelTestBuilder';
 import { SEED_CORE_QUESTIONS, SEED_SEGMENTS } from './seedLite';
 import { BCS_EXTRA_QUESTIONS } from './banks/bcsBank';
@@ -41,6 +41,8 @@ import { RAILWAY_EXTRA_QUESTIONS_7 } from './banks/railwayBank7';
 
 const PART_A_SEGMENT_IDS = new Set(['seg-bcs', 'seg-primary', 'seg-ntrca', 'seg-bank', 'seg-railway']);
 const PART_A_SEGMENTS = SEED_SEGMENTS.filter((s) => PART_A_SEGMENT_IDS.has(s.id));
+const BCS_SEGMENT = PART_A_SEGMENTS.find((s) => s.id === 'seg-bcs');
+const PART_A_NON_BCS_SEGMENTS = PART_A_SEGMENTS.filter((s) => s.id !== 'seg-bcs');
 
 const BASE_REGULAR_BANK_A_QUESTIONS: Question[] = [
   ...SEED_CORE_QUESTIONS.filter((q) => PART_A_SEGMENT_IDS.has(q.segmentId)),
@@ -81,23 +83,33 @@ const BASE_REGULAR_BANK_A_QUESTIONS: Question[] = [
   ...RAILWAY_EXTRA_QUESTIONS_7,
 ];
 
-const BASE_REGULAR_BANK_A_EXAMS: Exam[] = buildSegmentModelTests(
-  PART_A_SEGMENTS,
+const BASE_NON_BCS_EXAMS: Exam[] = buildSegmentModelTests(
+  PART_A_NON_BCS_SEGMENTS,
   BASE_REGULAR_BANK_A_QUESTIONS,
   100
 );
 
 const partAAlloc = getCategoryAllocationForPart('A', 10);
+const bcsInitial15 = BCS_SEGMENT
+  ? buildBcsInitial15ModelTests(
+      BCS_SEGMENT,
+      BASE_REGULAR_BANK_A_QUESTIONS.filter((q) => q.segmentId === 'seg-bcs'),
+      partAAlloc
+    )
+  : { questions: [], exams: [] };
+
 const partACategoryTests = PART_A_SEGMENTS.map((seg) =>
   buildCategorySyllabusModelTests(seg, partAAlloc, 16, 10)
 );
 
 export const REGULAR_BANK_A_QUESTIONS: Question[] = [
   ...BASE_REGULAR_BANK_A_QUESTIONS,
+  ...bcsInitial15.questions,
   ...partACategoryTests.flatMap((bundle) => bundle.questions),
 ];
 
 export const REGULAR_BANK_A_EXAMS: Exam[] = [
-  ...BASE_REGULAR_BANK_A_EXAMS,
+  ...bcsInitial15.exams,
+  ...BASE_NON_BCS_EXAMS,
   ...partACategoryTests.flatMap((bundle) => bundle.exams),
 ];

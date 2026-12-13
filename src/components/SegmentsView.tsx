@@ -146,8 +146,8 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
         <p className="text-xs text-indigo-200/90 mt-2.5 font-semibold tabular-nums">
           {seg.id === 'seg-bcs'
             ? bn(
-                `মোট ${toBnDigits(segExams.length)}টি সিরিয়াল মডেল টেস্ট · ${toBnDigits(segQs.length)}টি প্রশ্ন · ১০০ ও ২০০ মার্কের পূর্ণাঙ্গ মডেল টেস্ট`,
-                `${segExams.length} Serial Model Tests · ${segQs.length} Questions · 100 & 200 Mark Full Model Tests`
+                `মোট ${toBnDigits(segExams.length)}টি সিরিয়াল মডেল টেস্ট · ${toBnDigits(segQs.length)}টি প্রশ্ন · প্রতিটি ২০০ মার্কের বিসিএস সিলেবাসভিত্তিক পূর্ণাঙ্গ মডেল টেস্ট`,
+                `${segExams.length} Serial Model Tests · ${segQs.length} Questions · 200-Mark BCS Syllabus Full Model Tests`
               )
             : bn(
                 `মোট ${toBnDigits(segExams.length)}টি সিরিয়াল মডেল টেস্ট · ${toBnDigits(segQs.length)}টি প্রশ্ন · প্রতিটি টেস্টে ন্যূনতম ১০০টি প্রশ্ন`,

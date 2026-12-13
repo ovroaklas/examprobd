@@ -29,7 +29,7 @@ export const SEED_SEGMENTS: ExamSegment[] = [
     color: 'indigo',
     order: 1,
     enabled: true,
-    defaultDurationMinutes: 60,
+    defaultDurationMinutes: 120,
     defaultNegativeMark: 0.5,
     defaultPassMarks: 50,
   },
@@ -454,10 +454,10 @@ export const SEED_CORE_QUESTIONS: Question[] = [
 ];
 
 export const SEED_HOME_SUMMARY = {
-  nonPreviousTotal: 25016,
+  nonPreviousTotal: 26511,
   previousYearTotal: 9411,
   nonPreviousCountBySegment: {
-    'seg-bcs': 3505,
+    'seg-bcs': 5000,
     'seg-primary': 2502,
     'seg-ntrca': 2501,
     'seg-bank': 2502,
@@ -482,11 +482,22 @@ export const SEED_HOME_SUMMARY = {
   } as Record<string, number>,
   starterLiveExams: SEED_SEGMENTS.filter((s) => s.id !== 'seg-previous').map((seg): Exam => {
     const shortSlug = seg.id.replace(/^seg-/, '');
-    const totalQuestions = 100;
-    const totalMarks = 100;
-    const durationMinutes = Math.max(seg.defaultDurationMinutes || 60, 60);
+    const isBcs = seg.id === 'seg-bcs';
+    const totalQuestions = isBcs ? 200 : 100;
+    const totalMarks = isBcs ? 200 : 100;
+    const durationMinutes = isBcs ? 120 : Math.max(seg.defaultDurationMinutes || 60, 60);
     const negativeMarkPerWrong = seg.defaultNegativeMark;
     const passingMarks = Math.max(1, Math.round(((seg.defaultPassMarks || 40) / 100) * totalMarks));
+    const marksDistribution = isBcs
+      ? 'বাংলা ৩৫ + ইংরেজি ৩৫ + বাংলাদেশ ৩০ + আন্তর্জাতিক ২০ + ভূগোল ১০ + বিজ্ঞান ১৫ + কম্পিউটার ১৫ + গণিত ১৫ + মানসিক দক্ষতা ১৫ + নৈতিকতা ১০ = ২০০'
+      : String(totalMarks);
+    const instructionsBn = isBcs
+      ? 'বর্তমান বিসিএস প্রিলিমিনারি সিলেবাস ও মানবণ্টন অনুযায়ী ২০০ নম্বরের পূর্ণাঙ্গ মডেল টেস্ট (বাংলা ৩৫, ইংরেজি ৩৫, বাংলাদেশ ৩০, আন্তর্জাতিক ২০, ভূগোল ১০, বিজ্ঞান ১৫, কম্পিউটার ১৫, গণিত ১৫, মানসিক দক্ষতা ১৫, নৈতিকতা ১০)। প্রতিটি ভুল উত্তরের জন্য ০.৫০ নম্বর কাটা যাবে। সময় ১২০ মিনিট।'
+      : `এই মডেল টেস্টে মোট ${toBnDigits(totalQuestions)}টি প্রশ্ন রয়েছে। প্রতিটি সঠিক উত্তরের জন্য ১ নম্বর এবং প্রতিটি ভুল উত্তরের জন্য ${toBnDigits(negativeMarkPerWrong)} নম্বর কাটা যাবে। নির্ধারিত ${toBnDigits(durationMinutes)} মিনিটের মধ্যে পরীক্ষা শেষ করুন।`;
+    const instructionsEn = isBcs
+      ? 'Full 200-mark model test aligned with the current BCS Preliminary syllabus (Bangla 35, English 35, Bangladesh 30, International 20, Geography 10, Science 15, ICT 15, Math 15, Mental Ability 15, Ethics 10). 0.50 marks deducted per wrong answer. Duration: 120 minutes.'
+      : `This model test contains ${totalQuestions} questions. Each correct answer carries 1 mark and ${negativeMarkPerWrong} marks will be deducted for each wrong answer. Complete the test within ${durationMinutes} minutes.`;
+
     return {
       id: `exam-${shortSlug}-mt-01`,
       titleBn: `${seg.nameBn} — মডেল টেস্ট ০১`,
@@ -495,7 +506,7 @@ export const SEED_HOME_SUMMARY = {
       questionIds: [],
       totalQuestions,
       totalMarks,
-      marksDistribution: String(totalMarks),
+      marksDistribution,
       durationMinutes,
       negativeMarkPerWrong,
       passingMarks,
@@ -505,8 +516,8 @@ export const SEED_HOME_SUMMARY = {
       startDate: '2026-11-18T00:00',
       endDate: '2026-12-31T23:59',
       resultPublishedDate: '2026-11-20T00:00',
-      instructionsBn: `এই মডেল টেস্টে মোট ${toBnDigits(totalQuestions)}টি প্রশ্ন রয়েছে। প্রতিটি সঠিক উত্তরের জন্য ১ নম্বর এবং প্রতিটি ভুল উত্তরের জন্য ${toBnDigits(negativeMarkPerWrong)} নম্বর কাটা যাবে। নির্ধারিত ${toBnDigits(durationMinutes)} মিনিটের মধ্যে পরীক্ষা শেষ করুন।`,
-      instructionsEn: `This model test contains ${totalQuestions} questions. Each correct answer carries 1 mark and ${negativeMarkPerWrong} marks will be deducted for each wrong answer. Complete the test within ${durationMinutes} minutes.`,
+      instructionsBn,
+      instructionsEn,
       status: 'live',
       featured: ['seg-bcs', 'seg-primary', 'seg-bank'].includes(seg.id),
     };

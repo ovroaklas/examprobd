@@ -944,6 +944,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             totalMarks: seedMatch.totalMarks,
             marksDistribution: seedMatch.marksDistribution,
             durationMinutes: seedMatch.durationMinutes,
+            passingMarks: seedMatch.passingMarks,
+            negativeMarkPerWrong: seedMatch.negativeMarkPerWrong,
+            instructionsBn: seedMatch.instructionsBn,
+            instructionsEn: seedMatch.instructionsEn,
           };
         }
         return ce;

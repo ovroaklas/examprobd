@@ -321,37 +321,62 @@ export function buildShuffledMcq(
   return [question, options[0], options[1], options[2], options[3], letters[ansIndex], topic];
 }
 
+function matchSectionKeyword(raw: string): BcsSectionKey | null {
+  const s = raw.trim().toLowerCase();
+  if (!s) return null;
+  if (s.includes('বাংলাদেশ')) return 'bd';
+  if (s.includes('বাংলা')) return 'bangla';
+  if (s.includes('english') || s.includes('ইংরেজি')) return 'english';
+  if (s.includes('আন্তর্জাতিক')) return 'intl';
+  if (s.includes('ভূগোল') || s.includes('পরিবেশ') || s.includes('দুর্যোগ')) return 'geo';
+  if (s.includes('বিজ্ঞান')) return 'science';
+  if (s.includes('কম্পিউটার') || s.includes('তথ্যপ্রযুক্তি') || s.includes('তথ্য ও যোগাযোগ')) return 'ict';
+  if (s.includes('গণিত') || s.includes('গাণিতিক')) return 'math';
+  if (s.includes('মানসিক')) return 'mental';
+  if (s.includes('নৈতিকতা') || s.includes('সুশাসন') || s.includes('মূল্যবোধ')) return 'ethics';
+  return null;
+}
+
+export function mapBcsSubjectToSectionKey(subjectRaw?: string, topicRaw?: string): BcsSectionKey {
+  return (
+    (subjectRaw ? matchSectionKeyword(subjectRaw) : null) ||
+    (topicRaw ? matchSectionKeyword(topicRaw) : null) ||
+    'bd'
+  );
+}
+
 // Extracts an author/work/sub-topic signature so no two questions from the same author or work
 // appear consecutively or dominate a single model test.
-function getDiversitySignature(item: CompactMcq): { subTopic: string; entityKey: string } {
-  const q = item[0];
-  const topic = item[6] || 'general';
-  const ansIdx = item[5] === 'A' ? 1 : item[5] === 'B' ? 2 : item[5] === 'C' ? 3 : 4;
-  const correctAns = item[ansIdx] || '';
-
-  // Quoted title or word in question stem: 'পদ্মাবতী' / 'Hamlet'
+function getDiversitySignatureFromFields(
+  q: string,
+  topic: string,
+  correctAns: string
+): { subTopic: string; entityKey: string } {
   const quotedMatch = q.match(/'([^']+)'|"([^"]+)"/);
   const quoted = (quotedMatch?.[1] || quotedMatch?.[2] || '').trim().toLowerCase();
 
-  // Reverse author-to-work pattern: `নিচের কোন গ্রন্থটি <author>-এর রচনা?`
   const authorPromptMatch = q.match(/কোন (?:গ্রন্থ|রচনা|কবিতা|সাহিত্যকর্ম)টি\s+([^\s-]+(?: [^\s-]+)*)-এর/);
   if (authorPromptMatch?.[1]) {
     return { subTopic: topic, entityKey: `auth:${authorPromptMatch[1].trim().toLowerCase()}` };
   }
 
-  // English literature: `Who wrote '<work>'?` or `Which work was written by <author>?`
   const enAuthorPrompt = q.match(/written by\s+([^?]+)\?/i);
   if (enAuthorPrompt?.[1]) {
     return { subTopic: topic, entityKey: `auth:${enAuthorPrompt[1].trim().toLowerCase()}` };
   }
 
-  // If topic is author/work/character/journal, key by BOTH work title & answer (author) when available
-  if (topic.includes('সাহিত্য') || topic.includes('Literature') || topic.includes('চরিত্র') || topic.includes('ছদ্মনাম')) {
-    const authOrWork = topic.includes('রচয়িতা') || topic.includes('স্রষ্টা') || topic.includes('Author')
-      ? `auth:${correctAns.trim().toLowerCase()}`
-      : quoted
-        ? `work:${quoted}`
-        : `ans:${correctAns.trim().toLowerCase()}`;
+  if (
+    topic.includes('সাহিত্য') ||
+    topic.includes('Literature') ||
+    topic.includes('চরিত্র') ||
+    topic.includes('ছদ্মনাম')
+  ) {
+    const authOrWork =
+      topic.includes('রচয়িতা') || topic.includes('স্রষ্টা') || topic.includes('Author')
+        ? `auth:${correctAns.trim().toLowerCase()}`
+        : quoted
+          ? `work:${quoted}`
+          : `ans:${correctAns.trim().toLowerCase()}`;
     return { subTopic: topic, entityKey: authOrWork };
   }
 
@@ -361,12 +386,25 @@ function getDiversitySignature(item: CompactMcq): { subTopic: string; entityKey:
   };
 }
 
-// Reorders a raw question pool via stratified bucket round-robin + deterministic shuffle
-// so consecutive items come from completely different sub-topics, authors, and entities.
-export function diversifyPoolOrder(items: CompactMcq[], poolKey: string): CompactMcq[] {
-  const buckets = new Map<string, CompactMcq[]>();
+function getDiversitySignature(item: CompactMcq): { subTopic: string; entityKey: string } {
+  const ansIdx = item[5] === 'A' ? 1 : item[5] === 'B' ? 2 : item[5] === 'C' ? 3 : 4;
+  return getDiversitySignatureFromFields(item[0], item[6] || 'general', item[ansIdx] || '');
+}
+
+function getQuestionDiversitySignature(q: Question): { subTopic: string; entityKey: string } {
+  const correctAns = q.options[q.correctAnswer] || '';
+  return getDiversitySignatureFromFields(q.question, q.topic || q.subject || 'general', correctAns);
+}
+
+function interleaveDiversifiedList<T>(
+  items: T[],
+  poolKey: string,
+  getSig: (item: T) => { subTopic: string; entityKey: string },
+  getStem: (item: T) => string
+): T[] {
+  const buckets = new Map<string, T[]>();
   for (const item of items) {
-    const { subTopic } = getDiversitySignature(item);
+    const { subTopic } = getSig(item);
     let list = buckets.get(subTopic);
     if (!list) {
       list = [];
@@ -375,17 +413,16 @@ export function diversifyPoolOrder(items: CompactMcq[], poolKey: string): Compac
     list.push(item);
   }
 
-  // Inside each topic bucket, interleave by entityKey (e.g. spread Rabindranath, Nazrul, Sarat evenly)
-  const interleavedBuckets = new Map<string, CompactMcq[]>();
+  const interleavedBuckets = new Map<string, T[]>();
   const bucketKeys = Array.from(buckets.keys()).sort(
     (a, b) => (deterministicSeedHash(`${poolKey}:bk:${a}`) % 997) - (deterministicSeedHash(`${poolKey}:bk:${b}`) % 997)
   );
 
   for (const bk of bucketKeys) {
     const rawList = buckets.get(bk)!;
-    const byEntity = new Map<string, CompactMcq[]>();
+    const byEntity = new Map<string, T[]>();
     for (const item of rawList) {
-      const { entityKey } = getDiversitySignature(item);
+      const { entityKey } = getSig(item);
       let el = byEntity.get(entityKey);
       if (!el) {
         el = [];
@@ -394,7 +431,6 @@ export function diversifyPoolOrder(items: CompactMcq[], poolKey: string): Compac
       el.push(item);
     }
 
-    // Sort entity lists deterministically, then round-robin across entities
     const entQueues = Array.from(byEntity.entries())
       .sort(
         (a, b) =>
@@ -406,12 +442,12 @@ export function diversifyPoolOrder(items: CompactMcq[], poolKey: string): Compac
           .slice()
           .sort(
             (x, y) =>
-              (deterministicSeedHash(`${poolKey}:${x[0]}`) % 8191) -
-              (deterministicSeedHash(`${poolKey}:${y[0]}`) % 8191)
+              (deterministicSeedHash(`${poolKey}:${getStem(x)}`) % 8191) -
+              (deterministicSeedHash(`${poolKey}:${getStem(y)}`) % 8191)
           )
       );
 
-    const spread: CompactMcq[] = [];
+    const spread: T[] = [];
     let active = true;
     let round = 0;
     while (active) {
@@ -427,9 +463,7 @@ export function diversifyPoolOrder(items: CompactMcq[], poolKey: string): Compac
     interleavedBuckets.set(bk, spread);
   }
 
-  // Round-robin across all topic buckets proportional to remaining items so every slice of size 20-35
-  // contains a balanced mix of Literature, Grammar, Vocabulary, Sandhi, Samas, Spelling, etc.
-  const result: CompactMcq[] = [];
+  const result: T[] = [];
   const remaining = bucketKeys.map((bk) => ({
     bk,
     list: interleavedBuckets.get(bk)!,
@@ -437,7 +471,6 @@ export function diversifyPoolOrder(items: CompactMcq[], poolKey: string): Compac
   }));
   const total = items.length;
   while (result.length < total) {
-    // Pick bucket with highest fraction remaining (Weighted Round Robin / Bresenham-style)
     let bestBucket = remaining[0];
     let bestScore = -1;
     for (const entry of remaining) {
@@ -453,6 +486,59 @@ export function diversifyPoolOrder(items: CompactMcq[], poolKey: string): Compac
   }
 
   return result;
+}
+
+// Reorders a raw question pool via stratified bucket round-robin + deterministic shuffle
+// so consecutive items come from completely different sub-topics, authors, and entities.
+export function diversifyPoolOrder(items: CompactMcq[], poolKey: string): CompactMcq[] {
+  return interleaveDiversifiedList(items, poolKey, getDiversitySignature, (item) => item[0]);
+}
+
+function spaceOutSectionItems<T>(
+  items: T[],
+  testSeed: string,
+  secKey: BcsSectionKey,
+  getSig: (item: T) => { subTopic: string; entityKey: string }
+): T[] {
+  const shuffled = items.slice();
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = deterministicSeedHash(`${testSeed}:${secKey}:shuf:${i}`) % (i + 1);
+    const tmp = shuffled[i];
+    shuffled[i] = shuffled[j];
+    shuffled[j] = tmp;
+  }
+
+  const ordered: T[] = [];
+  const poolLeft = shuffled.slice();
+  while (poolLeft.length > 0) {
+    const prevSig = ordered.length > 0 ? getSig(ordered[ordered.length - 1]) : null;
+    const prev2Sig = ordered.length > 1 ? getSig(ordered[ordered.length - 2]) : null;
+    let bestIdx = 0;
+    let bestPenalty = 999;
+    for (let i = 0; i < poolLeft.length; i++) {
+      const sig = getSig(poolLeft[i]);
+      let penalty = 0;
+      if (prevSig) {
+        if (sig.entityKey === prevSig.entityKey) penalty += 100;
+        if (sig.subTopic === prevSig.subTopic) penalty += 20;
+      }
+      if (prev2Sig) {
+        if (sig.entityKey === prev2Sig.entityKey) penalty += 40;
+        if (sig.subTopic === prev2Sig.subTopic) penalty += 5;
+      }
+      if (penalty === 0) {
+        bestIdx = i;
+        break;
+      }
+      if (penalty < bestPenalty) {
+        bestPenalty = penalty;
+        bestIdx = i;
+      }
+    }
+    ordered.push(poolLeft.splice(bestIdx, 1)[0]);
+  }
+
+  return ordered;
 }
 
 export interface CategoryAllocationState {
@@ -493,7 +579,7 @@ export function createCategoryAllocationState(
 
 // Draws `count` non-repeating questions for one section of one test, enforcing:
 // 1. Category-specific questions placed into matching category tests (never leaked elsewhere),
-// 2. Zero repeated questions across all 90 tests (strict pool cursor),
+// 2. Zero repeated questions across all model tests (strict pool cursor),
 // 3. Anti-clustering selection + deterministic per-test shuffle so same author/entity never repeats adjacently.
 function drawBalancedSectionQuestions(
   state: CategoryAllocationState,
@@ -505,31 +591,18 @@ function drawBalancedSectionQuestions(
   totalTestsInSeg: number
 ): CompactMcq[] {
   const picked: CompactMcq[] = [];
-  const usedEntityCounts = new Map<string, number>();
 
-  // 1. Mix in category-specific questions evenly across tests 1..totalTestsInSeg for this category
   const tagKey = `${segmentId}:${secKey}`;
   const catSpecific = state.tagMap?.get(tagKey) || [];
   for (let i = 0; i < catSpecific.length; i++) {
     if (picked.length >= count) break;
     if (i % totalTestsInSeg === testIdxWithinSeg) {
-      const mcq = catSpecific[i].mcq;
-      picked.push(mcq);
-      const { entityKey } = getDiversitySignature(mcq);
-      usedEntityCounts.set(entityKey, (usedEntityCounts.get(entityKey) || 0) + 1);
+      picked.push(catSpecific[i].mcq);
     }
   }
 
-  // 2. Fill remaining slots from the diversified pool cursor
   const pool = state.pools[secKey];
   let cursor = state.cursors[secKey];
-
-  // Small lookahead window (up to 64 items) to swap in diverse entities before advancing cursor monotonically
-  // Wait: to keep ZERO repeats and O(1) simplicity, we pull a batch of `neededCount`, swap adjacent entity duplicates
-  // against upcoming tests? No! Even simpler: pull `neededCount` items into a local list, and if any entity repeats >1
-  // inside the slice, swap with a small reserve window? Better yet, `diversifyPoolOrder` ALREADY spread entities across
-  // the entire pool! Let's check: with ~3000 items spread across 100+ entities & 13 topics, consecutive items in a slice
-  // already come from completely different topics & authors. We ALSO run a non-adjacent entity-spacing shuffle here!
   const remainingNeeded = count - picked.length;
   if (cursor + remainingNeeded > pool.length) {
     throw new Error(
@@ -541,48 +614,203 @@ function drawBalancedSectionQuestions(
   }
   state.cursors[secKey] = cursor;
 
-  // 3. Deterministic Fisher-Yates shuffle + anti-adjacency spacing pass so no two consecutive questions
-  // share the same author, work title, or exact sub-topic!
-  const shuffled = picked.slice();
-  for (let i = shuffled.length - 1; i > 0; i--) {
-    const j = deterministicSeedHash(`${testSeed}:${secKey}:shuf:${i}`) % (i + 1);
-    const tmp = shuffled[i];
-    shuffled[i] = shuffled[j];
-    shuffled[j] = tmp;
+  return spaceOutSectionItems(picked, testSeed, secKey, getDiversitySignature);
+}
+
+function compactMcqToQuestion(
+  item: CompactMcq,
+  qId: string,
+  segmentId: string,
+  subjectBn: string,
+  sourceName: string,
+  qCounter: number,
+  daySeed: number
+): Question {
+  const day = String(((qCounter + daySeed) % 25) + 1).padStart(2, '0');
+  return {
+    id: qId,
+    segmentId,
+    question: item[0],
+    options: {
+      A: item[1],
+      B: item[2],
+      C: item[3],
+      D: item[4],
+    },
+    correctAnswer: item[5],
+    explanation: '',
+    subject: subjectBn,
+    topic: item[6] || subjectBn,
+    difficulty: qCounter % 3 === 0 ? 'hard' : qCounter % 2 === 0 ? 'medium' : 'easy',
+    sourceName,
+    createdAt: `2026-12-${day}T09:00:00Z`,
+    publishedAt: `2026-12-${day}T09:30:00Z`,
+    verificationStatus: 'approved',
+    publicationStatus: 'published',
+    isPreviousYear: false,
+  };
+}
+
+// Upgrades BCS Model Tests 01–15 to full 200-mark BCS Preliminary syllabus tests:
+// preserves all 1,505 curated BCS questions (with explanations) evenly across the 15 tests,
+// tops up each syllabus section to full BCS marks from unique non-overlapping pools,
+// and enforces non-adjacent spacing by sub-topic/author across every section.
+export function buildBcsInitial15ModelTests(
+  bcsSeg: ExamSegment,
+  existingBcsQuestions: Question[],
+  state: CategoryAllocationState
+): {
+  questions: Question[];
+  exams: Exam[];
+  consumedFromPools: Record<BcsSectionKey, number>;
+} {
+  const testCount = 15;
+  const blueprint = CATEGORY_MODEL_BLUEPRINTS['seg-bcs'];
+  const published = existingBcsQuestions.filter((q) => q.publicationStatus !== 'draft');
+
+  const curatedBySection: Record<BcsSectionKey, Question[]> = {
+    bangla: [],
+    english: [],
+    bd: [],
+    intl: [],
+    geo: [],
+    science: [],
+    ict: [],
+    math: [],
+    mental: [],
+    ethics: [],
+  };
+
+  for (const q of published) {
+    const secKey = mapBcsSubjectToSectionKey(q.subject, q.topic);
+    curatedBySection[secKey].push(q);
   }
 
-  // Greedy reorder pass to maximize distance between same entityKey & same subTopic
-  const ordered: CompactMcq[] = [];
-  const poolLeft = shuffled.slice();
-  while (poolLeft.length > 0) {
-    const prevSig = ordered.length > 0 ? getDiversitySignature(ordered[ordered.length - 1]) : null;
-    const prev2Sig = ordered.length > 1 ? getDiversitySignature(ordered[ordered.length - 2]) : null;
-    let bestIdx = 0;
-    let bestPenalty = 999;
-    for (let i = 0; i < poolLeft.length; i++) {
-      const sig = getDiversitySignature(poolLeft[i]);
-      let penalty = 0;
-      if (prevSig) {
-        if (sig.entityKey === prevSig.entityKey) penalty += 100;
-        if (sig.subTopic === prevSig.subTopic) penalty += 20;
+  const testBuckets: Array<Record<BcsSectionKey, Question[]>> = Array.from({ length: testCount }, () => ({
+    bangla: [],
+    english: [],
+    bd: [],
+    intl: [],
+    geo: [],
+    science: [],
+    ict: [],
+    math: [],
+    mental: [],
+    ethics: [],
+  }));
+
+  for (const sec of blueprint.sections) {
+    const diversified = interleaveDiversifiedList(
+      curatedBySection[sec.key],
+      `bcs-curated:${sec.key}`,
+      getQuestionDiversitySignature,
+      (q) => q.question
+    );
+    diversified.forEach((q, idx) => {
+      testBuckets[idx % testCount][sec.key].push(q);
+    });
+  }
+
+  const consumedFromPools: Record<BcsSectionKey, number> = {
+    bangla: 0,
+    english: 0,
+    bd: 0,
+    intl: 0,
+    geo: 0,
+    science: 0,
+    ict: 0,
+    math: 0,
+    mental: 0,
+    ethics: 0,
+  };
+
+  const newTopupQuestions: Question[] = [];
+  const exams: Exam[] = [];
+
+  for (let t = 0; t < testCount; t++) {
+    const serial = t + 1;
+    const numStr = String(serial).padStart(2, '0');
+    const numBn = toBnDigits(numStr);
+    const sourceName = `${bcsSeg.nameBn} — মডেল টেস্ট ${numBn}`;
+    const qIds: string[] = [];
+    let newQCounter = 0;
+
+    for (const sec of blueprint.sections) {
+      const curated = testBuckets[t][sec.key];
+      const remainingNeeded = sec.count - curated.length;
+      if (remainingNeeded < 0) {
+        throw new Error(
+          `Curated BCS count overflow for ${sec.key} in MT-${numStr}: ${curated.length} > ${sec.count}`
+        );
       }
-      if (prev2Sig) {
-        if (sig.entityKey === prev2Sig.entityKey) penalty += 40;
-        if (sig.subTopic === prev2Sig.subTopic) penalty += 5;
+
+      const pool = state.pools[sec.key];
+      let cursor = state.cursors[sec.key];
+      if (cursor + remainingNeeded > pool.length) {
+        throw new Error(
+          `Insufficient pool items for ${sec.key} (seg-bcs MT-${numStr}): needed ${cursor + remainingNeeded}, pool length ${pool.length}`
+        );
       }
-      if (penalty === 0) {
-        bestIdx = i;
-        break;
+
+      const drawnTopups: Question[] = [];
+      for (let i = 0; i < remainingNeeded; i++) {
+        newQCounter++;
+        const qId = `q-bcs-catmt${numStr}-${String(newQCounter).padStart(3, '0')}`;
+        const qObj = compactMcqToQuestion(
+          pool[cursor++],
+          qId,
+          bcsSeg.id,
+          sec.subjectBn,
+          sourceName,
+          newQCounter,
+          t
+        );
+        newTopupQuestions.push(qObj);
+        drawnTopups.push(qObj);
       }
-      if (penalty < bestPenalty) {
-        bestPenalty = penalty;
-        bestIdx = i;
+      state.cursors[sec.key] = cursor;
+      consumedFromPools[sec.key] += remainingNeeded;
+
+      const combinedOrdered = spaceOutSectionItems(
+        [...curated, ...drawnTopups],
+        `seg-bcs-mt-${numStr}`,
+        sec.key,
+        getQuestionDiversitySignature
+      );
+      for (const q of combinedOrdered) {
+        qIds.push(q.id);
       }
     }
-    ordered.push(poolLeft.splice(bestIdx, 1)[0]);
+
+    const passingMarks = Math.max(1, Math.round(blueprint.totalMarks * blueprint.passRatio));
+    const isFirst = t === 0;
+
+    exams.push({
+      id: `exam-bcs-mt-${numStr}`,
+      titleBn: `${bcsSeg.nameBn} — মডেল টেস্ট ${numBn}`,
+      titleEn: `${bcsSeg.nameEn} — Model Test ${numStr}`,
+      segmentId: bcsSeg.id,
+      questionIds: qIds,
+      totalQuestions: blueprint.totalQuestions,
+      totalMarks: blueprint.totalMarks,
+      marksDistribution: blueprint.marksDistributionBn,
+      durationMinutes: blueprint.durationMinutes,
+      negativeMarkPerWrong: blueprint.negativeMarkPerWrong,
+      passingMarks,
+      randomQuestionOrder: false,
+      randomOptionOrder: false,
+      maxAttempts: 20,
+      startDate: isFirst ? '2026-11-18T00:00' : undefined,
+      endDate: isFirst ? '2026-12-31T23:59' : undefined,
+      resultPublishedDate: isFirst ? '2026-11-20T00:00' : undefined,
+      instructionsBn: blueprint.instructionsBn,
+      instructionsEn: blueprint.instructionsEn,
+      status: isFirst ? 'live' : 'practice',
+      featured: isFirst,
+    });
   }
 
-  return ordered;
+  return { questions: newTopupQuestions, exams, consumedFromPools };
 }
 
 export function buildCategorySyllabusModelTests(
@@ -618,29 +846,7 @@ export function buildCategorySyllabusModelTests(
         qCounter++;
         const qId = `q-${shortSlug}-catmt${numStr}-${String(qCounter).padStart(3, '0')}`;
         qIds.push(qId);
-        const day = String(((qCounter + t) % 25) + 1).padStart(2, '0');
-        questions.push({
-          id: qId,
-          segmentId: seg.id,
-          question: item[0],
-          options: {
-            A: item[1],
-            B: item[2],
-            C: item[3],
-            D: item[4],
-          },
-          correctAnswer: item[5],
-          explanation: '',
-          subject: sec.subjectBn,
-          topic: item[6] || sec.subjectBn,
-          difficulty: qCounter % 3 === 0 ? 'hard' : qCounter % 2 === 0 ? 'medium' : 'easy',
-          sourceName,
-          createdAt: `2026-12-${day}T09:00:00Z`,
-          publishedAt: `2026-12-${day}T09:30:00Z`,
-          verificationStatus: 'approved',
-          publicationStatus: 'published',
-          isPreviousYear: false,
-        });
+        questions.push(compactMcqToQuestion(item, qId, seg.id, sec.subjectBn, sourceName, qCounter, t));
       }
     }
 

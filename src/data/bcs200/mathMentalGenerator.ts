@@ -389,9 +389,9 @@ function makeMathItem(idx: number): CompactMcq {
   }
 }
 
-function makeMentalItem(idx: number): CompactMcq {
+function makeMentalItem(idx: number): CompactMcq | null {
   const type = idx % 15;
-  const k = Math.floor(idx / 15); // 0..89
+  const k = Math.floor(idx / 15);
 
   switch (type) {
     case 0: {
@@ -586,7 +586,7 @@ function makeMentalItem(idx: number): CompactMcq {
       return buildShuffledMcq(q, bnNum(ans), numDistractors(ans, [offset, -offset, 3, -3]), `iq-${idx}`, 'লুপ্ত সংখ্যা');
     }
     case 11: {
-      // Verbal analogies (curated 90 unique pairs!)
+      // Verbal analogies (unique curated pairs only — never repeat with artificial tags)
       const analogies: Array<[string, string, string, string, string]> = [
         ['কলম : লেখা :: ছুরি : ?', 'কাটা', 'চামচ', 'থালা', 'রান্না'],
         ['চিকিৎসক : হাসপাতাল :: শিক্ষক : ?', 'বিদ্যালয়', 'বই', 'পরীক্ষা', 'কলম'],
@@ -634,12 +634,12 @@ function makeMentalItem(idx: number): CompactMcq {
         ['সূর্য : সৌরজগৎ :: নিউক্লিয়াস : ?', 'পরমাণু', 'কোষপ্রাচীর', 'পৃথিবী', 'অণু'],
         ['ব্যাটারি : টর্চ :: পেট্রোল : ?', 'ইঞ্জিন', 'চাকা', 'আয়না', 'সিট'],
       ];
-      const item = analogies[k % analogies.length];
-      const suffix = k >= analogies.length ? ' (সাদৃশ্য নির্ণয়)' : '';
-      return buildShuffledMcq(`${item[0]}${suffix}`, item[1], [item[2], item[3], item[4]], `iq-${idx}`, 'সাদৃশ্য');
+      if (k >= analogies.length) return null;
+      const item = analogies[k];
+      return buildShuffledMcq(item[0], item[1], [item[2], item[3], item[4]], `iq-${idx}`, 'সাদৃশ্য');
     }
     case 12: {
-      // Blood relations (varied)
+      // Blood relations & logical puzzles (curated unique items only — no repeating tags)
       const rels: Array<[string, string, string, string, string]> = [
         ['ক হলো খ-এর ভাই। গ হলো ক-এর মা। ঘ হলো গ-এর বাবা। খ, ঘ-এর কে হয়?', 'নাতি বা নাতনি', 'ছেলে', 'ভাই', 'চাচা'],
         ['একজন পুরুষকে দেখিয়ে রিনা বলল, "তাঁর মা আমার মায়ের একমাত্র কন্যা।" পুরুষটি রিনার কে?', 'ছেলে', 'ভাই', 'মামা', 'স্বামী'],
@@ -651,26 +651,32 @@ function makeMentalItem(idx: number): CompactMcq {
         ['সীমা ও নীরা বোন। নীরার মা রুমার বোন হলে সীমা রুমার কে হয়?', 'ভাগনি', 'খালা', 'ভাতিজি', 'বোন'],
         ['এক ভদ্রলোক বললেন, "এই মেয়েটি আমার মায়ের নাতির স্ত্রী।" ভদ্রলোক মেয়েটির কে?', 'শ্বশুর', 'বাবা', 'স্বামী', 'দাদা'],
         ['মিনার বাবা তপুর বাবার একমাত্র ছেলে। মিনা ও তপুর সম্পর্ক কী?', 'পিতা-কন্যা বা চাচা-ভাতিজি', 'ভাই-বোন', 'মা-ছেলে', 'দাদা-নাতনি'],
+        ['যদি তপুর মা মিতার একমাত্র মেয়ে হন, তবে মিতা তপুর কে হন?', 'নানি', 'দাদি', 'খালা', 'ফুফু'],
+        ['সাবিনা জানালেন, "আবিরের দাদা আমার বাবার একমাত্র ছেলে।" সাবিনা আবিরের কে হন?', 'ফুফু বা বাবা', 'মা', 'খালা', 'নানি'],
+        ['ক, খ-এর বোন; খ, গ-এর ভাই; গ, ঘ-এর পুত্র। ঘ, ক-এর কে হন?', 'পিতা বা মাতা', 'চাচা', 'মামা', 'দাদা'],
+        ['যদি A + B অর্থ A, B-এর মা এবং A × B অর্থ A, B-এর ভাই হয়, তবে P + Q × R-এ P, R-এর কে?', 'মা', 'খালা', 'বোন', 'দাদি'],
+        ['রফিকের কোনো ভাই বা বোন নেই। একটি ছবির দিকে তাকিয়ে রফিক বলল, "এই লোকটির বাবা আমার বাবার ছেলে।" ছবিটি কার?', 'রফিকের ছেলের', 'রফিকের বাবার', 'রফিকের নিজের', 'রফিকের চাচার'],
+        ['পাঁচজন বন্ধু P, Q, R, S, T এক সারিতে উত্তর দিকে মুখ করে বসে আছে। Q ঠিক মাঝখানে, P বাম প্রান্তে এবং T, Q-এর ডানে বসেছে (R ডান প্রান্তে নয়)। ডান প্রান্তে কে বসেছে?', 'S', 'T', 'R', 'P'],
+        ['বই : লেখক :: আইন : ?', 'আইনসভা', 'আদালত', 'বিচারক', 'অপরাধ'],
+        ['যদি ‘WATER’-কে উল্টো ক্রমে লেখা হয়, তবে বাম দিক থেকে চতুর্থ অক্ষর কোনটি হবে?', 'A', 'T', 'E', 'W'],
+        ['ইংরেজি বর্ণমালার B থেকে শুরু করে প্রতি ২য় বর্ণ বাদ দিলে পঞ্চম স্থানে কোন বর্ণটি আসবে?', 'J', 'I', 'H', 'K'],
+        ['১০০ মিটার দৌড়ে রাফি, শাফির আগে এবং জয়, রাফির আগে শেষ করে; কিন্তু আদিল সবার আগে শেষ করে। তৃতীয় কে হয়েছে?', 'রাফি', 'শাফি', 'জয়', 'আদিল'],
       ];
-      const r = rels[k % rels.length];
-      const namePairs = [
-        ['ক', 'খ'], ['রহিম', 'করিম'], ['সাকিব', 'তামিম'], ['নিলয়', 'সজল'],
-        ['অপু', 'তপু'], ['রাফি', 'সাফি'], ['সুমন', 'ইমন'], ['জয়', 'বিজয়'], ['আবির', 'সাব্বির'],
-      ];
-      const tag = k >= rels.length ? ` [ধাঁধা-${bnNum(Math.floor(k / rels.length))}: ${namePairs[k % namePairs.length][0]} ও ${namePairs[k % namePairs.length][1]}]` : '';
-      return buildShuffledMcq(`${r[0]}${tag}`, r[1], [r[2], r[3], r[4]], `iq-${idx}`, 'রক্তের সম্পর্ক');
+      if (k >= rels.length) return null;
+      const r = rels[k];
+      return buildShuffledMcq(r[0], r[1], [r[2], r[3], r[4]], `iq-${idx}`, 'রক্তের সম্পর্ক ও যুক্তি');
     }
     case 13: {
-      // Odd one out (numbers)
+      // Odd one out (numbers) — vary composite position in the prompt so it's never predictable
       const primes = [11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89];
       const p1 = primes[k % primes.length];
       const p2 = primes[(k + 1) % primes.length];
       const p3 = primes[(k + 2) % primes.length];
       const composites = [15, 21, 27, 33, 35, 39, 45, 49, 51, 55, 57, 63, 65, 69, 75, 77, 81, 85, 87, 91];
       const comp = composites[k % composites.length];
-      const q = `নিচের কোন সংখ্যাটি অন্য তিনটি থেকে ভিন্ন (মৌলিক/যৌগিক বিচারে)? (${bnNum(p1)}, ${bnNum(p2)}, ${bnNum(
-        comp
-      )}, ${bnNum(p3)})`;
+      const nums = [p1, p2, p3];
+      nums.splice(k % 4, 0, comp);
+      const q = `নিচের কোন সংখ্যাটি অন্য তিনটি থেকে ভিন্ন (মৌলিক/যৌগিক বিচারে)? (${nums.map(bnNum).join(', ')})`;
       return buildShuffledMcq(q, bnNum(comp), [bnNum(p1), bnNum(p2), bnNum(p3)], `iq-${idx}`, 'বেমানান নির্ণয়');
     }
     default: {
@@ -710,12 +716,13 @@ export function buildMentalPool(needed = 1350): CompactMcq[] {
   const out: CompactMcq[] = [];
   const seen = new Set<string>();
   let i = 0;
-  while (out.length < needed) {
+  while (out.length < needed && i < needed * 4) {
     const item = makeMentalItem(i++);
-    if (!seen.has(item[0])) {
+    if (item && !seen.has(item[0])) {
       seen.add(item[0]);
       out.push(item);
     }
   }
   return out;
 }
+

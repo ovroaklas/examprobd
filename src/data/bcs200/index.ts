@@ -70,16 +70,29 @@ function getBasePoolsAndTags(): { pools: BcsSectionPoolMap; catSpecific: Categor
     bd: sanitizeAndDiversifyPool(buildBangladeshPool(3000), 'bd', globalSeen),
     intl: sanitizeAndDiversifyPool(buildIntlPool(2000), 'intl', globalSeen),
     geo: sanitizeAndDiversifyPool(buildGeoPool(1000), 'geo', globalSeen),
-    science: sanitizeAndDiversifyPool(buildSciencePool(1500), 'science', globalSeen),
-    ict: sanitizeAndDiversifyPool(buildIctPool(1500), 'ict', globalSeen),
+    science: sanitizeAndDiversifyPool(buildSciencePool(850), 'science', globalSeen),
+    ict: sanitizeAndDiversifyPool(buildIctPool(780), 'ict', globalSeen),
     math: sanitizeAndDiversifyPool(buildMathPool(2400), 'math', globalSeen),
-    mental: sanitizeAndDiversifyPool(buildMentalPool(1500), 'mental', globalSeen),
+    mental: sanitizeAndDiversifyPool(buildMentalPool(950), 'mental', globalSeen),
     ethics: sanitizeAndDiversifyPool(buildEthicsPool(1000), 'ethics', globalSeen),
   };
 
   cachedBase = { pools, catSpecific };
   return cachedBase;
 }
+
+export const BCS_INITIAL_15_TOPUP_COUNTS: Record<BcsSectionKey, number> = {
+  bangla: 208,
+  english: 199,
+  bd: 198,
+  intl: 122,
+  geo: 83,
+  science: 129,
+  ict: 136,
+  math: 139,
+  mental: 176,
+  ethics: 105,
+};
 
 const PART_A_SEG_ORDER = ['seg-bcs', 'seg-primary', 'seg-ntrca', 'seg-bank', 'seg-railway'] as const;
 
@@ -88,6 +101,10 @@ export function getCategoryAllocationForPart(part: 'A' | 'B', testCount = 10): C
   const state = createCategoryAllocationState(pools, catSpecific);
 
   if (part === 'B') {
+    for (const key of Object.keys(BCS_INITIAL_15_TOPUP_COUNTS) as BcsSectionKey[]) {
+      state.cursors[key] += BCS_INITIAL_15_TOPUP_COUNTS[key];
+    }
+
     for (const segId of PART_A_SEG_ORDER) {
       const bp = CATEGORY_MODEL_BLUEPRINTS[segId];
       if (!bp) continue;
