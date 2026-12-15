@@ -329,10 +329,75 @@ service cloud.firestore {
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 1000
         && data.category in ['exam', 'question', 'announcement', 'update']
         && isValidId(data.targetSegmentId)
-        && data.actionRoute in ['', 'home', 'segments', 'live_exams', 'latest_questions', 'previous_year', 'exam', 'reading', 'leaderboard']
+        && data.actionRoute in ['', 'home', 'segments', 'live_exams', 'latest_questions', 'previous_year', 'job_circulars', 'exam', 'reading', 'leaderboard']
         && data.active is bool
         && data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
         && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidJobCircular(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'organization', 'category', 'deadline',
+          'featured', 'active', 'authorUid', 'authorName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'organization', 'category', 'circularKind',
+          'vacancies', 'qualification', 'salaryGrade', 'applicationFee',
+          'startDate', 'deadline', 'applyUrl', 'sourceUrl', 'sourceName',
+          'syncSourceId', 'summary', 'featured', 'active', 'authorUid',
+          'authorName', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 220
+        && data.organization is string && data.organization.size() >= 1 && data.organization.size() <= 200
+        && data.category in ['bcs_psc', 'govt', 'bank', 'teacher', 'defence', 'railway', 'other']
+        && (!('circularKind' in data) || data.circularKind in ['govt', 'private', 'admit_card', 'notice'])
+        && (!('vacancies' in data) || (data.vacancies is string && data.vacancies.size() <= 80))
+        && (!('qualification' in data) || (data.qualification is string && data.qualification.size() <= 400))
+        && (!('salaryGrade' in data) || (data.salaryGrade is string && data.salaryGrade.size() <= 120))
+        && (!('applicationFee' in data) || (data.applicationFee is string && data.applicationFee.size() <= 120))
+        && (!('startDate' in data) || (data.startDate is string && data.startDate.size() <= 32))
+        && data.deadline is string && data.deadline.size() >= 1 && data.deadline.size() <= 32
+        && (!('applyUrl' in data) || (data.applyUrl is string && data.applyUrl.size() <= 600 && (
+          data.applyUrl == '' || data.applyUrl.matches('^https?://.+')
+        )))
+        && (!('sourceUrl' in data) || (data.sourceUrl is string && data.sourceUrl.size() <= 600 && (
+          data.sourceUrl == '' || data.sourceUrl.matches('^https?://.+')
+        )))
+        && (!('sourceName' in data) || (data.sourceName is string && data.sourceName.size() <= 160))
+        && (!('syncSourceId' in data) || isValidId(data.syncSourceId))
+        && (!('summary' in data) || (data.summary is string && data.summary.size() <= 2500))
+        && data.featured is bool
+        && data.active is bool
+        && data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidJobSyncSource(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'url', 'defaultKind', 'defaultCategory',
+          'enabled', 'authorUid', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'url', 'defaultKind', 'defaultCategory',
+          'enabled', 'isBuiltIn', 'lastSyncedAt', 'lastSyncedCount',
+          'lastError', 'authorUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.url is string && data.url.size() >= 10 && data.url.size() <= 600 && data.url.matches('^https?://.+')
+        && data.defaultKind in ['govt', 'private', 'admit_card', 'notice']
+        && data.defaultCategory in ['bcs_psc', 'govt', 'bank', 'teacher', 'defence', 'railway', 'other']
+        && data.enabled is bool
+        && (!('isBuiltIn' in data) || data.isBuiltIn is bool)
+        && (!('lastSyncedAt' in data) || (data.lastSyncedAt is string && data.lastSyncedAt.size() <= 64))
+        && (!('lastSyncedCount' in data) || (data.lastSyncedCount is number && data.lastSyncedCount >= 0 && data.lastSyncedCount <= 500))
+        && (!('lastError' in data) || (data.lastError is string && data.lastError.size() <= 300))
+        && data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
         && data.createdAt is timestamp
         && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
@@ -557,6 +622,60 @@ service cloud.firestore {
         ])
         && isAdmin();
       allow delete: if isValidId(notificationId) && isAdmin();
+    }
+
+    match /job_circulars/{circularId} {
+      allow get: if isValidId(circularId) && (existing().active == true || isAdmin());
+      allow list: if resource.data.active == true || isAdmin();
+      allow create: if isValidId(circularId)
+        && isSignedIn()
+        && isValidJobCircular(incoming())
+        && incoming().id == circularId
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && !('updatedAt' in incoming())
+        && isAdmin();
+      allow update: if isValidId(circularId)
+        && isSignedIn()
+        && isValidJobCircular(incoming())
+        && incoming().id == existing().id
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'organization', 'category', 'circularKind', 'vacancies',
+          'qualification', 'salaryGrade', 'applicationFee', 'startDate', 'deadline',
+          'applyUrl', 'sourceUrl', 'sourceName', 'syncSourceId', 'summary',
+          'featured', 'active', 'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isValidId(circularId) && isAdmin();
+    }
+
+    match /job_sync_sources/{sourceId} {
+      allow get: if isValidId(sourceId) && (existing().enabled == true || isAdmin());
+      allow list: if resource.data.enabled == true || isAdmin();
+      allow create: if isValidId(sourceId)
+        && isSignedIn()
+        && isValidJobSyncSource(incoming())
+        && incoming().id == sourceId
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && !('updatedAt' in incoming())
+        && isAdmin();
+      allow update: if isValidId(sourceId)
+        && isSignedIn()
+        && isValidJobSyncSource(incoming())
+        && incoming().id == existing().id
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'url', 'defaultKind', 'defaultCategory', 'enabled', 'isBuiltIn',
+          'lastSyncedAt', 'lastSyncedCount', 'lastError', 'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isValidId(sourceId) && isAdmin();
     }
   }
 }

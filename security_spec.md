@@ -21,3 +21,5 @@
 10. **ID Poisoning**: Attacker writes to `/leaderboards/invalid$id*with*badchars` or a 500-char doc ID.
 11. **Non-Admin Question Modification**: Verified student tries to `update` or `delete` `/questions/q-bcs-1` or `/exams/exam-bcs-live-1`.
 12. **Draft Question Leak**: Unauthenticated user tries to `get` or `list` a question where `publicationStatus == "draft"`.
+13. **Unauthorized Job Circular Write / Inactive Circular Read**: Non-admin tries to create/update/delete `/job_circulars/{circularId}`, inject an unsafe non-HTTP URL into `applyUrl`, or list/get inactive (`active == false`) circulars.
+14. **Unauthorized Job Sync Source Modification / SSRF URL**: Non-admin tries to create/update/delete `/job_sync_sources/{sourceId}` or inject an invalid non-HTTP(S) URL.

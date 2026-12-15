@@ -10,7 +10,7 @@ import {
   getFirestore,
   initializeFirestore,
   persistentLocalCache,
-  persistentSingleTabManager,
+  persistentMultipleTabManager,
   collection,
   doc,
   getDoc,
@@ -30,6 +30,10 @@ import type {
   Exam,
   ExamAttempt,
   ExamSegment,
+  JobCircular,
+  JobCircularCategory,
+  JobCircularKind,
+  JobSyncSource,
   NotificationActionRoute,
   NotificationCategory,
   Question,
@@ -58,9 +62,9 @@ function createFirestoreInstance() {
       return initializeFirestore(
         app,
         {
-          experimentalAutoDetectLongPolling: true,
+          experimentalForceLongPolling: true,
           localCache: persistentLocalCache({
-            tabManager: persistentSingleTabManager({ forceOwnership: true }),
+            tabManager: persistentMultipleTabManager(),
           }),
         },
         FIRESTORE_DB_ID
@@ -69,7 +73,7 @@ function createFirestoreInstance() {
       try {
         return initializeFirestore(
           app,
-          { experimentalAutoDetectLongPolling: true },
+          { experimentalForceLongPolling: true },
           FIRESTORE_DB_ID
         );
       } catch {
@@ -241,6 +245,11 @@ export async function signInWithGooglePopup(selectAccount = false): Promise<User
 
 export async function signOutFirebase(): Promise<void> {
   await signOut(auth);
+}
+
+export async function getFirebaseIdToken(forceRefresh = false): Promise<string | null> {
+  if (!auth.currentUser) return null;
+  return auth.currentUser.getIdToken(forceRefresh);
 }
 
 export function sanitizeDocId(raw: string | undefined, prefix = 'doc'): string {
@@ -794,6 +803,7 @@ const VALID_NOTIFICATION_ROUTES: NotificationActionRoute[] = [
   'live_exams',
   'latest_questions',
   'previous_year',
+  'job_circulars',
   'exam',
   'reading',
   'leaderboard',
@@ -891,6 +901,421 @@ export async function deleteNotificationDoc(notifId: string): Promise<void> {
   const path = `notifications/${cleanId}`;
   try {
     await deleteDoc(doc(db, 'notifications', cleanId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+const VALID_JOB_CIRCULAR_CATEGORIES: JobCircularCategory[] = [
+  'bcs_psc',
+  'govt',
+  'bank',
+  'teacher',
+  'defence',
+  'railway',
+  'other',
+];
+
+const VALID_JOB_CIRCULAR_KINDS: JobCircularKind[] = ['govt', 'private', 'admit_card', 'notice'];
+
+function sanitizeCircularHttpUrl(raw: unknown): string {
+  const trimmed = truncStr(raw || '', 600);
+  if (!trimmed) return '';
+  if (/^https?:\/\/.+/i.test(trimmed)) return trimmed;
+  throw new Error('লিংক অবশ্যই http:// বা https:// দিয়ে শুরু হতে হবে।');
+}
+
+export function hydrateFirestoreJobCircular(d: Record<string, unknown>): JobCircular {
+  const ts = d.createdAt as Timestamp | string | undefined;
+  const createdIso =
+    ts && typeof ts === 'object' && typeof ts.toDate === 'function'
+      ? ts.toDate().toISOString()
+      : typeof ts === 'string'
+        ? ts
+        : new Date().toISOString();
+  const uts = d.updatedAt as Timestamp | string | undefined;
+  const updatedIso =
+    uts && typeof uts === 'object' && typeof uts.toDate === 'function'
+      ? uts.toDate().toISOString()
+      : typeof uts === 'string'
+        ? uts
+        : undefined;
+  const rawCat = String(d.category || 'govt') as JobCircularCategory;
+  const category = VALID_JOB_CIRCULAR_CATEGORIES.includes(rawCat) ? rawCat : 'other';
+  const rawKind = String(d.circularKind || 'govt') as JobCircularKind;
+  const circularKind = VALID_JOB_CIRCULAR_KINDS.includes(rawKind) ? rawKind : 'govt';
+  return {
+    id: String(d.id || ''),
+    title: String(d.title || ''),
+    organization: String(d.organization || ''),
+    category,
+    circularKind,
+    vacancies: String(d.vacancies || ''),
+    qualification: String(d.qualification || ''),
+    salaryGrade: String(d.salaryGrade || ''),
+    applicationFee: String(d.applicationFee || ''),
+    startDate: String(d.startDate || ''),
+    deadline: String(d.deadline || ''),
+    applyUrl: String(d.applyUrl || ''),
+    sourceUrl: String(d.sourceUrl || ''),
+    sourceName: String(d.sourceName || ''),
+    syncSourceId: d.syncSourceId ? String(d.syncSourceId) : undefined,
+    summary: String(d.summary || ''),
+    featured: Boolean(d.featured),
+    active: d.active !== false,
+    authorUid: String(d.authorUid || ''),
+    authorName: String(d.authorName || 'Admin'),
+    createdAt: createdIso,
+    updatedAt: updatedIso,
+  };
+}
+
+export interface JobCircularInput {
+  title: string;
+  organization: string;
+  category: JobCircularCategory;
+  circularKind?: JobCircularKind;
+  vacancies?: string;
+  qualification?: string;
+  salaryGrade?: string;
+  applicationFee?: string;
+  startDate?: string;
+  deadline: string;
+  applyUrl?: string;
+  sourceUrl?: string;
+  sourceName?: string;
+  syncSourceId?: string;
+  summary?: string;
+  featured?: boolean;
+  active?: boolean;
+}
+
+export async function createJobCircularDoc(
+  input: JobCircularInput,
+  actor: User,
+  customId?: string
+): Promise<string> {
+  const circularId = sanitizeDocId(
+    customId || `circ-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    'circ'
+  );
+  const title = truncStr(stripExternalPlatformText(input.title), 220);
+  const organization = truncStr(stripExternalPlatformText(input.organization), 200);
+  const deadline = truncStr(input.deadline, 32);
+  if (!title || !organization || !deadline) {
+    throw new Error('শিরোনাম, প্রতিষ্ঠানের নাম এবং আবেদনের শেষ তারিখ পূরণ করুন।');
+  }
+  const category = VALID_JOB_CIRCULAR_CATEGORIES.includes(input.category) ? input.category : 'govt';
+  const circularKind =
+    input.circularKind && VALID_JOB_CIRCULAR_KINDS.includes(input.circularKind) ? input.circularKind : 'govt';
+  const applyUrl = sanitizeCircularHttpUrl(input.applyUrl);
+  const sourceUrl = sanitizeCircularHttpUrl(input.sourceUrl);
+  const authorName = truncStr(actor.displayName || 'Admin', 120) || 'Admin';
+  const path = `job_circulars/${circularId}`;
+  const payload: Record<string, unknown> = {
+    id: circularId,
+    title,
+    organization,
+    category,
+    circularKind,
+    vacancies: truncStr(input.vacancies || '', 80),
+    qualification: truncStr(stripExternalPlatformText(input.qualification || ''), 400),
+    salaryGrade: truncStr(input.salaryGrade || '', 120),
+    applicationFee: truncStr(input.applicationFee || '', 120),
+    startDate: truncStr(input.startDate || '', 32),
+    deadline,
+    applyUrl,
+    sourceUrl,
+    sourceName: truncStr(stripExternalPlatformText(input.sourceName || 'Alljobs (Teletalk)'), 160),
+    summary: truncStr(stripExternalPlatformText(input.summary || ''), 2500),
+    featured: Boolean(input.featured),
+    active: input.active !== false,
+    authorUid: String(actor.uid).slice(0, 128),
+    authorName,
+    createdAt: serverTimestamp(),
+  };
+  if (input.syncSourceId) {
+    payload.syncSourceId = sanitizeDocId(input.syncSourceId, 'src');
+  }
+  try {
+    await setDoc(doc(db, 'job_circulars', circularId), payload);
+    return circularId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateJobCircularDoc(circularId: string, input: JobCircularInput): Promise<void> {
+  const cleanId = sanitizeDocId(circularId, 'circ');
+  const title = truncStr(stripExternalPlatformText(input.title), 220);
+  const organization = truncStr(stripExternalPlatformText(input.organization), 200);
+  const deadline = truncStr(input.deadline, 32);
+  if (!title || !organization || !deadline) {
+    throw new Error('শিরোনাম, প্রতিষ্ঠানের নাম এবং আবেদনের শেষ তারিখ পূরণ করুন।');
+  }
+  const category = VALID_JOB_CIRCULAR_CATEGORIES.includes(input.category) ? input.category : 'govt';
+  const circularKind =
+    input.circularKind && VALID_JOB_CIRCULAR_KINDS.includes(input.circularKind) ? input.circularKind : 'govt';
+  const applyUrl = sanitizeCircularHttpUrl(input.applyUrl);
+  const sourceUrl = sanitizeCircularHttpUrl(input.sourceUrl);
+  const path = `job_circulars/${cleanId}`;
+  const payload: Record<string, unknown> = {
+    title,
+    organization,
+    category,
+    circularKind,
+    vacancies: truncStr(input.vacancies || '', 80),
+    qualification: truncStr(stripExternalPlatformText(input.qualification || ''), 400),
+    salaryGrade: truncStr(input.salaryGrade || '', 120),
+    applicationFee: truncStr(input.applicationFee || '', 120),
+    startDate: truncStr(input.startDate || '', 32),
+    deadline,
+    applyUrl,
+    sourceUrl,
+    sourceName: truncStr(stripExternalPlatformText(input.sourceName || 'Alljobs (Teletalk)'), 160),
+    summary: truncStr(stripExternalPlatformText(input.summary || ''), 2500),
+    featured: Boolean(input.featured),
+    active: input.active !== false,
+    updatedAt: serverTimestamp(),
+  };
+  if (input.syncSourceId) {
+    payload.syncSourceId = sanitizeDocId(input.syncSourceId, 'src');
+  }
+  try {
+    await updateDoc(doc(db, 'job_circulars', cleanId), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function setJobCircularActiveDoc(circularId: string, active: boolean): Promise<void> {
+  const cleanId = sanitizeDocId(circularId, 'circ');
+  const path = `job_circulars/${cleanId}`;
+  try {
+    await updateDoc(doc(db, 'job_circulars', cleanId), {
+      active: Boolean(active),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteJobCircularDoc(circularId: string): Promise<void> {
+  const cleanId = sanitizeDocId(circularId, 'circ');
+  const path = `job_circulars/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'job_circulars', cleanId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteExpiredJobCircularsBatch(circularIds: string[]): Promise<number> {
+  const uniqueIds = Array.from(
+    new Set(circularIds.map((id) => sanitizeDocId(id, 'circ')).filter(Boolean))
+  );
+  if (!uniqueIds.length) return 0;
+  const ops: BatchOp[] = uniqueIds.map((id) => ({
+    type: 'delete',
+    path: `job_circulars/${id}`,
+  }));
+  await commitBatchOps(ops);
+  return ops.length;
+}
+
+export async function publishNewSyncedCircularsBatch(
+  items: JobCircular[],
+  existingCloudIds: Set<string>,
+  actor: User
+): Promise<number> {
+  const authorName = truncStr(actor.displayName || 'Admin', 120) || 'Admin';
+  const ops: BatchOp[] = [];
+  for (const item of items.slice(0, 60)) {
+    const cleanId = sanitizeDocId(item.id, 'sync');
+    if (existingCloudIds.has(cleanId)) continue;
+    const title = truncStr(stripExternalPlatformText(item.title), 220);
+    const organization = truncStr(stripExternalPlatformText(item.organization), 200);
+    const deadline = truncStr(item.deadline || '2026-12-31', 32);
+    if (!title || !organization || !deadline) continue;
+    const category = VALID_JOB_CIRCULAR_CATEGORIES.includes(item.category) ? item.category : 'govt';
+    const circularKind =
+      item.circularKind && VALID_JOB_CIRCULAR_KINDS.includes(item.circularKind) ? item.circularKind : 'govt';
+
+    let applyUrl = '';
+    let sourceUrl = '';
+    try {
+      applyUrl = sanitizeCircularHttpUrl(item.applyUrl);
+    } catch {
+      applyUrl = '';
+    }
+    try {
+      sourceUrl = sanitizeCircularHttpUrl(item.sourceUrl);
+    } catch {
+      sourceUrl = '';
+    }
+
+    const data: Record<string, unknown> = {
+      id: cleanId,
+      title,
+      organization,
+      category,
+      circularKind,
+      vacancies: truncStr(item.vacancies || '', 80),
+      qualification: truncStr(stripExternalPlatformText(item.qualification || ''), 400),
+      salaryGrade: truncStr(item.salaryGrade || '', 120),
+      applicationFee: truncStr(item.applicationFee || '', 120),
+      startDate: truncStr(item.startDate || '', 32),
+      deadline,
+      applyUrl,
+      sourceUrl,
+      sourceName: truncStr(stripExternalPlatformText(item.sourceName || 'Auto Sync'), 160),
+      summary: truncStr(stripExternalPlatformText(item.summary || ''), 2500),
+      featured: Boolean(item.featured),
+      active: true,
+      authorUid: String(actor.uid).slice(0, 128),
+      authorName,
+      createdAt: serverTimestamp(),
+    };
+    if (item.syncSourceId) {
+      data.syncSourceId = sanitizeDocId(item.syncSourceId, 'src');
+    }
+    ops.push({
+      type: 'set',
+      path: `job_circulars/${cleanId}`,
+      data,
+    });
+  }
+
+  if (ops.length > 0) {
+    await commitBatchOps(ops);
+  }
+  return ops.length;
+}
+
+export function hydrateFirestoreJobSyncSource(d: Record<string, unknown>): JobSyncSource {
+  const ts = d.createdAt as Timestamp | string | undefined;
+  const createdIso =
+    ts && typeof ts === 'object' && typeof ts.toDate === 'function'
+      ? ts.toDate().toISOString()
+      : typeof ts === 'string'
+        ? ts
+        : new Date().toISOString();
+  const uts = d.updatedAt as Timestamp | string | undefined;
+  const updatedIso =
+    uts && typeof uts === 'object' && typeof uts.toDate === 'function'
+      ? uts.toDate().toISOString()
+      : typeof uts === 'string'
+        ? uts
+        : undefined;
+  const rawKind = String(d.defaultKind || 'govt') as JobCircularKind;
+  const rawCat = String(d.defaultCategory || 'govt') as JobCircularCategory;
+  return {
+    id: String(d.id || ''),
+    name: String(d.name || ''),
+    url: String(d.url || ''),
+    defaultKind: VALID_JOB_CIRCULAR_KINDS.includes(rawKind) ? rawKind : 'govt',
+    defaultCategory: VALID_JOB_CIRCULAR_CATEGORIES.includes(rawCat) ? rawCat : 'govt',
+    enabled: d.enabled !== false,
+    isBuiltIn: Boolean(d.isBuiltIn),
+    lastSyncedAt: d.lastSyncedAt ? String(d.lastSyncedAt) : undefined,
+    lastSyncedCount: typeof d.lastSyncedCount === 'number' ? d.lastSyncedCount : undefined,
+    lastError: d.lastError ? String(d.lastError) : undefined,
+    authorUid: String(d.authorUid || ''),
+    createdAt: createdIso,
+    updatedAt: updatedIso,
+  };
+}
+
+export interface JobSyncSourceInput {
+  name: string;
+  url: string;
+  defaultKind: JobCircularKind;
+  defaultCategory: JobCircularCategory;
+  enabled?: boolean;
+  isBuiltIn?: boolean;
+}
+
+export async function createJobSyncSourceDoc(
+  input: JobSyncSourceInput,
+  actor: User,
+  customId?: string
+): Promise<string> {
+  const sourceId = sanitizeDocId(
+    customId || `src-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    'src'
+  );
+  const name = truncStr(stripExternalPlatformText(input.name), 160);
+  const url = sanitizeCircularHttpUrl(input.url);
+  if (!name || !url) {
+    throw new Error('সাইটের নাম ও সঠিক https:// বা http:// লিংক দিন।');
+  }
+  const defaultKind = VALID_JOB_CIRCULAR_KINDS.includes(input.defaultKind) ? input.defaultKind : 'govt';
+  const defaultCategory = VALID_JOB_CIRCULAR_CATEGORIES.includes(input.defaultCategory)
+    ? input.defaultCategory
+    : 'govt';
+  const path = `job_sync_sources/${sourceId}`;
+  try {
+    await setDoc(doc(db, 'job_sync_sources', sourceId), {
+      id: sourceId,
+      name,
+      url,
+      defaultKind,
+      defaultCategory,
+      enabled: input.enabled !== false,
+      isBuiltIn: Boolean(input.isBuiltIn),
+      authorUid: String(actor.uid).slice(0, 128),
+      createdAt: serverTimestamp(),
+    });
+    return sourceId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateJobSyncSourceDoc(
+  sourceId: string,
+  patch: Partial<
+    JobSyncSourceInput & {
+      lastSyncedAt?: string;
+      lastSyncedCount?: number;
+      lastError?: string;
+    }
+  >
+): Promise<void> {
+  const cleanId = sanitizeDocId(sourceId, 'src');
+  const path = `job_sync_sources/${cleanId}`;
+  const data: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  if (patch.name !== undefined) data.name = truncStr(stripExternalPlatformText(patch.name), 160);
+  if (patch.url !== undefined) data.url = sanitizeCircularHttpUrl(patch.url);
+  if (patch.defaultKind !== undefined && VALID_JOB_CIRCULAR_KINDS.includes(patch.defaultKind)) {
+    data.defaultKind = patch.defaultKind;
+  }
+  if (patch.defaultCategory !== undefined && VALID_JOB_CIRCULAR_CATEGORIES.includes(patch.defaultCategory)) {
+    data.defaultCategory = patch.defaultCategory;
+  }
+  if (patch.enabled !== undefined) data.enabled = Boolean(patch.enabled);
+  if (patch.isBuiltIn !== undefined) data.isBuiltIn = Boolean(patch.isBuiltIn);
+  if (patch.lastSyncedAt !== undefined) data.lastSyncedAt = truncStr(patch.lastSyncedAt, 64);
+  if (patch.lastSyncedCount !== undefined) {
+    data.lastSyncedCount = Math.max(0, Math.min(500, Math.round(Number(patch.lastSyncedCount) || 0)));
+  }
+  if (patch.lastError !== undefined) data.lastError = truncStr(patch.lastError, 300);
+
+  try {
+    await updateDoc(doc(db, 'job_sync_sources', cleanId), data);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteJobSyncSourceDoc(sourceId: string): Promise<void> {
+  const cleanId = sanitizeDocId(sourceId, 'src');
+  const path = `job_sync_sources/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'job_sync_sources', cleanId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }

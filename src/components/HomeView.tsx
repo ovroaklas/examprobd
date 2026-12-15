@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BookOpen, ChevronRight, FolderArchive, Play, Search, Trophy } from 'lucide-react';
+import { BookOpen, Briefcase, ChevronRight, FolderArchive, Play, Search } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { isPreviousYearExam, isPreviousYearQuestion, sortExamsBySerial } from '../data/modelTestBuilder';
 import { SEED_HOME_SUMMARY } from '../data/seedLite';
@@ -11,6 +11,7 @@ export const HomeView: React.FC = () => {
     questions,
     exams,
     leaderboard,
+    jobCirculars,
     seedStatus,
     ensureSeedScope,
     navigate,
@@ -170,15 +171,19 @@ export const HomeView: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => navigate('leaderboard')}
+            onClick={() => navigate('job_circulars')}
             className="p-3.5 rounded-2xl bg-purple-500/20 hover:bg-purple-500/25 border border-purple-400/35 text-left flex items-center gap-3 transition-transform active:scale-[0.98]"
           >
             <div className="w-10 h-10 rounded-xl bg-purple-500 text-white flex items-center justify-center shrink-0">
-              <Trophy className="w-5 h-5" />
+              <Briefcase className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <div className="text-sm font-bold text-white truncate">{bn('লিডারবোর্ড', 'Leaderboard')}</div>
-              <div className="text-xs text-slate-300">{bn('ফলাফল ও র‍্যাংক', 'Rankings')}</div>
+              <div className="text-sm font-bold text-white truncate">{bn('জব সার্কুলার', 'Job Circulars')}</div>
+              <div className="text-xs text-slate-300 truncate tabular-nums">
+                {jobCirculars.length > 0
+                  ? bn(`${jobCirculars.length} টি চলমান বিজ্ঞপ্তি`, `${jobCirculars.length} Active Notices`)
+                  : bn('সরকারি ও ব্যাংক নিয়োগ', 'Govt & Bank Jobs')}
+              </div>
             </div>
           </button>
         </div>

@@ -77,13 +77,13 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
     { id: 'home', label: bn('হোম', 'Home') },
     { id: 'segments', label: bn('সকল পরীক্ষা', 'All Exams') },
     { id: 'live_exams', label: bn('লাইভ এক্সাম', 'Live Exams') },
+    { id: 'job_circulars', label: bn('জব সার্কুলার', 'Job Circulars') },
     { id: 'latest_questions', label: bn('সাম্প্রতিক প্রশ্ন', 'Latest Questions') },
     { id: 'previous_year', label: bn('বিগত বছরের প্রশ্ন', 'Previous Year') },
     { id: 'reading', label: bn('রিডিং মোড', 'Reading Mode') },
     { id: 'exam', label: bn('এক্সাম মোড', 'Exam Mode') },
     { id: 'results', label: bn('ফলাফল', 'Results') },
     { id: 'leaderboard', label: bn('লিডারবোর্ড', 'Leaderboard') },
-    { id: 'dashboard', label: bn('আমার অ্যাকাউন্ট', 'My Account') },
   ];
 
   const handleNav = (id: AppRoute) => {
@@ -322,19 +322,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
                 </button>
               ))}
             </div>
-            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#174a35]/70">
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileDrawerOpen(false);
-                  if (user) handleNav('dashboard');
-                  else onOpenLogin('user');
-                }}
-                className="px-3 py-2.5 rounded-xl bg-emerald-600/25 border border-emerald-500/40 text-emerald-100 text-xs font-bold flex items-center justify-center gap-1.5"
-              >
-                <UserIcon className="w-3.5 h-3.5" />
-                <span>{user ? bn('শিক্ষার্থী প্রোফাইল', 'Student Profile') : bn('শিক্ষার্থী লগইন', 'Student Login')}</span>
-              </button>
+            <div className="pt-2 border-t border-[#174a35]/70">
               <button
                 type="button"
                 onClick={() => {
@@ -342,7 +330,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
                   if (isAdmin) handleNav('admin');
                   else onOpenLogin('admin');
                 }}
-                className="px-3 py-2.5 rounded-xl bg-indigo-600/25 border border-indigo-500/40 text-indigo-100 text-xs font-bold flex items-center justify-center gap-1.5"
+                className="w-full px-3 py-2.5 rounded-xl bg-indigo-600/25 border border-indigo-500/40 text-indigo-100 text-xs font-bold flex items-center justify-center gap-1.5"
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
                 <span>{isAdmin ? bn('অ্যাডমিন প্যানেল', 'Admin Panel') : bn('অ্যাডমিন লগইন', 'Admin Login')}</span>
@@ -362,7 +350,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenLogin, onOpenInfoModal }) 
           { id: 'segments' as AppRoute, label: bn('বিভাগ', 'Segments') },
           { id: 'reading' as AppRoute, label: bn('রিডিং', 'Reading') },
           { id: 'exam' as AppRoute, label: bn('এক্সাম', 'Exam') },
-          { id: 'dashboard' as AppRoute, label: bn('প্রোফাইল', 'Profile') },
+          { id: 'leaderboard' as AppRoute, label: bn('লিডারবোর্ড', 'Leaderboard') },
         ].map((tab) => {
           const active = route === tab.id;
           return (

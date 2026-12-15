@@ -16,15 +16,23 @@ import {
   AUTHORIZED_ADMIN_EMAIL,
   checkUserIsFirestoreAdmin,
   commitBatchOps,
+  createJobCircularDoc,
+  createJobSyncSourceDoc,
   createNotificationDoc,
   db,
+  deleteExpiredJobCircularsBatch,
+  deleteJobCircularDoc,
+  deleteJobSyncSourceDoc,
   deleteNotificationDoc,
   deleteQuestionDoc,
   formatFriendlyFirestoreError,
+  getFirebaseIdToken,
   handleFirestoreError,
   hydrateFirestoreAdminEmail,
   hydrateFirestoreAttempt,
   hydrateFirestoreExam,
+  hydrateFirestoreJobCircular,
+  hydrateFirestoreJobSyncSource,
   hydrateFirestoreNotification,
   hydrateFirestoreQuestion,
   isAttemptFromLiveExam,
@@ -34,18 +42,24 @@ import {
   MAX_TOTAL_ADMINS,
   normalizeAdminEmail,
   OperationType,
+  publishNewSyncedCircularsBatch,
   removeAdminEmailDoc,
   sanitizeDocId,
   saveAttemptAndLeaderboardToFirestore,
   saveSiteSettingsToFirestore,
   seedDefaultsToFirestore,
+  setJobCircularActiveDoc,
   setNotificationActiveDoc,
   signInWithGooglePopup,
   signOutFirebase,
   syncUserProfileDoc,
   toFirestoreExamPayload,
   toFirestoreQuestionPayload,
+  updateJobCircularDoc,
+  updateJobSyncSourceDoc,
   type BatchOp,
+  type JobCircularInput,
+  type JobSyncSourceInput,
 } from '../lib/firebase';
 import { sortExamsBySerial } from '../data/modelTestBuilder';
 import {
@@ -56,6 +70,7 @@ import {
   SEED_HOME_SUMMARY,
   SEED_SEGMENTS,
 } from '../data/seedData';
+import { getDhakaTodayIso, isCircularExpiredForAutoDelete } from '../utils/jobCircularExpiry';
 import { stripExternalPlatformText } from '../utils/platformSanitizer';
 import { writeOfflineBankCache } from '../utils/offlineBankCache';
 import type {
@@ -65,6 +80,8 @@ import type {
   Exam,
   ExamAttempt,
   ExamSegment,
+  JobCircular,
+  JobSyncSource,
   NotificationActionRoute,
   NotificationCategory,
   Question,
@@ -118,6 +135,50 @@ export interface ToastMessage {
   text: string;
   type: 'success' | 'error' | 'info';
 }
+
+export interface JobSourceSyncReport {
+  sourceId: string;
+  name: string;
+  url: string;
+  ok: boolean;
+  count: number;
+  error?: string;
+  syncedAt: string;
+}
+
+export interface JobSyncStatusSnapshot {
+  lastSyncedAt: string;
+  lastDhakaDate: string;
+  lastTrigger: 'auto_8am' | 'manual_admin' | 'startup';
+  scheduleLabelBn: string;
+  autoSyncEnabled: boolean;
+  sourceReports: JobSourceSyncReport[];
+}
+
+const DEFAULT_BUILT_IN_SYNC_SOURCES: JobSyncSource[] = [
+  {
+    id: 'src-alljobs-teletalk',
+    name: 'Alljobs by Teletalk (Official)',
+    url: 'https://alljobs.teletalk.com.bd',
+    defaultKind: 'govt',
+    defaultCategory: 'govt',
+    enabled: true,
+    isBuiltIn: true,
+    authorUid: 'system-sync',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'src-bdjobs-govt',
+    name: 'Bdjobs (সরকারি চাকরি)',
+    url: 'https://bdjobs.com/h/jobs?requestType=government',
+    defaultKind: 'govt',
+    defaultCategory: 'govt',
+    enabled: true,
+    isBuiltIn: true,
+    authorUid: 'system-sync',
+    createdAt: '2026-01-02T00:00:00.000Z',
+  },
+];
 
 interface AppContextValue {
   lang: 'bn' | 'en';
@@ -203,6 +264,19 @@ interface AppContextValue {
   }) => Promise<boolean>;
   toggleNotificationActive: (notifId: string, active: boolean) => Promise<boolean>;
   deleteNotification: (notifId: string) => Promise<boolean>;
+  jobCirculars: JobCircular[];
+  allJobCirculars: JobCircular[];
+  jobSyncSources: JobSyncSource[];
+  jobSyncStatus: JobSyncStatusSnapshot;
+  syncingJobCirculars: boolean;
+  syncJobCircularsNow: (opts?: { saveToFirestore?: boolean; notifyUsers?: boolean }) => Promise<boolean>;
+  addJobSyncSource: (input: JobSyncSourceInput) => Promise<string | null>;
+  toggleJobSyncSource: (sourceId: string, enabled: boolean) => Promise<boolean>;
+  deleteJobSyncSource: (sourceId: string) => Promise<boolean>;
+  createJobCircular: (input: JobCircularInput) => Promise<string | null>;
+  updateJobCircular: (circularId: string, input: JobCircularInput) => Promise<boolean>;
+  toggleJobCircularActive: (circularId: string, active: boolean) => Promise<boolean>;
+  deleteJobCircular: (circularId: string) => Promise<boolean>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -253,6 +327,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const pendingAttemptRef = useRef<ExamAttempt | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [cloudNotifications, setCloudNotifications] = useState<AppNotification[]>([]);
+  const [cloudJobCirculars, setCloudJobCirculars] = useState<JobCircular[]>([]);
+  const [syncedJobCirculars, setSyncedJobCirculars] = useState<JobCircular[]>([]);
+  const [cloudSyncSources, setCloudSyncSources] = useState<JobSyncSource[]>([]);
+  const [jobSyncStatus, setJobSyncStatus] = useState<JobSyncStatusSnapshot>({
+    lastSyncedAt: '',
+    lastDhakaDate: '',
+    lastTrigger: 'startup',
+    scheduleLabelBn: 'প্রতিদিন সকাল ৮:০০ (বাংলাদেশ সময়)',
+    autoSyncEnabled: true,
+    sourceReports: [],
+  });
+  const [syncingJobCirculars, setSyncingJobCirculars] = useState(false);
+  const [dhakaDateTick, setDhakaDateTick] = useState<string>(() => getDhakaTodayIso());
+  const cleanedExpiredCircularIdsRef = useRef<Set<string>>(new Set());
   const [readNotificationIds, setReadNotificationIds] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem(READ_NOTIFS_STORAGE_KEY);
@@ -457,7 +545,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
     const unsub = onSnapshot(
-      collection(db, 'admin_emails'),
+      query(collection(db, 'admin_emails'), limit(20)),
       (snap) => {
         const list = snap.docs.map((d) => hydrateFirestoreAdminEmail(d.data()));
         list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
@@ -477,8 +565,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     try {
       const segQuery = isAdmin
-        ? collection(db, 'segments')
-        : query(collection(db, 'segments'), where('enabled', '==', true));
+        ? query(collection(db, 'segments'), limit(50))
+        : query(collection(db, 'segments'), where('enabled', '==', true), limit(50));
       unsubs.push(
         onSnapshot(
           segQuery,
@@ -656,10 +744,128 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // ignore
     }
 
+    try {
+      const circularQuery = isAdmin
+        ? query(collection(db, 'job_circulars'), limit(200))
+        : query(collection(db, 'job_circulars'), where('active', '==', true), limit(150));
+      unsubs.push(
+        onSnapshot(
+          circularQuery,
+          (snap) => {
+            const list = snap.docs.map((d) => hydrateFirestoreJobCircular(d.data()));
+            list.sort((a, b) => {
+              if (a.featured !== b.featured) return a.featured ? -1 : 1;
+              return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+            });
+            setCloudJobCirculars(list);
+          },
+          (err) => {
+            console.warn('Job circulars snapshot:', err);
+          }
+        )
+      );
+    } catch {
+      // ignore
+    }
+
+    try {
+      const syncSourceQuery = isAdmin
+        ? query(collection(db, 'job_sync_sources'), limit(60))
+        : query(collection(db, 'job_sync_sources'), where('enabled', '==', true), limit(60));
+      unsubs.push(
+        onSnapshot(
+          syncSourceQuery,
+          (snap) => {
+            const list = snap.docs.map((d) => hydrateFirestoreJobSyncSource(d.data()));
+            list.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+            setCloudSyncSources(list);
+          },
+          (err) => {
+            console.warn('Job sync sources snapshot:', err);
+          }
+        )
+      );
+    } catch {
+      // ignore
+    }
+
     return () => {
       unsubs.forEach((fn) => fn());
     };
   }, [authReady, isAdmin]);
+
+  // Fetch daily 8:00 AM Bangladesh Time auto-synced circulars from backend feed
+  const refreshSyncedJobCirculars = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/job-circulars/synced', { cache: 'no-store' });
+      if (!resp.ok) return;
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        lastSyncedAt?: string;
+        lastDhakaDate?: string;
+        lastTrigger?: 'auto_8am' | 'manual_admin' | 'startup';
+        scheduleLabelBn?: string;
+        autoSyncEnabled?: boolean;
+        sourceReports?: JobSourceSyncReport[];
+        circulars?: JobCircular[];
+      };
+      if (Array.isArray(data.circulars)) {
+        setSyncedJobCirculars(data.circulars);
+      }
+      setJobSyncStatus({
+        lastSyncedAt: String(data.lastSyncedAt || ''),
+        lastDhakaDate: String(data.lastDhakaDate || ''),
+        lastTrigger: data.lastTrigger || 'startup',
+        scheduleLabelBn: String(data.scheduleLabelBn || 'প্রতিদিন সকাল ৮:০০ (বাংলাদেশ সময়)'),
+        autoSyncEnabled: data.autoSyncEnabled !== false,
+        sourceReports: Array.isArray(data.sourceReports) ? data.sourceReports : [],
+      });
+    } catch {
+      // keep existing synced snapshot silently
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshSyncedJobCirculars();
+    const timer = window.setInterval(() => {
+      const nextDate = getDhakaTodayIso();
+      setDhakaDateTick((prev) => {
+        if (prev !== nextDate) {
+          void refreshSyncedJobCirculars();
+        }
+        return nextDate;
+      });
+    }, 5 * 60_000);
+    return () => window.clearInterval(timer);
+  }, [refreshSyncedJobCirculars]);
+
+  // Automatic deletion of Firestore job_circulars 1 day after application deadline passes (Asia/Dhaka)
+  useEffect(() => {
+    if (!authReady || !isAdmin || !user || cloudJobCirculars.length === 0) return;
+    const expiredDocs = cloudJobCirculars.filter(
+      (c) =>
+        isCircularExpiredForAutoDelete(c.deadline) &&
+        !cleanedExpiredCircularIdsRef.current.has(c.id)
+    );
+    if (expiredDocs.length === 0) return;
+    expiredDocs.forEach((c) => cleanedExpiredCircularIdsRef.current.add(c.id));
+
+    deleteExpiredJobCircularsBatch(expiredDocs.map((c) => c.id))
+      .then((deletedCount) => {
+        if (deletedCount > 0) {
+          showToast(
+            bn(
+              `আবেদনের মেয়াদ ১ দিন পার হওয়া ${deletedCount}টি পুরোনো জব সার্কুলার স্বয়ংক্রিয়ভাবে মুছে ফেলা হয়েছে।`,
+              `Auto-deleted ${deletedCount} expired circular(s) more than 1 day past deadline.`
+            ),
+            'info'
+          );
+        }
+      })
+      .catch((err) => {
+        console.warn('Auto-delete expired job circulars warning:', err);
+      });
+  }, [authReady, isAdmin, user, cloudJobCirculars, dhakaDateTick, bn]);
 
   // One-time automatic Firestore scrub when an authorized admin is signed in
   useEffect(() => {
@@ -729,7 +935,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCloudUserAttempts([]);
       return;
     }
-    const attQuery = query(collection(db, 'attempts'), where('uid', '==', user.uid));
+    const attQuery = query(collection(db, 'attempts'), where('uid', '==', user.uid), limit(100));
     const unsub = onSnapshot(
       attQuery,
       (snap) => {
@@ -890,7 +1096,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       void ensureSeedScope('all', { fastMode: true, prioritizePrevious: true });
     } else if (route === 'admin' || route === 'dashboard') {
       void ensureSeedScope('all', { fastMode: true });
-    } else if (route !== 'home') {
+    } else if (route !== 'home' && route !== 'job_circulars') {
       void ensureSeedScope('regular', { fastMode: true });
     }
   }, [route, ensureSeedScope]);
@@ -1848,6 +2054,409 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const jobSyncSources = useMemo(() => {
+    const byId = new Map<string, JobSyncSource>();
+    for (const s of DEFAULT_BUILT_IN_SYNC_SOURCES) {
+      byId.set(s.id, s);
+    }
+    for (const s of cloudSyncSources) {
+      byId.set(s.id, s);
+    }
+    return Array.from(byId.values());
+  }, [cloudSyncSources]);
+
+  const allJobCirculars = useMemo(() => {
+    void dhakaDateTick;
+    const map = new Map<string, JobCircular>();
+    for (const c of cloudJobCirculars) {
+      if (!isCircularExpiredForAutoDelete(c.deadline)) {
+        map.set(c.id, c);
+      }
+    }
+    for (const c of syncedJobCirculars) {
+      if (!map.has(c.id) && !isCircularExpiredForAutoDelete(c.deadline)) {
+        map.set(c.id, c);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.featured !== b.featured) return a.featured ? -1 : 1;
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    });
+  }, [cloudJobCirculars, syncedJobCirculars, dhakaDateTick]);
+
+  const activeJobCirculars = useMemo(
+    () => allJobCirculars.filter((item) => item.active !== false),
+    [allJobCirculars]
+  );
+
+  const buildSourcePayloadList = (sources: JobSyncSource[]) =>
+    sources.map((s) => ({
+      id: s.id,
+      name: s.name,
+      url: s.url,
+      defaultKind: s.defaultKind,
+      defaultCategory: s.defaultCategory,
+      enabled: s.enabled,
+      isBuiltIn: Boolean(s.isBuiltIn),
+    }));
+
+  const pushSourcesCacheToServer = async (sources: JobSyncSource[]) => {
+    try {
+      const token = await getFirebaseIdToken();
+      if (!token) return;
+      await fetch('/api/admin/sync-sources-cache', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ sources: buildSourcePayloadList(sources) }),
+      });
+    } catch {
+      // non-fatal cache sync
+    }
+  };
+
+  const syncJobCircularsNow = async (opts?: {
+    saveToFirestore?: boolean;
+    notifyUsers?: boolean;
+  }): Promise<boolean> => {
+    if (!user || !isAdmin) {
+      showToast(bn('সিংক করতে অ্যাডমিন লগইন প্রয়োজন।', 'Admin sign-in required to sync.'), 'error');
+      return false;
+    }
+    if (syncingJobCirculars) return false;
+    setSyncingJobCirculars(true);
+    try {
+      const token = await getFirebaseIdToken();
+      if (!token) throw new Error('অ্যাডমিন সেশন পাওয়া যায়নি।');
+      const resp = await fetch('/api/admin/sync-job-circulars', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          sources: buildSourcePayloadList(jobSyncSources),
+        }),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        error?: string;
+        lastSyncedAt?: string;
+        lastDhakaDate?: string;
+        lastTrigger?: 'auto_8am' | 'manual_admin' | 'startup';
+        scheduleLabelBn?: string;
+        autoSyncEnabled?: boolean;
+        sourceReports?: JobSourceSyncReport[];
+        circulars?: JobCircular[];
+      };
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || 'জব সার্কুলার সিংক ব্যর্থ হয়েছে।');
+      }
+
+      const fetchedCirculars = Array.isArray(data.circulars) ? data.circulars : [];
+      setSyncedJobCirculars(fetchedCirculars);
+      setJobSyncStatus({
+        lastSyncedAt: String(data.lastSyncedAt || new Date().toISOString()),
+        lastDhakaDate: String(data.lastDhakaDate || ''),
+        lastTrigger: data.lastTrigger || 'manual_admin',
+        scheduleLabelBn: String(data.scheduleLabelBn || 'প্রতিদিন সকাল ৮:০০ (বাংলাদেশ সময়)'),
+        autoSyncEnabled: data.autoSyncEnabled !== false,
+        sourceReports: Array.isArray(data.sourceReports) ? data.sourceReports : [],
+      });
+
+      // Update per-source reports on Firestore custom source docs if present
+      if (Array.isArray(data.sourceReports)) {
+        for (const rep of data.sourceReports) {
+          if (cloudSyncSources.some((cs) => cs.id === rep.sourceId)) {
+            updateJobSyncSourceDoc(rep.sourceId, {
+              lastSyncedAt: rep.syncedAt,
+              lastSyncedCount: rep.count,
+              lastError: rep.ok ? '' : rep.error || 'Sync failed',
+            }).catch(() => {});
+          }
+        }
+      }
+
+      let savedCount = 0;
+      if (opts?.saveToFirestore && fetchedCirculars.length > 0) {
+        const cloudIds = new Set(cloudJobCirculars.map((c) => c.id));
+        savedCount = await publishNewSyncedCircularsBatch(fetchedCirculars, cloudIds, user);
+      }
+
+      if (opts?.notifyUsers && fetchedCirculars.length > 0) {
+        const first = fetchedCirculars[0];
+        await sendNotification({
+          title: `নতুন ${fetchedCirculars.length}টি জব সার্কুলার সিংক হয়েছে`,
+          message: `${first.title} (${first.organization}) সহ সকল নতুন বিজ্ঞপ্তি জব সার্কুলার পেজে প্রকাশিত হয়েছে।`.slice(
+            0,
+            990
+          ),
+          category: 'announcement',
+          targetSegmentId: 'all',
+          actionRoute: 'job_circulars',
+        });
+      }
+
+      showToast(
+        savedCount > 0
+          ? bn(
+              `মোট ${fetchedCirculars.length}টি সার্কুলার সিংক ও ${savedCount}টি নতুন সার্কুলার ডাটাবেজে সংরক্ষিত হয়েছে!`,
+              `Synced ${fetchedCirculars.length} circulars (${savedCount} newly saved to database)!`
+            )
+          : bn(
+              `মোট ${fetchedCirculars.length}টি সার্কুলার সফলভাবে সিংক ও প্রকাশিত হয়েছে!`,
+              `Successfully synced and published ${fetchedCirculars.length} circulars!`
+            ),
+        'success'
+      );
+      return true;
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : formatFriendlyFirestoreError(err, lang), 'error');
+      return false;
+    } finally {
+      setSyncingJobCirculars(false);
+    }
+  };
+
+  const addJobSyncSource = async (input: JobSyncSourceInput): Promise<string | null> => {
+    if (!user || !isAdmin) {
+      showToast(bn('সোর্স সাইট যুক্ত করতে অ্যাডমিন লগইন প্রয়োজন।', 'Admin sign-in required.'), 'error');
+      return null;
+    }
+    try {
+      const token = await getFirebaseIdToken();
+      if (!token) throw new Error('অ্যাডমিন সেশন পাওয়া যায়নি।');
+      const valResp = await fetch('/api/admin/validate-sync-source', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ url: input.url }),
+      });
+      const valJson = (await valResp.json()) as { ok?: boolean; normalizedUrl?: string; error?: string };
+      if (!valResp.ok || !valJson.ok || !valJson.normalizedUrl) {
+        throw new Error(valJson.error || 'অবৈধ বা অনিরাপদ ওয়েবসাইট লিংক।');
+      }
+
+      const id = await createJobSyncSourceDoc(
+        {
+          ...input,
+          url: valJson.normalizedUrl,
+          enabled: input.enabled !== false,
+        },
+        user
+      );
+
+      const nextList: JobSyncSource[] = [
+        ...jobSyncSources,
+        {
+          id,
+          name: input.name.trim(),
+          url: valJson.normalizedUrl,
+          defaultKind: input.defaultKind,
+          defaultCategory: input.defaultCategory,
+          enabled: input.enabled !== false,
+          authorUid: user.uid,
+          createdAt: new Date().toISOString(),
+        },
+      ];
+      await pushSourcesCacheToServer(nextList);
+
+      showToast(bn('নতুন জব সার্কুলার সাইট যুক্ত করা হয়েছে!', 'New job circular website added!'), 'success');
+      return id;
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : formatFriendlyFirestoreError(err, lang), 'error');
+      return null;
+    }
+  };
+
+  const toggleJobSyncSource = async (sourceId: string, enabled: boolean): Promise<boolean> => {
+    if (!user || !isAdmin) return false;
+    try {
+      const existsInCloud = cloudSyncSources.some((s) => s.id === sourceId);
+      const builtInMatch = DEFAULT_BUILT_IN_SYNC_SOURCES.find((s) => s.id === sourceId);
+      if (existsInCloud) {
+        await updateJobSyncSourceDoc(sourceId, { enabled });
+      } else if (builtInMatch) {
+        await createJobSyncSourceDoc(
+          {
+            name: builtInMatch.name,
+            url: builtInMatch.url,
+            defaultKind: builtInMatch.defaultKind,
+            defaultCategory: builtInMatch.defaultCategory,
+            enabled,
+            isBuiltIn: true,
+          },
+          user,
+          builtInMatch.id
+        );
+      }
+      const nextList = jobSyncSources.map((s) => (s.id === sourceId ? { ...s, enabled } : s));
+      await pushSourcesCacheToServer(nextList);
+      showToast(
+        enabled
+          ? bn('অটো-সিংক সাইট চালু করা হয়েছে।', 'Sync source enabled.')
+          : bn('অটো-সিংক সাইট সাময়িক বন্ধ করা হয়েছে।', 'Sync source paused.'),
+        'info'
+      );
+      return true;
+    } catch (err) {
+      showToast(formatFriendlyFirestoreError(err, lang), 'error');
+      return false;
+    }
+  };
+
+  const deleteJobSyncSource = async (sourceId: string): Promise<boolean> => {
+    if (!user || !isAdmin) return false;
+    if (DEFAULT_BUILT_IN_SYNC_SOURCES.some((s) => s.id === sourceId)) {
+      showToast(
+        bn(
+          'বিল্ট-ইন জব সোর্স মুছে ফেলা যাবে না; চাইলে বিরতি (Pause) দিতে পারেন।',
+          'Built-in job source cannot be deleted; pause it instead.'
+        ),
+        'info'
+      );
+      return false;
+    }
+    try {
+      await deleteJobSyncSourceDoc(sourceId);
+      const nextList = jobSyncSources.filter((s) => s.id !== sourceId);
+      await pushSourcesCacheToServer(nextList);
+      showToast(bn('জব সোর্স সাইট মুছে ফেলা হয়েছে।', 'Sync source removed.'), 'info');
+      return true;
+    } catch (err) {
+      showToast(formatFriendlyFirestoreError(err, lang), 'error');
+      return false;
+    }
+  };
+
+  const createJobCircular = async (input: JobCircularInput): Promise<string | null> => {
+    if (!user || !isAdmin) {
+      showToast(bn('জব সার্কুলার প্রকাশ করতে অ্যাডমিন লগইন প্রয়োজন।', 'Admin sign-in required to publish circulars.'), 'error');
+      return null;
+    }
+    try {
+      const id = await createJobCircularDoc(input, user);
+      showToast(bn('নতুন জব সার্কুলার প্রকাশিত হয়েছে!', 'Job circular published!'), 'success');
+      return id;
+    } catch (err) {
+      showToast(formatFriendlyFirestoreError(err, lang), 'error');
+      return null;
+    }
+  };
+
+  const updateJobCircular = async (circularId: string, input: JobCircularInput): Promise<boolean> => {
+    if (!user || !isAdmin) return false;
+    try {
+      const existsInCloud = cloudJobCirculars.some((c) => c.id === circularId);
+      if (existsInCloud) {
+        await updateJobCircularDoc(circularId, input);
+      } else {
+        await createJobCircularDoc(input, user, circularId);
+      }
+      showToast(bn('জব সার্কুলার আপডেট করা হয়েছে!', 'Job circular updated!'), 'success');
+      return true;
+    } catch (err) {
+      showToast(formatFriendlyFirestoreError(err, lang), 'error');
+      return false;
+    }
+  };
+
+  const suppressServerSyncedCircular = async (circularId: string, suppressed: boolean) => {
+    try {
+      const token = await getFirebaseIdToken();
+      if (!token) return;
+      const resp = await fetch('/api/admin/synced-circulars/suppress', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ id: circularId, suppressed }),
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as { circulars?: JobCircular[] };
+        if (Array.isArray(data.circulars)) {
+          setSyncedJobCirculars(data.circulars);
+        }
+      }
+    } catch {
+      // ignore non-fatal suppress sync error
+    }
+  };
+
+  const toggleJobCircularActive = async (circularId: string, active: boolean): Promise<boolean> => {
+    if (!user || !isAdmin) return false;
+    try {
+      const existsInCloud = cloudJobCirculars.some((c) => c.id === circularId);
+      if (existsInCloud) {
+        await setJobCircularActiveDoc(circularId, active);
+      } else {
+        const target = allJobCirculars.find((c) => c.id === circularId);
+        if (target) {
+          await createJobCircularDoc(
+            {
+              title: target.title,
+              organization: target.organization,
+              category: target.category,
+              circularKind: target.circularKind,
+              vacancies: target.vacancies,
+              qualification: target.qualification,
+              salaryGrade: target.salaryGrade,
+              applicationFee: target.applicationFee,
+              startDate: target.startDate,
+              deadline: target.deadline,
+              applyUrl: target.applyUrl,
+              sourceUrl: target.sourceUrl,
+              sourceName: target.sourceName,
+              syncSourceId: target.syncSourceId,
+              summary: target.summary,
+              featured: target.featured,
+              active,
+            },
+            user,
+            circularId
+          );
+        }
+      }
+      if (circularId.startsWith('sync_')) {
+        await suppressServerSyncedCircular(circularId, !active);
+      }
+      showToast(
+        active
+          ? bn('জব সার্কুলারটি পুনরায় চালু করা হয়েছে।', 'Job circular activated.')
+          : bn('জব সার্কুলারটি সাময়িক বন্ধ রাখা হয়েছে।', 'Job circular paused.'),
+        'info'
+      );
+      return true;
+    } catch (err) {
+      showToast(formatFriendlyFirestoreError(err, lang), 'error');
+      return false;
+    }
+  };
+
+  const deleteJobCircular = async (circularId: string): Promise<boolean> => {
+    if (!user || !isAdmin) return false;
+    try {
+      const existsInCloud = cloudJobCirculars.some((c) => c.id === circularId);
+      if (existsInCloud) {
+        await deleteJobCircularDoc(circularId);
+      }
+      if (circularId.startsWith('sync_')) {
+        await suppressServerSyncedCircular(circularId, true);
+        setSyncedJobCirculars((prev) => prev.filter((c) => c.id !== circularId));
+      }
+      showToast(bn('জব সার্কুলারটি মুছে ফেলা হয়েছে।', 'Job circular deleted.'), 'info');
+      return true;
+    } catch (err) {
+      showToast(formatFriendlyFirestoreError(err, lang), 'error');
+      return false;
+    }
+  };
+
   const value: AppContextValue = {
     lang,
     bn,
@@ -1923,6 +2532,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     sendNotification,
     toggleNotificationActive,
     deleteNotification,
+    jobCirculars: activeJobCirculars,
+    allJobCirculars,
+    jobSyncSources,
+    jobSyncStatus,
+    syncingJobCirculars,
+    syncJobCircularsNow,
+    addJobSyncSource,
+    toggleJobSyncSource,
+    deleteJobSyncSource,
+    createJobCircular,
+    updateJobCircular,
+    toggleJobCircularActive,
+    deleteJobCircular,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

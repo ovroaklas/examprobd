@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Bell,
+  Briefcase,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -61,6 +62,7 @@ import {
   stripLeadingQuestionNumber,
 } from '../utils/pdfExtractor';
 import { AdminApkManager } from './AdminApkManager';
+import { AdminJobCircularManager } from './AdminJobCircularManager';
 import { AdminNotificationManager } from './AdminNotificationManager';
 import { AdminTeamManager } from './AdminTeamManager';
 import { PdfDiagnosticPanel } from './PdfDiagnosticPanel';
@@ -86,11 +88,12 @@ export const AdminPanelView: React.FC = () => {
     updateExamStatus,
     batchUpdateQuestionExplanations,
     adminEmails,
+    allJobCirculars,
     seedDefaults,
     showToast,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'create' | 'live_exams' | 'edit' | 'diagnostics' | 'notifications' | 'apk' | 'admins'>('create');
+  const [activeTab, setActiveTab] = useState<'create' | 'live_exams' | 'edit' | 'diagnostics' | 'circulars' | 'notifications' | 'apk' | 'admins'>('create');
   const [createMode, setCreateMode] = useState<'single' | 'bulk'>('single');
   const [lastDiagnostic, setLastDiagnostic] = useState<ExtractionDiagnosticTrace | null>(null);
 
@@ -1657,6 +1660,19 @@ a) 48  b) 58  c) 79  d) 100
 
         <button
           type="button"
+          onClick={() => setActiveTab('circulars')}
+          className={`px-4 py-2.5 rounded-xl text-sm font-bold border transition-colors flex items-center gap-2 ${
+            activeTab === 'circulars'
+              ? 'bg-purple-600 border-purple-500 text-white'
+              : 'bg-[#0b3624] border-[#174a35] text-slate-300 hover:text-white'
+          }`}
+        >
+          <Briefcase className="w-4 h-4" />
+          <span>{bn(`জব সার্কুলার (${allJobCirculars.length})`, `Job Circulars (${allJobCirculars.length})`)}</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveTab('notifications')}
           className={`px-4 py-2.5 rounded-xl text-sm font-bold border transition-colors flex items-center gap-2 ${
             activeTab === 'notifications'
@@ -3142,13 +3158,16 @@ a) 48  b) 58  c) 79  d) 100
         />
       )}
 
-      {/* TAB 4: NOTIFICATIONS BROADCAST */}
+      {/* TAB 4: JOB CIRCULARS */}
+      {activeTab === 'circulars' && <AdminJobCircularManager />}
+
+      {/* TAB 5: NOTIFICATIONS BROADCAST */}
       {activeTab === 'notifications' && <AdminNotificationManager />}
 
-      {/* TAB 5: APK UPLOAD & DOWNLOAD SETTINGS */}
+      {/* TAB 6: APK UPLOAD & DOWNLOAD SETTINGS */}
       {activeTab === 'apk' && <AdminApkManager />}
 
-      {/* TAB 6: ADMIN TEAM MANAGEMENT */}
+      {/* TAB 7: ADMIN TEAM MANAGEMENT */}
       {activeTab === 'admins' && <AdminTeamManager />}
 
       {/* Verify Segment & Publish Modal */}

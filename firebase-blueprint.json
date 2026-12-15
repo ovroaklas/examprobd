@@ -661,7 +661,7 @@
         "message": { "type": "string", "minLength": 1, "maxLength": 1000 },
         "category": { "type": "string", "enum": ["exam", "question", "announcement", "update"] },
         "targetSegmentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "actionRoute": { "type": "string", "enum": ["", "home", "segments", "live_exams", "latest_questions", "previous_year", "exam", "reading", "leaderboard"] },
+        "actionRoute": { "type": "string", "enum": ["", "home", "segments", "live_exams", "latest_questions", "previous_year", "job_circulars", "exam", "reading", "leaderboard"] },
         "active": { "type": "boolean" },
         "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
@@ -678,6 +678,77 @@
         "active",
         "authorUid",
         "authorName",
+        "createdAt"
+      ]
+    },
+    "JobCircular": {
+      "title": "JobCircular",
+      "description": "Published recruitment circular (e.g., Alljobs / Teletalk / Govt / Bank / PSC) managed by verified admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 220 },
+        "organization": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "category": { "type": "string", "enum": ["bcs_psc", "govt", "bank", "teacher", "defence", "railway", "other"] },
+        "circularKind": { "type": "string", "enum": ["govt", "private", "admit_card", "notice"] },
+        "vacancies": { "type": "string", "maxLength": 80 },
+        "qualification": { "type": "string", "maxLength": 400 },
+        "salaryGrade": { "type": "string", "maxLength": 120 },
+        "applicationFee": { "type": "string", "maxLength": 120 },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "deadline": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "applyUrl": { "type": "string", "maxLength": 600 },
+        "sourceUrl": { "type": "string", "maxLength": 600 },
+        "sourceName": { "type": "string", "maxLength": 160 },
+        "syncSourceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "summary": { "type": "string", "maxLength": 2500 },
+        "featured": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "title",
+        "organization",
+        "category",
+        "deadline",
+        "featured",
+        "active",
+        "authorUid",
+        "authorName",
+        "createdAt"
+      ]
+    },
+    "JobSyncSource": {
+      "title": "JobSyncSource",
+      "description": "Admin-configured external job circular portal URL (e.g. Alljobs, PSC, Bank) synced daily at 8:00 AM Asia/Dhaka.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "url": { "type": "string", "minLength": 10, "maxLength": 600, "pattern": "^https?://.+" },
+        "defaultKind": { "type": "string", "enum": ["govt", "private", "admit_card", "notice"] },
+        "defaultCategory": { "type": "string", "enum": ["bcs_psc", "govt", "bank", "teacher", "defence", "railway", "other"] },
+        "enabled": { "type": "boolean" },
+        "isBuiltIn": { "type": "boolean" },
+        "lastSyncedAt": { "type": "string", "maxLength": 64 },
+        "lastSyncedCount": { "type": "number" },
+        "lastError": { "type": "string", "maxLength": 300 },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "name",
+        "url",
+        "defaultKind",
+        "defaultCategory",
+        "enabled",
+        "authorUid",
         "createdAt"
       ]
     }
@@ -730,6 +801,14 @@
     "/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/AppNotification" },
       "description": "Admin broadcast notifications and exam alerts; active alerts are publicly readable, created and managed strictly by verified admins."
+    },
+    "/job_circulars/{circularId}": {
+      "schema": { "$ref": "#/entities/JobCircular" },
+      "description": "Published job circulars (Alljobs, Teletalk, Govt, Bank, PSC); active circulars are publicly readable, created and managed strictly by verified admins."
+    },
+    "/job_sync_sources/{sourceId}": {
+      "schema": { "$ref": "#/entities/JobSyncSource" },
+      "description": "Admin-managed external job circular websites to sync daily at 8:00 AM Asia/Dhaka; enabled sources are readable by backend/users, created and managed strictly by verified admins."
     }
   }
 }

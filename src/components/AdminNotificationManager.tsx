@@ -64,6 +64,13 @@ export const AdminNotificationManager: React.FC = () => {
       category: 'update',
       actionRoute: 'home',
     },
+    {
+      label: bn('নতুন জব সার্কুলার', 'New Job Circular'),
+      title: 'নতুন সরকারি/ব্যাংক নিয়োগ বিজ্ঞপ্তি প্রকাশিত হয়েছে!',
+      message: 'বিস্তারিত যোগ্যতা, পদসংখ্যা, আবেদনের শেষ তারিখ ও অফিসিয়াল আবেদন লিংক দেখতে জব সার্কুলার পেজ ভিজিট করুন।',
+      category: 'announcement',
+      actionRoute: 'job_circulars',
+    },
   ];
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -271,6 +278,7 @@ export const AdminNotificationManager: React.FC = () => {
                 className="w-full px-3.5 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-white"
               >
                 <option value="live_exams">{bn('লাইভ এক্সাম পেজ', 'Live Exams')}</option>
+                <option value="job_circulars">{bn('জব সার্কুলার পেজ', 'Job Circulars')}</option>
                 <option value="latest_questions">{bn('সাম্প্রতিক প্রশ্ন', 'Latest Questions')}</option>
                 <option value="previous_year">{bn('বিগত প্রশ্ন', 'Previous Year')}</option>
                 <option value="segments">{bn('সকল পরীক্ষা', 'All Segments')}</option>

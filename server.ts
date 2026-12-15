@@ -8,6 +8,13 @@ import dotenv from 'dotenv';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { preprocessPdfTextForAi, stripLeadingQuestionNumber } from './src/utils/textPreprocessor.ts';
 import { sanitizeTitleOrSource, stripExternalPlatformText } from './src/utils/platformSanitizer.ts';
+import {
+  fetchCircularDetail,
+  getDhakaClock,
+  JobCircularSyncService,
+  validateSafeExternalUrl,
+  type SyncSourceDescriptor,
+} from './src/server/jobCircularSync.ts';
 
 dotenv.config();
 
@@ -600,6 +607,142 @@ async function startServer() {
         error: err instanceof Error ? err.message : 'APK মুছতে সমস্যা হয়েছে।',
       });
     }
+  });
+
+  // --- Automated Daily 8:00 AM (Asia/Dhaka) Job Circular Sync ---
+  const jobSyncService = new JobCircularSyncService(downloadsDir, getFirebaseAppletConfig);
+  jobSyncService.startDailyDhakaScheduler();
+
+  app.get('/api/job-circulars/synced', async (_req, res) => {
+    setNoStoreHeaders(res);
+    let snap = jobSyncService.getSnapshot();
+    const dhaka = getDhakaClock();
+    const needs8AmRun = dhaka.hour >= 8 && snap.lastDhakaDate !== dhaka.dateStr;
+    if (snap.circulars.length === 0 || needs8AmRun || jobSyncService.needsBuiltInBackfill()) {
+      try {
+        snap = await jobSyncService.runSync(needs8AmRun ? 'auto_8am' : 'startup');
+      } catch {
+        // return whatever cached snapshot is available
+      }
+    }
+    res.json({
+      ok: true,
+      dhakaClock: dhaka,
+      ...snap,
+    });
+  });
+
+  app.post('/api/job-circulars/detail', async (req, res) => {
+    setNoStoreHeaders(res);
+    try {
+      const id = typeof req.body?.id === 'string' ? req.body.id.trim().slice(0, 128) : '';
+      const applyUrl = typeof req.body?.applyUrl === 'string' ? req.body.applyUrl.trim().slice(0, 600) : '';
+      const sourceUrl = typeof req.body?.sourceUrl === 'string' ? req.body.sourceUrl.trim().slice(0, 600) : '';
+      const syncSourceId =
+        typeof req.body?.syncSourceId === 'string' ? req.body.syncSourceId.trim().slice(0, 128) : '';
+      const detail = await fetchCircularDetail({ id, applyUrl, sourceUrl, syncSourceId });
+      res.json({ ok: true, detail });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'সার্কুলারের বিস্তারিত লোড করা যায়নি।',
+      });
+    }
+  });
+
+  app.post('/api/admin/validate-sync-source', requireAdminAuth, async (req, res) => {
+    try {
+      const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+      const parsed = await validateSafeExternalUrl(rawUrl);
+      res.json({ ok: true, normalizedUrl: parsed.toString() });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'সঠিক URL নয়।',
+      });
+    }
+  });
+
+  app.post('/api/admin/sync-sources-cache', requireAdminAuth, async (req, res) => {
+    try {
+      const rawSources = Array.isArray(req.body?.sources) ? (req.body.sources as SyncSourceDescriptor[]) : [];
+      const sanitized: SyncSourceDescriptor[] = [];
+      for (const s of rawSources.slice(0, 50)) {
+        if (!s || typeof s.url !== 'string' || typeof s.name !== 'string') continue;
+        const parsed = await validateSafeExternalUrl(s.url);
+        sanitized.push({
+          id: String(s.id || '').slice(0, 128),
+          name: String(s.name || '').trim().slice(0, 160),
+          url: parsed.toString().slice(0, 600),
+          defaultKind: ['govt', 'private', 'admit_card', 'notice'].includes(s.defaultKind) ? s.defaultKind : 'govt',
+          defaultCategory: ['bcs_psc', 'govt', 'bank', 'teacher', 'defence', 'railway', 'other'].includes(s.defaultCategory)
+            ? s.defaultCategory
+            : 'govt',
+          enabled: s.enabled !== false,
+          isBuiltIn: Boolean(s.isBuiltIn),
+        });
+      }
+      jobSyncService.setLocalSourcesCache(sanitized);
+      res.json({ ok: true, count: sanitized.length });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'সোর্স সংরক্ষণ ব্যর্থ হয়েছে।',
+      });
+    }
+  });
+
+  app.post('/api/admin/sync-job-circulars', requireAdminAuth, async (req, res) => {
+    try {
+      const rawSources = Array.isArray(req.body?.sources) ? (req.body.sources as SyncSourceDescriptor[]) : [];
+      let validatedSources: SyncSourceDescriptor[] | undefined;
+      if (rawSources.length > 0) {
+        validatedSources = [];
+        for (const s of rawSources.slice(0, 50)) {
+          if (!s || typeof s.url !== 'string' || typeof s.name !== 'string') continue;
+          const parsed = await validateSafeExternalUrl(s.url);
+          validatedSources.push({
+            id: String(s.id || '').slice(0, 128),
+            name: String(s.name || '').trim().slice(0, 160),
+            url: parsed.toString().slice(0, 600),
+            defaultKind: ['govt', 'private', 'admit_card', 'notice'].includes(s.defaultKind) ? s.defaultKind : 'govt',
+            defaultCategory: ['bcs_psc', 'govt', 'bank', 'teacher', 'defence', 'railway', 'other'].includes(s.defaultCategory)
+              ? s.defaultCategory
+              : 'govt',
+            enabled: s.enabled !== false,
+            isBuiltIn: Boolean(s.isBuiltIn),
+          });
+        }
+        jobSyncService.setLocalSourcesCache(validatedSources);
+      }
+
+      const snapshot = await jobSyncService.runSync('manual_admin', validatedSources);
+      res.json({
+        ok: true,
+        dhakaClock: getDhakaClock(),
+        ...snapshot,
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'সিংক ব্যর্থ হয়েছে।',
+      });
+    }
+  });
+
+  app.post('/api/admin/synced-circulars/suppress', requireAdminAuth, (req, res) => {
+    const id = typeof req.body?.id === 'string' ? req.body.id.trim() : '';
+    const suppressed = req.body?.suppressed !== false;
+    if (!id) {
+      res.status(400).json({ ok: false, error: 'Missing circular id' });
+      return;
+    }
+    jobSyncService.setCircularSuppressed(id, suppressed);
+    res.json({
+      ok: true,
+      dhakaClock: getDhakaClock(),
+      ...jobSyncService.getSnapshot(),
+    });
   });
 
   function formatGeminiErrorMsg(err: unknown): string {

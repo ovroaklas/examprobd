@@ -7,6 +7,7 @@ export type AppRoute =
   | 'reading'
   | 'latest_questions'
   | 'previous_year'
+  | 'job_circulars'
   | 'exam'
   | 'live_exams'
   | 'leaderboard'
@@ -46,9 +47,62 @@ export type NotificationActionRoute =
   | 'live_exams'
   | 'latest_questions'
   | 'previous_year'
+  | 'job_circulars'
   | 'exam'
   | 'reading'
   | 'leaderboard';
+
+export type JobCircularCategory =
+  | 'bcs_psc'
+  | 'govt'
+  | 'bank'
+  | 'teacher'
+  | 'defence'
+  | 'railway'
+  | 'other';
+
+export type JobCircularKind = 'govt' | 'private' | 'admit_card' | 'notice';
+
+export interface JobCircular {
+  id: string;
+  title: string;
+  organization: string;
+  category: JobCircularCategory;
+  circularKind?: JobCircularKind;
+  vacancies: string;
+  qualification: string;
+  salaryGrade: string;
+  applicationFee: string;
+  startDate: string;
+  deadline: string;
+  applyUrl: string;
+  sourceUrl: string;
+  sourceName: string;
+  syncSourceId?: string;
+  summary: string;
+  featured: boolean;
+  active: boolean;
+  authorUid: string;
+  authorName: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface JobSyncSource {
+  id: string;
+  name: string;
+  url: string;
+  defaultKind: JobCircularKind;
+  defaultCategory: JobCircularCategory;
+  enabled: boolean;
+  isBuiltIn?: boolean;
+  lastSyncedAt?: string;
+  lastSyncedCount?: number;
+  lastError?: string;
+  authorUid: string;
+  createdAt: string;
+  updatedAt?: string;
+}
 
 export interface AppNotification {
   id: string;

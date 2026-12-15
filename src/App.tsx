@@ -16,6 +16,9 @@ import type { InfoModalType } from './components/InfoModal';
 const AdminPanelView = lazy(() =>
   import('./components/AdminPanelView').then((m) => ({ default: m.AdminPanelView }))
 );
+const JobCircularsView = lazy(() =>
+  import('./components/JobCircularsView').then((m) => ({ default: m.JobCircularsView }))
+);
 const InfoModal = lazy(() =>
   import('./components/InfoModal').then((m) => ({ default: m.InfoModal }))
 );
@@ -79,6 +82,8 @@ const AppShell: React.FC = () => {
             onOpenLogin={() => setLoginModalState({ open: true, mode: 'user' })}
           />
         );
+      case 'job_circulars':
+        return <JobCircularsView />;
       case 'dashboard':
         return <UserDashboardView />;
       case 'admin':
@@ -123,9 +128,6 @@ const AppShell: React.FC = () => {
             </button>
             <button type="button" onClick={() => setInfoModal('help')} className="hover:text-white">
               {bn('সহায়তা', 'Help')}
-            </button>
-            <button type="button" onClick={() => navigate('dashboard')} className="hover:text-white">
-              {bn('শিক্ষার্থী অ্যাকাউন্ট', 'Student Account')}
             </button>
             <button
               type="button"
