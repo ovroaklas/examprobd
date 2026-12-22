@@ -14,6 +14,7 @@ import {
   addAdminEmailDoc,
   auth,
   AUTHORIZED_ADMIN_EMAIL,
+  AUTHORIZED_ADMIN_EMAILS,
   checkUserIsFirestoreAdmin,
   commitBatchOps,
   createJobCircularDoc,
@@ -36,6 +37,7 @@ import {
   hydrateFirestoreNotification,
   hydrateFirestoreQuestion,
   isAttemptFromLiveExam,
+  isBuiltInAdminEmail,
   isFirebaseAdminUser,
   isValidAdminEmailFormat,
   MAX_CO_ADMINS,
@@ -43,13 +45,18 @@ import {
   normalizeAdminEmail,
   OperationType,
   publishNewSyncedCircularsBatch,
+  registerWithEmailPassword,
+  reloadFirebaseUser,
   removeAdminEmailDoc,
+  resendEmailVerificationLink,
   sanitizeDocId,
   saveAttemptAndLeaderboardToFirestore,
   saveSiteSettingsToFirestore,
   seedDefaultsToFirestore,
+  sendPasswordResetForEmail,
   setJobCircularActiveDoc,
   setNotificationActiveDoc,
+  signInWithEmailPassword,
   signInWithGooglePopup,
   signOutFirebase,
   syncUserProfileDoc,
@@ -202,6 +209,19 @@ interface AppContextValue {
   authErrorHint: string;
   clearAuthErrorHint: () => void;
   signInWithGoogle: (selectAccount?: boolean, loginIntent?: 'user' | 'admin') => Promise<User | null>;
+  signInWithEmail: (
+    email: string,
+    password: string,
+    loginIntent?: 'user' | 'admin'
+  ) => Promise<{ user: User | null; needsVerification?: boolean }>;
+  registerWithEmail: (
+    email: string,
+    password: string,
+    loginIntent?: 'user' | 'admin'
+  ) => Promise<{ user: User | null; needsVerification?: boolean }>;
+  resendVerificationEmail: () => Promise<boolean>;
+  refreshEmailVerification: (loginIntent?: 'user' | 'admin') => Promise<boolean>;
+  sendPasswordReset: (email: string) => Promise<boolean>;
   signOutUser: () => Promise<void>;
   siteSettings: SiteSettings;
   segments: ExamSegment[];
@@ -1362,8 +1382,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           await signOutFirebase();
           setIsCloudAdmin(false);
           const deniedMsg = bn(
-            `${signedUser.email || 'এই অ্যাকাউন্ট'} অনুমোদিত অ্যাডমিন নয়। অ্যাডমিন অ্যাক্সেস সর্বোচ্চ ২ জনের জন্য সীমাবদ্ধ; সাধারণ ব্যবহারের জন্য শিক্ষার্থী লগইন ব্যবহার করুন।`,
-            `${signedUser.email || 'This account'} is not an authorized Admin. Admin access is strictly limited to 2 accounts; please use Student Login for regular access.`
+            `${signedUser.email || 'এই অ্যাকাউন্ট'} অনুমোদিত অ্যাডমিন নয়। অ্যাডমিন অ্যাক্সেস শুধুমাত্র অনুমোদিত অ্যাডমিন অ্যাকাউন্টের জন্য; সাধারণ ব্যবহারের জন্য শিক্ষার্থী লগইন ব্যবহার করুন।`,
+            `${signedUser.email || 'This account'} is not an authorized Admin. Please use Student Login for regular access.`
           );
           setAuthErrorHint(deniedMsg);
           showToast(deniedMsg, 'error');
@@ -1392,6 +1412,212 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         showToast(bn(`Google সাইন-ইন ব্যর্থ: ${msg}`, `Google Sign-In failed: ${msg}`), 'error');
       }
       return null;
+    }
+  };
+
+  const formatEmailAuthError = (err: unknown): string => {
+    const code = (err as { code?: string })?.code || '';
+    const msg = err instanceof Error ? err.message : String(err);
+    if (code === 'auth/operation-not-allowed') {
+      return bn(
+        'Email/Password লগইন চালু করতে Firebase Console > Authentication > Sign-in method > Email/Password অন করুন। (অথবা এই ইমেইল Google অ্যাকাউন্টে যুক্ত থাকলে উপরের Google বাটন ব্যবহার করুন।)',
+        'Enable Email/Password in Firebase Console > Authentication > Sign-in method > Email/Password (or use the Google button above if linked).'
+      );
+    }
+    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+      return bn(
+        'ইমেইল বা পাসওয়ার্ড সঠিক নয়। নতুন অ্যাকাউন্ট তৈরি করতে "নতুন অ্যাকাউন্ট" ট্যাব ব্যবহার করুন।',
+        'Invalid email or password. Switch to "Create Account" if you have not registered yet.'
+      );
+    }
+    if (code === 'auth/email-already-in-use') {
+      return bn(
+        'এই ইমেইল দিয়ে ইতিমধ্যে অ্যাকাউন্ট রয়েছে। "সাইন-ইন" ট্যাব থেকে লগইন করুন।',
+        'An account already exists with this email. Switch to Sign In.'
+      );
+    }
+    if (code === 'auth/weak-password') {
+      return bn(
+        'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।',
+        'Password must be at least 6 characters.'
+      );
+    }
+    if (code === 'auth/invalid-email') {
+      return bn('সঠিক ইমেইল ঠিকানা লিখুন।', 'Please enter a valid email address.');
+    }
+    if (code === 'auth/too-many-requests') {
+      return bn(
+        'অনেকবার চেষ্টা করা হয়েছে। কিছুক্ষণ পর আবার চেষ্টা করুন।',
+        'Too many attempts. Please wait a moment and try again.'
+      );
+    }
+    return bn(`লগইন ব্যর্থ হয়েছে: ${msg}`, `Sign-in failed: ${msg}`);
+  };
+
+  const signInWithEmail = async (
+    email: string,
+    password: string,
+    loginIntent: 'user' | 'admin' = 'user'
+  ): Promise<{ user: User | null; needsVerification?: boolean }> => {
+    try {
+      const signedUser = await signInWithEmailPassword(email, password);
+      if (!signedUser.emailVerified) {
+        if (loginIntent === 'admin' && !isBuiltInAdminEmail(signedUser.email)) {
+          await signOutFirebase();
+          setIsCloudAdmin(false);
+          const deniedMsg = bn(
+            `${signedUser.email || 'এই অ্যাকাউন্ট'} অনুমোদিত অ্যাডমিন নয়।`,
+            `${signedUser.email || 'This account'} is not an authorized Admin.`
+          );
+          setAuthErrorHint(deniedMsg);
+          showToast(deniedMsg, 'error');
+          return { user: null };
+        }
+        const hint = bn(
+          'অ্যাডমিন/ক্লাউড অ্যাক্সেসের আগে আপনার ইমেইল ভেরিফাই করুন। নিচের বাটন থেকে ভেরিফিকেশন লিংক পাঠিয়ে ইনবক্স থেকে কনফার্ম করুন।',
+          'Please verify your email address before accessing Admin/cloud features.'
+        );
+        setAuthErrorHint(hint);
+        return { user: signedUser, needsVerification: true };
+      }
+
+      if (loginIntent === 'admin') {
+        const isAllowedAdmin = await checkUserIsFirestoreAdmin(signedUser);
+        if (!isAllowedAdmin) {
+          await signOutFirebase();
+          setIsCloudAdmin(false);
+          const deniedMsg = bn(
+            `${signedUser.email || 'এই অ্যাকাউন্ট'} অনুমোদিত অ্যাডমিন নয়।`,
+            `${signedUser.email || 'This account'} is not an authorized Admin.`
+          );
+          setAuthErrorHint(deniedMsg);
+          showToast(deniedMsg, 'error');
+          return { user: null };
+        }
+        setIsCloudAdmin(true);
+        setAuthErrorHint('');
+        showToast(bn('অ্যাডমিন লগইন সফল হয়েছে!', 'Signed in as Admin!'), 'success');
+        return { user: signedUser };
+      }
+
+      setAuthErrorHint('');
+      showToast(bn('ইমেইল দিয়ে লগইন সফল হয়েছে!', 'Signed in successfully!'), 'success');
+      return { user: signedUser };
+    } catch (err: unknown) {
+      const hint = formatEmailAuthError(err);
+      setAuthErrorHint(hint);
+      showToast(hint, 'error');
+      return { user: null };
+    }
+  };
+
+  const registerWithEmail = async (
+    email: string,
+    password: string,
+    loginIntent: 'user' | 'admin' = 'user'
+  ): Promise<{ user: User | null; needsVerification?: boolean }> => {
+    try {
+      const cleanEmail = normalizeAdminEmail(email);
+      if (loginIntent === 'admin' && !isBuiltInAdminEmail(cleanEmail)) {
+        const deniedMsg = bn(
+          'অ্যাডমিন রেজিস্ট্রেশন শুধুমাত্র অনুমোদিত অ্যাডমিন ইমেইলের জন্য। শিক্ষার্থী হিসেবে একাউন্ট খুলতে শিক্ষার্থী লগইনে যান।',
+          'Admin sign-up is restricted to pre-authorized admin emails. Switch to Student Login to register.'
+        );
+        setAuthErrorHint(deniedMsg);
+        showToast(deniedMsg, 'error');
+        return { user: null };
+      }
+      const createdUser = await registerWithEmailPassword(cleanEmail, password);
+      const hint = bn(
+        `${cleanEmail} ঠিকানায় ভেরিফিকেশন ইমেইল পাঠানো হয়েছে। ইনবক্স (বা Spam ফোল্ডার) থেকে লিংকে ক্লিক করে নিচের "ভেরিফাই সম্পন্ন" বাটনে চাপ দিন।`,
+        `Verification email sent to ${cleanEmail}. Click the link in your inbox, then tap "I've Verified".`
+      );
+      setAuthErrorHint(hint);
+      showToast(bn('ভেরিফিকেশন ইমেইল পাঠানো হয়েছে!', 'Verification email sent!'), 'success');
+      return { user: createdUser, needsVerification: !createdUser.emailVerified };
+    } catch (err: unknown) {
+      const hint = formatEmailAuthError(err);
+      setAuthErrorHint(hint);
+      showToast(hint, 'error');
+      return { user: null };
+    }
+  };
+
+  const resendVerificationEmail = async (): Promise<boolean> => {
+    if (!auth.currentUser) return false;
+    try {
+      await resendEmailVerificationLink(auth.currentUser);
+      showToast(
+        bn('ভেরিফিকেশন ইমেইল আবার পাঠানো হয়েছে! ইনবক্স চেক করুন।', 'Verification email resent! Check your inbox.'),
+        'success'
+      );
+      return true;
+    } catch (err: unknown) {
+      const hint = formatEmailAuthError(err);
+      setAuthErrorHint(hint);
+      showToast(hint, 'error');
+      return false;
+    }
+  };
+
+  const refreshEmailVerification = async (loginIntent: 'user' | 'admin' = 'user'): Promise<boolean> => {
+    if (!auth.currentUser) return false;
+    try {
+      const refreshed = await reloadFirebaseUser(auth.currentUser);
+      setUser(refreshed);
+      if (!refreshed.emailVerified) {
+        const hint = bn(
+          'ইমেইল এখনো ভেরিফাই হয়নি। ইনবক্সের লিংকে ক্লিক করে আবার চেষ্টা করুন।',
+          'Email is not verified yet. Please click the verification link in your inbox first.'
+        );
+        setAuthErrorHint(hint);
+        showToast(hint, 'info');
+        return false;
+      }
+      if (loginIntent === 'admin') {
+        const isAllowedAdmin = await checkUserIsFirestoreAdmin(refreshed);
+        if (!isAllowedAdmin) {
+          await signOutFirebase();
+          setIsCloudAdmin(false);
+          const deniedMsg = bn(
+            `${refreshed.email || 'এই অ্যাকাউন্ট'} অনুমোদিত অ্যাডমিন নয়।`,
+            `${refreshed.email || 'This account'} is not an authorized Admin.`
+          );
+          setAuthErrorHint(deniedMsg);
+          showToast(deniedMsg, 'error');
+          return false;
+        }
+        setIsCloudAdmin(true);
+        showToast(bn('ইমেইল ভেরিফাইড! অ্যাডমিন প্যানেলে স্বাগতম।', 'Email verified! Welcome to Admin Panel.'), 'success');
+      } else {
+        showToast(bn('ইমেইল ভেরিফাই সম্পন্ন হয়েছে!', 'Email verified successfully!'), 'success');
+      }
+      setAuthErrorHint('');
+      return true;
+    } catch (err: unknown) {
+      const hint = formatEmailAuthError(err);
+      showToast(hint, 'error');
+      return false;
+    }
+  };
+
+  const sendPasswordReset = async (email: string): Promise<boolean> => {
+    if (!isValidAdminEmailFormat(normalizeAdminEmail(email))) {
+      showToast(bn('সঠিক ইমেইল ঠিকানা লিখুন।', 'Please enter a valid email address.'), 'error');
+      return false;
+    }
+    try {
+      await sendPasswordResetForEmail(email);
+      showToast(
+        bn('পাসওয়ার্ড রিসেট লিংক ইমেইলে পাঠানো হয়েছে!', 'Password reset link sent to your email!'),
+        'success'
+      );
+      return true;
+    } catch (err: unknown) {
+      const hint = formatEmailAuthError(err);
+      setAuthErrorHint(hint);
+      showToast(hint, 'error');
+      return false;
     }
   };
 
@@ -1852,8 +2078,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast(bn('সঠিক ইমেইল ঠিকানা লিখুন।', 'Please enter a valid email address.'), 'error');
       return false;
     }
-    if (email === AUTHORIZED_ADMIN_EMAIL) {
-      showToast(bn('এই ইমেইলটি আগে থেকেই প্রধান অ্যাডমিন।', 'This email is already the primary admin.'), 'info');
+    if (isBuiltInAdminEmail(email)) {
+      showToast(bn('এই ইমেইলটি আগে থেকেই স্থায়ী অ্যাডমিন।', 'This email is already a built-in admin.'), 'info');
       return false;
     }
     if (adminEmails.some((a) => normalizeAdminEmail(a.email) === email)) {
@@ -1861,13 +2087,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return false;
     }
     const currentCoAdmins = adminEmails.filter(
-      (a) => normalizeAdminEmail(a.email) !== AUTHORIZED_ADMIN_EMAIL
+      (a) => !isBuiltInAdminEmail(a.email)
     );
     if (currentCoAdmins.length >= MAX_CO_ADMINS) {
       showToast(
         bn(
-          `সর্বোচ্চ ${MAX_TOTAL_ADMINS} জন অ্যাডমিন অনুমোদিত (১ জন প্রধান ও ১ জন সহকারী)। নতুন কাউকে যুক্ত করতে হলে আগের সহকারী অ্যাডমিনকে আগে সরান।`,
-          `Maximum ${MAX_TOTAL_ADMINS} admins allowed (1 Primary + 1 Co-Admin). Remove the existing co-admin first.`
+          `সর্বোচ্চ ${MAX_TOTAL_ADMINS} জন অ্যাডমিন অনুমোদিত (${AUTHORIZED_ADMIN_EMAILS.length} জন স্থায়ী ও ${MAX_CO_ADMINS} জন সহকারী)। নতুন কাউকে যুক্ত করতে হলে আগের সহকারী অ্যাডমিনকে আগে সরান।`,
+          `Maximum ${MAX_TOTAL_ADMINS} admins allowed (${AUTHORIZED_ADMIN_EMAILS.length} built-in + ${MAX_CO_ADMINS} co-admin). Remove the existing co-admin first.`
         ),
         'error'
       );
@@ -1886,8 +2112,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const removeAdminByEmail = async (emailRaw: string): Promise<boolean> => {
     if (!user || !isAdmin) return false;
     const email = normalizeAdminEmail(emailRaw);
-    if (email === AUTHORIZED_ADMIN_EMAIL) {
-      showToast(bn('প্রধান অ্যাডমিনকে সরানো যাবে না।', 'Primary admin cannot be removed.'), 'error');
+    if (isBuiltInAdminEmail(email)) {
+      showToast(bn('স্থায়ী অ্যাডমিনকে সরানো যাবে না।', 'Built-in admins cannot be removed.'), 'error');
       return false;
     }
     try {
@@ -2479,6 +2705,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     authErrorHint,
     clearAuthErrorHint: () => setAuthErrorHint(''),
     signInWithGoogle,
+    signInWithEmail,
+    registerWithEmail,
+    resendVerificationEmail,
+    refreshEmailVerification,
+    sendPasswordReset,
     signOutUser,
     siteSettings,
     segments,

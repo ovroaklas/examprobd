@@ -1,9 +1,17 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
+  createUserWithEmailAndPassword,
+  EmailAuthProvider,
   getAuth,
   GoogleAuthProvider,
+  linkWithCredential,
+  reload,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updatePassword,
   type User,
 } from 'firebase/auth';
 import {
@@ -48,8 +56,17 @@ import {
 } from '../utils/platformSanitizer';
 
 export const AUTHORIZED_ADMIN_EMAIL = 'aklashossain1@gmail.com';
-export const MAX_TOTAL_ADMINS = 2;
+export const AUTHORIZED_ADMIN_EMAILS = [
+  'aklashossain1@gmail.com',
+  'jobexampro@muse.ai',
+] as const;
 export const MAX_CO_ADMINS = 1;
+export const MAX_TOTAL_ADMINS = AUTHORIZED_ADMIN_EMAILS.length + MAX_CO_ADMINS;
+
+export function isBuiltInAdminEmail(emailRaw?: string | null): boolean {
+  const email = String(emailRaw || '').trim().toLowerCase();
+  return (AUTHORIZED_ADMIN_EMAILS as readonly string[]).includes(email);
+}
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 const FIRESTORE_DB_ID =
@@ -209,7 +226,7 @@ export function isFirebaseAdminUser(user: User | null): boolean {
     user &&
       user.emailVerified === true &&
       user.email &&
-      user.email.toLowerCase() === AUTHORIZED_ADMIN_EMAIL.toLowerCase()
+      isBuiltInAdminEmail(user.email)
   );
 }
 
@@ -241,6 +258,84 @@ export async function signInWithGooglePopup(selectAccount = false): Promise<User
   }
   const cred = await signInWithPopup(auth, provider);
   return cred.user;
+}
+
+export async function signInWithEmailPassword(email: string, password: string): Promise<User> {
+  const cred = await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
+  return cred.user;
+}
+
+export async function registerWithEmailPassword(email: string, password: string): Promise<User> {
+  const cred = await createUserWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
+  try {
+    await sendEmailVerification(cred.user);
+  } catch {
+    // caller can offer resend button
+  }
+  return cred.user;
+}
+
+export async function resendEmailVerificationLink(user: User): Promise<void> {
+  await sendEmailVerification(user);
+}
+
+export async function reloadFirebaseUser(user: User): Promise<User> {
+  await reload(user);
+  const refreshed = auth.currentUser || user;
+  await refreshed.getIdToken(true);
+  return refreshed;
+}
+
+export async function sendPasswordResetForEmail(email: string): Promise<void> {
+  await sendPasswordResetEmail(auth, email.trim().toLowerCase());
+}
+
+const SECONDARY_AUTH_APP_NAME = 'admin-account-provisioner';
+
+export async function provisionEmailPasswordAccountAsAdmin(
+  emailRaw: string,
+  password: string
+): Promise<{ email: string; uid: string; verificationSent: boolean }> {
+  const email = emailRaw.trim().toLowerCase();
+  const secondaryApp =
+    getApps().find((a) => a.name === SECONDARY_AUTH_APP_NAME) ||
+    initializeApp(firebaseConfig, SECONDARY_AUTH_APP_NAME);
+  const secondaryAuth = getAuth(secondaryApp);
+
+  let verificationSent = false;
+  try {
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password);
+    try {
+      await sendEmailVerification(cred.user);
+      verificationSent = true;
+    } catch {
+      verificationSent = false;
+    }
+    return {
+      email,
+      uid: cred.user.uid,
+      verificationSent,
+    };
+  } finally {
+    await signOut(secondaryAuth).catch(() => {});
+  }
+}
+
+export async function setOrUpdateCurrentUserPassword(
+  user: User,
+  newPassword: string
+): Promise<'linked' | 'updated'> {
+  const hasPasswordProvider = user.providerData.some((p) => p.providerId === 'password');
+  if (hasPasswordProvider) {
+    await updatePassword(user, newPassword);
+    return 'updated';
+  }
+  if (!user.email) {
+    throw new Error('এই অ্যাকাউন্টের সাথে কোনো ইমেইল যুক্ত নেই।');
+  }
+  const credential = EmailAuthProvider.credential(user.email, newPassword);
+  await linkWithCredential(user, credential);
+  return 'linked';
 }
 
 export async function signOutFirebase(): Promise<void> {
@@ -725,20 +820,20 @@ export async function addAdminEmailDoc(emailRaw: string, displayNameRaw: string,
   if (!isValidAdminEmailFormat(email)) {
     throw new Error('সঠিক ইমেইল ঠিকানা দিন।');
   }
-  if (email === AUTHORIZED_ADMIN_EMAIL) {
-    throw new Error('এই ইমেইলটি আগে থেকেই প্রধান অ্যাডমিন।');
+  if (isBuiltInAdminEmail(email)) {
+    throw new Error('এই ইমেইলটি আগে থেকেই স্থায়ী অ্যাডমিন হিসেবে যুক্ত রয়েছে।');
   }
 
   const existingSnap = await getDocs(collection(db, 'admin_emails'));
   const coAdminDocs = existingSnap.docs.filter(
-    (d) => normalizeAdminEmail(d.id) !== AUTHORIZED_ADMIN_EMAIL
+    (d) => !isBuiltInAdminEmail(d.id)
   );
   if (coAdminDocs.some((d) => normalizeAdminEmail(d.id) === email)) {
     throw new Error('এই ইমেইলটি ইতিমধ্যে অ্যাডমিন তালিকায় রয়েছে।');
   }
   if (coAdminDocs.length >= MAX_CO_ADMINS) {
     throw new Error(
-      `সর্বোচ্চ ${MAX_TOTAL_ADMINS} জন অ্যাডমিন অনুমোদিত (১ জন প্রধান ও ১ জন সহকারী)। নতুন অ্যাডমিন যুক্ত করতে হলে আগের সহকারী অ্যাডমিনকে আগে সরান।`
+      `সর্বোচ্চ ${MAX_TOTAL_ADMINS} জন অ্যাডমিন অনুমোদিত (${AUTHORIZED_ADMIN_EMAILS.length} জন স্থায়ী ও ${MAX_CO_ADMINS} জন সহকারী)। নতুন অ্যাডমিন যুক্ত করতে হলে আগের সহকারী অ্যাডমিনকে আগে সরান।`
     );
   }
 
@@ -777,8 +872,8 @@ export async function addAdminEmailDoc(emailRaw: string, displayNameRaw: string,
 
 export async function removeAdminEmailDoc(emailRaw: string) {
   const email = normalizeAdminEmail(emailRaw);
-  if (!email || email === AUTHORIZED_ADMIN_EMAIL) {
-    throw new Error('প্রধান অ্যাডমিনকে সরানো যাবে না।');
+  if (!email || isBuiltInAdminEmail(email)) {
+    throw new Error('স্থায়ী অ্যাডমিনকে সরানো যাবে না।');
   }
   const path = `admin_emails/${email}`;
   const slotRef = doc(db, 'admin_slots', 'secondary');

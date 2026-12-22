@@ -43,7 +43,11 @@ service cloud.firestore {
 
     function isAdmin() {
       return isVerifiedUser() && (
-        request.auth.token.email.lower() == 'aklashossain1@gmail.com' ||
+        (
+          'email' in request.auth.token &&
+          request.auth.token.email is string &&
+          request.auth.token.email.lower() in ['aklashossain1@gmail.com', 'jobexampro@muse.ai']
+        ) ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
         (
           'email' in request.auth.token &&
@@ -415,7 +419,7 @@ service cloud.firestore {
         && slotId == 'secondary'
         && isAdmin()
         && isValidAdminSlot(incoming())
-        && incoming().email != 'aklashossain1@gmail.com'
+        && !(incoming().email in ['aklashossain1@gmail.com', 'jobexampro@muse.ai'])
         && incoming().assignedByUid == request.auth.uid
         && incoming().createdAt == request.time
         && existsAfter(/databases/$(database)/documents/admin_emails/$(incoming().email));
@@ -434,7 +438,7 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if isValidEmailId(emailId)
         && isAdmin()
-        && emailId != 'aklashossain1@gmail.com'
+        && !(emailId in ['aklashossain1@gmail.com', 'jobexampro@muse.ai'])
         && isValidAdminEmailDoc(incoming())
         && incoming().email == emailId
         && incoming().addedByUid == request.auth.uid
@@ -444,7 +448,7 @@ service cloud.firestore {
       allow update: if false;
       allow delete: if isValidEmailId(emailId)
         && isAdmin()
-        && emailId != 'aklashossain1@gmail.com'
+        && !(emailId in ['aklashossain1@gmail.com', 'jobexampro@muse.ai'])
         && (
           !exists(/databases/$(database)/documents/admin_slots/secondary) ||
           !existsAfter(/databases/$(database)/documents/admin_slots/secondary)

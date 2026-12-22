@@ -23,7 +23,10 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const isProd = process.env.NODE_ENV === 'production';
-const AUTHORIZED_ADMIN_EMAIL = 'aklashossain1@gmail.com';
+const AUTHORIZED_ADMIN_EMAILS = new Set([
+  'aklashossain1@gmail.com',
+  'jobexampro@muse.ai',
+]);
 
 let cachedFirebaseConfig: { projectId: string; firestoreDatabaseId: string } | null = null;
 function getFirebaseAppletConfig(): { projectId: string; firestoreDatabaseId: string } {
@@ -154,7 +157,7 @@ async function verifyAdminBearerToken(authHeader: string | undefined): Promise<{
   if (!payload.email_verified || !emailLower) {
     throw new Error('Admin privileges required');
   }
-  if (emailLower !== AUTHORIZED_ADMIN_EMAIL) {
+  if (!AUTHORIZED_ADMIN_EMAILS.has(emailLower)) {
     const isCoAdmin = await isFirestoreCoAdminByToken(
       token,
       projectId,

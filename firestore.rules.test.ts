@@ -160,4 +160,11 @@ export const DIRTY_DOZEN_CASES = [
     },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    name: '17. Unverified Co-Owner Admin Email Spoof (jobexampro@muse.ai)',
+    auth: { uid: 'spoof-uid-2', email: 'jobexampro@muse.ai', email_verified: false },
+    operation: 'create',
+    path: 'questions/q-spoof-2',
+    expected: 'PERMISSION_DENIED',
+  },
 ];

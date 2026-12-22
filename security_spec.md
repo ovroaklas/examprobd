@@ -1,7 +1,7 @@
 # Security Specification — JOB EXAM PRO
 
 ## 1. Data Invariants
-1. **Admin Authority**: Only the bootstrapped verified admin (`aklashossain1@gmail.com` with `email_verified == true`) or a user with a document in `/admins/{uid}` (also verified) can create, update, or delete `/segments`, `/questions`, `/exams`, or `/settings`.
+1. **Admin Authority**: Only the bootstrapped verified admins (`aklashossain1@gmail.com`, `jobexampro@muse.ai` with `email_verified == true`), a user with a document in `/admins/{uid}` (also verified), or a user listed in `/admin_emails/{email}` (also verified) can create, update, or delete `/segments`, `/questions`, `/exams`, or `/settings`.
 2. **Public vs. Draft Content**: Unauthenticated visitors and students can only read `enabled == true` segments, `publicationStatus == 'published'` questions, and `status in ['live', 'practice', 'upcoming']` exams. Drafts and archived exams are restricted to admin.
 3. **PII & Profile Isolation**: `/users/{userId}` can only be read (`get`) by `userId == request.auth.uid` or admin. Listing `/users` is restricted strictly to admin. Users cannot self-assign `role` other than `'Student'` and cannot elevate privileges on update.
 4. **Private Activity History**: `/attempts/{attemptId}` requires `resource.data.uid == request.auth.uid` on both `get` and `list` (unless admin). `submittedAt` must equal `request.time`.

@@ -66,7 +66,11 @@ import { AdminJobCircularManager } from './AdminJobCircularManager';
 import { AdminNotificationManager } from './AdminNotificationManager';
 import { AdminTeamManager } from './AdminTeamManager';
 import { PdfDiagnosticPanel } from './PdfDiagnosticPanel';
-import { AUTHORIZED_ADMIN_EMAIL, MAX_TOTAL_ADMINS, normalizeAdminEmail } from '../lib/firebase';
+import {
+  AUTHORIZED_ADMIN_EMAILS,
+  isBuiltInAdminEmail,
+  MAX_TOTAL_ADMINS,
+} from '../lib/firebase';
 
 export const AdminPanelView: React.FC = () => {
   const {
@@ -1710,9 +1714,9 @@ a) 48  b) 58  c) 79  d) 100
           <span>
             {(() => {
               const coCount = adminEmails.filter(
-                (a) => normalizeAdminEmail(a.email) !== AUTHORIZED_ADMIN_EMAIL
+                (a) => !isBuiltInAdminEmail(a.email)
               ).length;
-              const total = 1 + coCount;
+              const total = AUTHORIZED_ADMIN_EMAILS.length + coCount;
               return bn(`অ্যাডমিন টিম (${total}/${MAX_TOTAL_ADMINS})`, `Admin Team (${total}/${MAX_TOTAL_ADMINS})`);
             })()}
           </span>
