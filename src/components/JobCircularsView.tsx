@@ -23,7 +23,13 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getCircularDaysRemainingDhaka } from '../utils/jobCircularExpiry';
-import type { JobCircular, JobCircularCategory, JobCircularKind } from '../types';
+import { InlinePdfViewer } from './InlinePdfViewer';
+import type {
+  JobCircular,
+  JobCircularCategory,
+  JobCircularKind,
+  JobCircularPosition,
+} from '../types';
 
 interface JobCircularRichDetail {
   sourceType: 'alljobs' | 'bdjobs' | 'stored';
@@ -48,10 +54,59 @@ interface JobCircularRichDetail {
   directApplyUrl?: string;
   noticePdfUrl?: string;
   noticeImageUrl?: string;
+  pdfIsScanned?: boolean;
+  pdfPageCount?: number;
+  applicationFee?: string;
+  positions?: JobCircularPosition[];
   orgWebsite?: string;
   companyAddress?: string;
   jobSource?: string;
   organizationDetails?: string;
+}
+
+function bnToEnDigitsLocal(str: string): string {
+  const map: Record<string, string> = {
+    '০': '0',
+    '১': '1',
+    '২': '2',
+    '৩': '3',
+    '৪': '4',
+    '৫': '5',
+    '৬': '6',
+    '৭': '7',
+    '৮': '8',
+    '৯': '9',
+  };
+  return str.replace(/[০-৯]/g, (ch) => map[ch] || ch);
+}
+
+function parseNumericVacancy(raw?: string): number | null {
+  if (!raw) return null;
+  const cleaned = bnToEnDigitsLocal(raw).replace(/,/g, '');
+  const m = cleaned.match(/\d+/);
+  if (!m) return null;
+  const n = Number(m[0]);
+  return Number.isFinite(n) && n > 0 && n < 1000000 ? n : null;
+}
+
+function isLikelyPdfUrl(raw?: string): boolean {
+  if (!raw) return false;
+  try {
+    return /\.pdf$/i.test(new URL(raw).pathname);
+  } catch {
+    return /\.pdf(\?|$)/i.test(raw);
+  }
+}
+
+function isTitleTranslationOnly(title: string, qual: string): boolean {
+  const q = (qual || '').trim();
+  if (!q) return true;
+  if (q.toLowerCase() === (title || '').trim().toLowerCase()) return true;
+  const hasEdu =
+    /(স্নাতক|স্নাতকোত্তর|এইচএসসি|এসএসসি|ডিপ্লোমা|অষ্টম|জেএসসি|পিএইচডি|bachelor|master|hsc|ssc|diploma|degree|honours|honors|graduate|post\s*graduate|class\s*8|b\.?sc|m\.?sc|bba|mba|pass|পাস|উত্তীর্ণ|অভিজ্ঞতা|সমমান|স্বীকৃত|বিশ্ববিদ্যালয়|বোর্ড)/i.test(
+      q
+    );
+  return !hasEdu && q.length <= 65 && /^[A-Za-z0-9\s(),/&.\-]+$/.test(q);
 }
 
 function safeHttpUrl(raw?: string | null): string {
@@ -104,6 +159,7 @@ export const JobCircularsView: React.FC = () => {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [copiedApplyLink, setCopiedApplyLink] = useState(false);
   const [noticeImgFailed, setNoticeImgFailed] = useState(false);
+  const [positionQuery, setPositionQuery] = useState('');
 
   const detailCacheRef = useRef<Map<string, JobCircularRichDetail>>(new Map());
   const activeRequestIdRef = useRef(0);
@@ -117,6 +173,7 @@ export const JobCircularsView: React.FC = () => {
     setDetailError(null);
     setCopiedApplyLink(false);
     setNoticeImgFailed(false);
+    setPositionQuery('');
   }, []);
 
   const openCircularDetail = useCallback(
@@ -126,6 +183,7 @@ export const JobCircularsView: React.FC = () => {
       setSelectedCircular(item);
       setCopiedApplyLink(false);
       setNoticeImgFailed(false);
+      setPositionQuery('');
       setDetailError(null);
 
       try {
@@ -150,8 +208,17 @@ export const JobCircularsView: React.FC = () => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             id: item.id,
+            title: item.title || '',
+            organization: item.organization || '',
+            deadline: item.deadline || '',
+            vacancies: item.vacancies || '',
+            qualification: item.qualification || '',
+            applicationFee: item.applicationFee || '',
+            salaryGrade: item.salaryGrade || '',
+            circularKind: item.circularKind || 'govt',
             applyUrl: item.applyUrl || '',
             sourceUrl: item.sourceUrl || '',
+            noticePdfUrl: item.noticePdfUrl || '',
             syncSourceId: item.syncSourceId || '',
           }),
         });
@@ -390,18 +457,66 @@ export const JobCircularsView: React.FC = () => {
       safeHttpUrl(detailData?.directApplyUrl) ||
       safeHttpUrl(selectedCircular.applyUrl) ||
       safeHttpUrl(selectedCircular.sourceUrl);
-    const pageNoticePdfUrl = safeHttpUrl(detailData?.noticePdfUrl);
+    const pageNoticePdfUrl =
+      safeHttpUrl(detailData?.noticePdfUrl) ||
+      safeHttpUrl(selectedCircular.noticePdfUrl) ||
+      (isLikelyPdfUrl(selectedCircular.sourceUrl) ? safeHttpUrl(selectedCircular.sourceUrl) : '') ||
+      (isLikelyPdfUrl(selectedCircular.applyUrl) ? safeHttpUrl(selectedCircular.applyUrl) : '');
     const pageNoticeImageUrl = safeHttpUrl(detailData?.noticeImageUrl);
     const pageSourceUrl = safeHttpUrl(selectedCircular.sourceUrl);
     const pageOrgWebsite = safeHttpUrl(detailData?.orgWebsite);
     const pageVacancies = detailData?.vacancies || selectedCircular.vacancies || '';
     const pagePublishedDate = detailData?.publishedDate || selectedCircular.startDate || '';
     const pageSalary = detailData?.salaryRange || selectedCircular.salaryGrade || '';
-    const pageEducation = detailData?.educationRequirements || selectedCircular.qualification || '';
+    const pageFee = selectedCircular.applicationFee || detailData?.applicationFee || '';
+    const rawQual = detailData?.educationRequirements || selectedCircular.qualification || '';
+    const pageEducation = isTitleTranslationOnly(selectedCircular.title, rawQual) ? '' : rawQual;
     const pageDescription = detailData?.jobDescription || selectedCircular.summary || '';
     const pageDeadlineDiff = getDeadlineDaysLeft(selectedCircular.deadline);
     const pageIsClosed = pageDeadlineDiff !== null && pageDeadlineDiff < 0;
     const pageIsUrgent = pageDeadlineDiff !== null && pageDeadlineDiff >= 0 && pageDeadlineDiff <= 5;
+
+    const storedPositions = Array.isArray(selectedCircular.positions) ? selectedCircular.positions : [];
+    const fetchedPositions = Array.isArray(detailData?.positions) ? detailData.positions : [];
+    const basePositions: JobCircularPosition[] =
+      storedPositions.length > 0
+        ? storedPositions
+        : fetchedPositions.length > 0
+          ? fetchedPositions
+          : [
+              {
+                postName: selectedCircular.title,
+                vacancies: pageVacancies,
+                qualification: pageEducation,
+                applicationFee: pageFee,
+                salaryGrade: pageSalary || undefined,
+                applyUrl: pageApplyUrl || undefined,
+              },
+            ];
+
+    const totalNumericVacancies = basePositions.reduce((sum, pos) => {
+      const n = parseNumericVacancy(pos.vacancies);
+      return n ? sum + n : sum;
+    }, 0);
+
+    const posFilterQ = positionQuery.trim().toLowerCase();
+    const visiblePositions = posFilterQ
+      ? basePositions.filter((pos) =>
+          [pos.postName, pos.vacancies, pos.qualification, pos.applicationFee, pos.salaryGrade || '']
+            .join(' ')
+            .toLowerCase()
+            .includes(posFilterQ)
+        )
+      : basePositions;
+
+    const jumpToSection = (sectionId: string) => {
+      const el = document.getElementById(sectionId);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+
+    const fallbackMissingLabel = pageNoticePdfUrl
+      ? bn('মূল PDF দেখুন', 'See PDF')
+      : bn('উল্লেখ নেই', 'Not specified');
 
     return (
       <div className="space-y-5 my-4">
@@ -461,6 +576,37 @@ export const JobCircularsView: React.FC = () => {
               <Building2 className="w-4 h-4 shrink-0" />
               <span>{selectedCircular.organization}</span>
             </div>
+
+            {/* Quick In-Page Jump Links */}
+            <div className="flex flex-wrap items-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => jumpToSection('circular-positions-chart')}
+                className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#062317]/90 hover:bg-[#0b3624] border border-emerald-500/40 text-xs font-bold text-emerald-200 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>
+                  {bn(
+                    `পদসমূহের চার্ট (${basePositions.length})`,
+                    `Posts Chart (${basePositions.length})`
+                  )}
+                </span>
+              </button>
+              {pageNoticePdfUrl && (
+                <button
+                  type="button"
+                  onClick={() => jumpToSection('original-pdf-section')}
+                  className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-indigo-600/80 hover:bg-indigo-500 border border-indigo-400/50 text-xs font-bold text-white inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>
+                    {detailData?.pdfPageCount
+                      ? bn(`আসল PDF (${detailData.pdfPageCount} পৃষ্ঠা)`, `Original PDF (${detailData.pdfPageCount}p)`)
+                      : bn('আসল PDF দেখুন', 'View Original PDF')}
+                  </span>
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Circular Page Body */}
@@ -519,10 +665,10 @@ export const JobCircularsView: React.FC = () => {
                 </div>
               )}
 
-              {selectedCircular.applicationFee && (
+              {pageFee && (
                 <div className="bg-[#062317]/80 border border-[#174a35] rounded-2xl p-3.5">
                   <div className="text-[11px] text-slate-400">{bn('আবেদন ফি', 'Application Fee')}</div>
-                  <div className="font-bold text-white mt-1">{selectedCircular.applicationFee}</div>
+                  <div className="font-bold text-white mt-1">{pageFee}</div>
                 </div>
               )}
 
@@ -557,6 +703,230 @@ export const JobCircularsView: React.FC = () => {
                 </div>
               )}
             </div>
+
+            {/* Multi-Position Chart / Table */}
+            <section id="circular-positions-chart" className="pt-4 border-t border-[#174a35] space-y-3">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div className="space-y-0.5">
+                  <h2 className="text-sm sm:text-base font-extrabold text-amber-300 flex items-center gap-2">
+                    <Users className="w-4 h-4 shrink-0" />
+                    <span>
+                      {bn(
+                        'পদসমূহের তালিকা ও আবেদন চার্ট',
+                        'Positions, Eligibility & Application Fee Chart'
+                      )}
+                    </span>
+                  </h2>
+                  <p className="text-xs text-slate-300 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span>
+                      {bn(`মোট ${basePositions.length} টি পদ`, `${basePositions.length} Position${basePositions.length > 1 ? 's' : ''}`)}
+                    </span>
+                    {totalNumericVacancies > 0 && (
+                      <>
+                        <span className="text-slate-500" aria-hidden="true">·</span>
+                        <span className="text-emerald-300 font-bold">
+                          {bn(`সর্বমোট ${totalNumericVacancies} টি শূন্যপদ`, `${totalNumericVacancies} Total Vacancies`)}
+                        </span>
+                      </>
+                    )}
+                    {pageNoticePdfUrl && (
+                      <>
+                        <span className="text-slate-500" aria-hidden="true">·</span>
+                        <button
+                          type="button"
+                          onClick={() => jumpToSection('original-pdf-section')}
+                          className="text-indigo-300 hover:text-indigo-200 underline underline-offset-2 font-semibold"
+                        >
+                          {bn('বিস্তারিত শর্তের জন্য আসল PDF দেখুন', 'See original PDF for full terms')}
+                        </button>
+                      </>
+                    )}
+                  </p>
+                </div>
+
+                {basePositions.length >= 6 && (
+                  <div className="relative w-full sm:w-64">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={positionQuery}
+                      onChange={(e) => setPositionQuery(e.target.value)}
+                      placeholder={bn('পদের নাম দিয়ে খুঁজুন...', 'Filter post name...')}
+                      className="w-full min-h-[40px] pl-8 pr-3 py-1.5 rounded-xl bg-[#062317] border border-[#1e5c42] text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-400"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {visiblePositions.length === 0 ? (
+                <div className="px-4 py-5 rounded-xl bg-[#062317] border border-[#174a35] text-xs text-slate-300 text-center">
+                  {bn('এই নামে কোনো পদ পাওয়া যায়নি।', 'No matching positions found.')}
+                </div>
+              ) : (
+                <>
+                  {/* Desktop & Tablet Semantic Table */}
+                  <div className="hidden sm:block overflow-x-auto rounded-2xl border border-[#1e5c42] bg-[#062317]">
+                    <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                      <thead>
+                        <tr className="bg-[#0d3e2a] text-emerald-200 border-b border-[#1e5c42]">
+                          <th className="py-3 px-3 font-extrabold w-12 text-center whitespace-nowrap">
+                            {bn('ক্র.', 'SL')}
+                          </th>
+                          <th className="py-3 px-3.5 font-extrabold min-w-[180px]">
+                            {bn('পদের নাম', 'Post Name')}
+                          </th>
+                          <th className="py-3 px-3 font-extrabold whitespace-nowrap">
+                            {bn('পদসংখ্যা', 'Vacancies')}
+                          </th>
+                          <th className="py-3 px-3.5 font-extrabold min-w-[190px]">
+                            {bn('আবেদন যোগ্যতা', 'Eligibility / Qualification')}
+                          </th>
+                          <th className="py-3 px-3.5 font-extrabold min-w-[130px]">
+                            {bn('আবেদন ফি', 'Application Fee')}
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#174a35]">
+                        {visiblePositions.map((pos, idx) => {
+                          const rowFee = pos.applicationFee || pageFee;
+                          const isCurrent =
+                            pos.postName.trim().toLowerCase() === selectedCircular.title.trim().toLowerCase();
+                          const cleanQual = isTitleTranslationOnly(pos.postName, pos.qualification)
+                            ? ''
+                            : pos.qualification;
+                          return (
+                            <tr
+                              key={`${pos.postName}-${idx}`}
+                              className={
+                                isCurrent
+                                  ? 'bg-[#0e422c]/70 text-white'
+                                  : 'hover:bg-[#0b3624]/60 text-slate-100 transition-colors'
+                              }
+                            >
+                              <td className="py-3 px-3 text-center text-slate-300 font-semibold tabular-nums">
+                                {idx + 1}
+                              </td>
+                              <td className="py-3 px-3.5 font-bold leading-snug">
+                                <div>{pos.postName}</div>
+                                {pos.salaryGrade && (
+                                  <div className="text-[11px] font-medium text-emerald-300 mt-0.5">
+                                    {pos.salaryGrade}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-3 px-3 font-bold text-amber-300 tabular-nums whitespace-nowrap">
+                                {pos.vacancies || fallbackMissingLabel}
+                              </td>
+                              <td className="py-3 px-3.5 text-slate-200 leading-relaxed">
+                                {cleanQual ? (
+                                  <span className="whitespace-pre-wrap">{cleanQual}</span>
+                                ) : pageNoticePdfUrl ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => jumpToSection('original-pdf-section')}
+                                    className="text-indigo-300 hover:text-indigo-200 underline underline-offset-2 text-xs font-semibold"
+                                  >
+                                    {fallbackMissingLabel}
+                                  </button>
+                                ) : (
+                                  <span className="text-slate-400 text-xs">{fallbackMissingLabel}</span>
+                                )}
+                              </td>
+                              <td className="py-3 px-3.5 text-slate-200 tabular-nums">
+                                {rowFee ? (
+                                  <span className="font-semibold text-white">{rowFee}</span>
+                                ) : pageNoticePdfUrl ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => jumpToSection('original-pdf-section')}
+                                    className="text-indigo-300 hover:text-indigo-200 underline underline-offset-2 text-xs font-semibold"
+                                  >
+                                    {fallbackMissingLabel}
+                                  </button>
+                                ) : (
+                                  <span className="text-slate-400 text-xs">{fallbackMissingLabel}</span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Mobile Stacked List View (readable touch rows, zero cramming) */}
+                  <div className="sm:hidden rounded-2xl border border-[#1e5c42] bg-[#062317] divide-y divide-[#174a35] overflow-hidden">
+                    {visiblePositions.map((pos, idx) => {
+                      const rowFee = pos.applicationFee || pageFee;
+                      const isCurrent =
+                        pos.postName.trim().toLowerCase() === selectedCircular.title.trim().toLowerCase();
+                      const cleanQual = isTitleTranslationOnly(pos.postName, pos.qualification)
+                        ? ''
+                        : pos.qualification;
+                      return (
+                        <div
+                          key={`${pos.postName}-m-${idx}`}
+                          className={`p-3.5 space-y-2 ${isCurrent ? 'bg-[#0e422c]/65' : ''}`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-xs font-extrabold text-white leading-snug">
+                                <span className="text-emerald-300 tabular-nums mr-1.5">{idx + 1}.</span>
+                                {pos.postName}
+                              </div>
+                              {pos.salaryGrade && (
+                                <div className="text-[11px] text-emerald-300 mt-0.5">{pos.salaryGrade}</div>
+                              )}
+                            </div>
+                            <span className="text-xs font-extrabold text-amber-300 tabular-nums whitespace-nowrap shrink-0">
+                              {pos.vacancies || '—'}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-1 gap-1.5 text-xs pt-0.5">
+                            <div className="flex flex-wrap gap-x-1.5">
+                              <span className="text-slate-400 font-semibold shrink-0">
+                                {bn('যোগ্যতা:', 'Eligibility:')}
+                              </span>
+                              {cleanQual ? (
+                                <span className="text-slate-100">{cleanQual}</span>
+                              ) : pageNoticePdfUrl ? (
+                                <button
+                                  type="button"
+                                  onClick={() => jumpToSection('original-pdf-section')}
+                                  className="text-indigo-300 underline underline-offset-2 font-semibold"
+                                >
+                                  {fallbackMissingLabel}
+                                </button>
+                              ) : (
+                                <span className="text-slate-400">{fallbackMissingLabel}</span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap gap-x-1.5">
+                              <span className="text-slate-400 font-semibold shrink-0">
+                                {bn('আবেদন ফি:', 'Fee:')}
+                              </span>
+                              {rowFee ? (
+                                <span className="text-slate-100 font-semibold tabular-nums">{rowFee}</span>
+                              ) : pageNoticePdfUrl ? (
+                                <button
+                                  type="button"
+                                  onClick={() => jumpToSection('original-pdf-section')}
+                                  className="text-indigo-300 underline underline-offset-2 font-semibold"
+                                >
+                                  {fallbackMissingLabel}
+                                </button>
+                              ) : (
+                                <span className="text-slate-400">{fallbackMissingLabel}</span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </section>
 
             {/* Education & Skills */}
             {(pageEducation || detailData?.skillsRequired) && (
@@ -662,35 +1032,25 @@ export const JobCircularsView: React.FC = () => {
               </section>
             )}
 
-            {/* Official Notice PDF or Scanned Circular Image */}
+            {/* Official Notice PDF (Live Inline Viewer) or Scanned Circular Image */}
             {(pageNoticePdfUrl || pageNoticeImageUrl) && (
-              <section className="pt-4 border-t border-[#174a35] space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2.5">
-                  <h2 className="text-sm sm:text-base font-extrabold text-indigo-200 flex items-center gap-2">
-                    {pageNoticePdfUrl ? <FileText className="w-4 h-4" /> : <FileImage className="w-4 h-4" />}
-                    <span>
-                      {pageNoticePdfUrl
-                        ? bn('মূল নিয়োগ বিজ্ঞপ্তি (PDF)', 'Official Circular PDF')
-                        : bn('মূল নিয়োগ বিজ্ঞপ্তির ছবি', 'Official Scanned Notice')}
-                    </span>
-                  </h2>
-
-                  {pageNoticePdfUrl && (
-                    <a
-                      href={pageNoticePdfUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="min-h-[44px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 whitespace-nowrap transition-colors"
-                    >
-                      <FileText className="w-4 h-4" />
-                      <span>{bn('বিজ্ঞপ্তি PDF দেখুন / ডাউনলোড', 'View / Download Official PDF')}</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  )}
-                </div>
+              <section id="original-pdf-section" className="pt-4 border-t border-[#174a35] space-y-4">
+                {pageNoticePdfUrl && (
+                  <InlinePdfViewer
+                    pdfUrl={pageNoticePdfUrl}
+                    title={selectedCircular.organization}
+                    knownPageCount={detailData?.pdfPageCount}
+                    isScanned={detailData?.pdfIsScanned}
+                    bn={bn}
+                  />
+                )}
 
                 {pageNoticeImageUrl && (
                   <div className="space-y-2.5">
+                    <h2 className="text-sm sm:text-base font-extrabold text-indigo-200 flex items-center gap-2">
+                      <FileImage className="w-4 h-4" />
+                      <span>{bn('মূল নিয়োগ বিজ্ঞপ্তির ছবি', 'Official Scanned Notice')}</span>
+                    </h2>
                     {!noticeImgFailed ? (
                       <div className="rounded-2xl overflow-hidden bg-white border border-slate-300/30 p-2">
                         <img
@@ -1093,6 +1453,20 @@ export const JobCircularsView: React.FC = () => {
                         <>
                           <span className="text-slate-500" aria-hidden="true">·</span>
                           <span className="text-slate-400">{item.sourceName}</span>
+                        </>
+                      )}
+                      {Array.isArray(item.positions) && item.positions.length > 1 && (
+                        <>
+                          <span className="text-slate-500" aria-hidden="true">·</span>
+                          <span className="text-amber-300 font-bold tabular-nums">
+                            {bn(`${item.positions.length} টি পদ`, `${item.positions.length} Posts`)}
+                          </span>
+                        </>
+                      )}
+                      {(item.noticePdfUrl || isLikelyPdfUrl(item.sourceUrl)) && (
+                        <>
+                          <span className="text-slate-500" aria-hidden="true">·</span>
+                          <span className="text-indigo-300 font-bold">PDF</span>
                         </>
                       )}
                     </div>

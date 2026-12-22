@@ -341,6 +341,20 @@ service cloud.firestore {
         && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
+    function isValidJobCircularPosition(pos) {
+      return pos is map
+        && pos.keys().hasAll(['postName', 'vacancies', 'qualification', 'applicationFee'])
+        && pos.keys().hasOnly(['postName', 'vacancies', 'qualification', 'applicationFee', 'salaryGrade', 'applyUrl'])
+        && pos.postName is string && pos.postName.size() >= 1 && pos.postName.size() <= 200
+        && pos.vacancies is string && pos.vacancies.size() <= 80
+        && pos.qualification is string && pos.qualification.size() <= 500
+        && pos.applicationFee is string && pos.applicationFee.size() <= 160
+        && (!('salaryGrade' in pos) || (pos.salaryGrade is string && pos.salaryGrade.size() <= 120))
+        && (!('applyUrl' in pos) || (pos.applyUrl is string && pos.applyUrl.size() <= 600 && (
+          pos.applyUrl == '' || pos.applyUrl.matches('^https?://.+')
+        )));
+    }
+
     function isValidJobCircular(data) {
       return data.keys().hasAll([
           'id', 'title', 'organization', 'category', 'deadline',
@@ -350,8 +364,8 @@ service cloud.firestore {
           'id', 'title', 'organization', 'category', 'circularKind',
           'vacancies', 'qualification', 'salaryGrade', 'applicationFee',
           'startDate', 'deadline', 'applyUrl', 'sourceUrl', 'sourceName',
-          'syncSourceId', 'summary', 'featured', 'active', 'authorUid',
-          'authorName', 'createdAt', 'updatedAt'
+          'noticePdfUrl', 'positions', 'syncSourceId', 'summary', 'featured',
+          'active', 'authorUid', 'authorName', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 220
@@ -370,6 +384,14 @@ service cloud.firestore {
         && (!('sourceUrl' in data) || (data.sourceUrl is string && data.sourceUrl.size() <= 600 && (
           data.sourceUrl == '' || data.sourceUrl.matches('^https?://.+')
         )))
+        && (!('noticePdfUrl' in data) || (data.noticePdfUrl is string && data.noticePdfUrl.size() <= 600 && (
+          data.noticePdfUrl == '' || data.noticePdfUrl.matches('^https?://.+')
+        )))
+        && (!('positions' in data) || (
+          data.positions is list
+          && data.positions.size() <= 60
+          && (data.positions.size() == 0 || isValidJobCircularPosition(data.positions[0]))
+        ))
         && (!('sourceName' in data) || (data.sourceName is string && data.sourceName.size() <= 160))
         && (!('syncSourceId' in data) || isValidId(data.syncSourceId))
         && (!('summary' in data) || (data.summary is string && data.summary.size() <= 2500))

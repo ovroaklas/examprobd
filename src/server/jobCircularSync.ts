@@ -3,7 +3,12 @@ import dns from 'dns/promises';
 import fs from 'fs';
 import net from 'net';
 import path from 'path';
-import type { JobCircular, JobCircularCategory, JobCircularKind } from '../types.ts';
+import type {
+  JobCircular,
+  JobCircularCategory,
+  JobCircularKind,
+  JobCircularPosition,
+} from '../types.ts';
 import { isCircularExpiredForAutoDelete } from '../utils/jobCircularExpiry.ts';
 import { stripExternalPlatformText } from '../utils/platformSanitizer.ts';
 
@@ -385,17 +390,34 @@ async function syncAlljobsOfficial(source: SyncSourceDescriptor): Promise<JobCir
   const out: JobCircular[] = [];
   const nowIso = new Date().toISOString();
 
-  // 1) Government Jobs from Alljobs public API
+  // 1) Government Jobs from Alljobs public API (fetch up to 3 pages so multi-post circulars stay complete)
   try {
-    const govtRes = await fetchExternalSafe(
-      'https://alljobs.teletalk.com.bd/api/v1/govt-jobs/list?page=1&limit=40',
-      'application/json'
-    );
-    const parsed = JSON.parse(govtRes.body) as {
-      govtJobs?: Array<Record<string, unknown>>;
-    };
-    const jobs = Array.isArray(parsed.govtJobs) ? parsed.govtJobs : [];
-    for (const j of jobs) {
+    const seenGovtIds = new Set<string>();
+    const allGovtJobs: Array<Record<string, unknown>> = [];
+    for (let page = 1; page <= 3; page++) {
+      try {
+        const govtRes = await fetchExternalSafe(
+          `https://alljobs.teletalk.com.bd/api/v1/govt-jobs/list?page=${page}&limit=20`,
+          'application/json'
+        );
+        const parsed = JSON.parse(govtRes.body) as {
+          govtJobs?: Array<Record<string, unknown>>;
+        };
+        const pageJobs = Array.isArray(parsed.govtJobs) ? parsed.govtJobs : [];
+        if (pageJobs.length === 0) break;
+        for (const j of pageJobs) {
+          const idKey = String(j.id || j.job_id || '');
+          if (idKey && seenGovtIds.has(idKey)) continue;
+          if (idKey) seenGovtIds.add(idKey);
+          allGovtJobs.push(j);
+        }
+      } catch (pageErr) {
+        if (page === 1) throw pageErr;
+        break;
+      }
+    }
+
+    for (const j of allGovtJobs) {
       const orgObj = (j.job_utilities_govtorganization || {}) as Record<string, unknown>;
       const title = cleanText(j.job_title_bn || j.job_title || '', 220);
       const orgName = cleanText(orgObj.name_bn || orgObj.name || orgObj.short_name || 'সরকারি প্রতিষ্ঠান', 200);
@@ -1297,6 +1319,10 @@ export interface JobCircularRichDetail {
   directApplyUrl?: string;
   noticePdfUrl?: string;
   noticeImageUrl?: string;
+  pdfIsScanned?: boolean;
+  pdfPageCount?: number;
+  applicationFee?: string;
+  positions?: JobCircularPosition[];
   orgWebsite?: string;
   companyAddress?: string;
   jobSource?: string;
@@ -1314,6 +1340,262 @@ function setDetailCache(key: string, data: JobCircularRichDetail) {
     expiresAt: Date.now() + 10 * 60_000,
     data,
   });
+}
+
+function normalizeMatchText(raw: string): string {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/[\s\u200c\u200d.,;:()\-_/]+/g, ' ')
+    .trim();
+}
+
+function looksLikeTitleTranslationOnly(postTitle: string, qual: string): boolean {
+  const q = qual.trim();
+  if (!q) return true;
+  if (normalizeMatchText(q) === normalizeMatchText(postTitle)) return true;
+  const hasEduKeywords =
+    /(স্নাতক|স্নাতকোত্তর|এইচএসসি|এসএসসি|ডিপ্লোমা|অষ্টম|জেএসসি|পিএইচডি|bachelor|master|hsc|ssc|diploma|degree|honours|honors|graduate|post\s*graduate|class\s*8|b\.?sc|m\.?sc|bba|mba|b\.?a|m\.?a|b\.?com|m\.?com|pass|পাস|উত্তীর্ণ|অভিজ্ঞতা|সমমান|স্বীকৃত|বিশ্ববিদ্যালয়|বোর্ড)/i.test(
+      q
+    );
+  if (!hasEduKeywords && q.length <= 65 && /^[A-Za-z0-9\s(),/&.\-]+$/.test(q)) {
+    return true;
+  }
+  return false;
+}
+
+function extractFeeSnippet(text: string): string {
+  if (!text) return '';
+  const m = text.match(
+    /(?:আবেদন\s*ফি|পরীক্ষার\s*ফি|application\s*fee|fee)[^।\n]{0,80}?([০-৯0-9,]+(?:\s*(?:\/-|টাকা|tk|taka|bdt))(?:\s*(?:ও|এবং|and|\/|,)\s*[০-৯0-9,]+\s*(?:\/-|টাকা|tk|taka|bdt))?)/i
+  );
+  return m ? cleanText(m[0], 160) : '';
+}
+
+function isPdfUrl(urlRaw: string): boolean {
+  if (!urlRaw) return false;
+  try {
+    const u = new URL(urlRaw);
+    return /\.pdf$/i.test(u.pathname);
+  } catch {
+    return /\.pdf(\?|$)/i.test(urlRaw);
+  }
+}
+
+export async function fetchExternalPdfSafe(rawUrl: string): Promise<{
+  buffer: Buffer;
+  contentType: string;
+  filename: string;
+}> {
+  let currentUrl = rawUrl.trim();
+  const maxBytes = 20 * 1024 * 1024;
+  for (let hop = 0; hop < 5; hop++) {
+    const validated = await validateSafeExternalUrl(currentUrl);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 18000);
+    let resp: Response;
+    try {
+      resp = await fetch(validated.toString(), {
+        method: 'GET',
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/pdf,application/octet-stream,*/*;q=0.8',
+          'User-Agent': 'Mozilla/5.0 (compatible; JobExamProCircularBot/1.0)',
+        },
+      });
+
+      if ([301, 302, 303, 307, 308].includes(resp.status)) {
+        const location = resp.headers.get('location');
+        if (!location) throw new Error('Invalid PDF redirect');
+        currentUrl = new URL(location, validated.toString()).toString();
+        continue;
+      }
+
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+
+      const contentLength = Number(resp.headers.get('content-length') || 0);
+      if (contentLength > maxBytes) {
+        throw new Error('PDF ফাইলটি ২০MB সীমার চেয়ে বড়।');
+      }
+
+      const arrayBuf = await resp.arrayBuffer();
+      const buffer = Buffer.from(arrayBuf);
+      if (buffer.length > maxBytes) {
+        throw new Error('PDF ফাইলটি ২০MB সীমার চেয়ে বড়।');
+      }
+
+      const contentType = String(resp.headers.get('content-type') || '').toLowerCase();
+      const hasPdfMagic =
+        buffer.length >= 5 &&
+        buffer[0] === 0x25 &&
+        buffer[1] === 0x50 &&
+        buffer[2] === 0x44 &&
+        buffer[3] === 0x46 &&
+        buffer[4] === 0x2d;
+
+      if (!hasPdfMagic && !contentType.includes('pdf')) {
+        throw new Error('লিংকটি বৈধ PDF ফাইল নয়।');
+      }
+
+      const pathname = validated.pathname || '';
+      const rawName = path.basename(pathname).replace(/[^a-zA-Z0-9._\-]/g, '');
+      const filename = rawName && /\.pdf$/i.test(rawName) ? rawName : 'circular.pdf';
+      return {
+        buffer,
+        contentType: 'application/pdf',
+        filename,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw new Error('অতিরিক্ত রিডাইরেক্টের কারণে PDF লোড করা যায়নি।');
+}
+
+async function probePdfMetadata(pdfUrl: string): Promise<{
+  pageCount?: number;
+  isScanned?: boolean;
+  extractedFee?: string;
+}> {
+  try {
+    const { buffer } = await fetchExternalPdfSafe(pdfUrl);
+    if (buffer.length > 10 * 1024 * 1024) {
+      return {};
+    }
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const loadingTask = pdfjs.getDocument({
+      data: new Uint8Array(buffer),
+      useSystemFonts: true,
+    });
+    const doc = await loadingTask.promise;
+    try {
+      const pageCount = doc.numPages;
+      const samplePages = Math.min(pageCount, 3);
+      let combined = '';
+      for (let p = 1; p <= samplePages; p++) {
+        const page = await doc.getPage(p);
+        const tc = await page.getTextContent();
+        const txt = (tc.items as Array<{ str?: string }>)
+          .map((it) => it.str || '')
+          .join(' ')
+          .trim();
+        combined += ` ${txt}`;
+      }
+      const trimmed = combined.replace(/\s+/g, ' ').trim();
+      const isScanned = trimmed.length < 40;
+      return {
+        pageCount,
+        isScanned,
+        extractedFee: isScanned ? undefined : extractFeeSnippet(trimmed) || undefined,
+      };
+    } finally {
+      await loadingTask.destroy().catch(() => undefined);
+    }
+  } catch {
+    return {};
+  }
+}
+
+function collectSiblingCircularPositions(
+  target: {
+    id?: string;
+    title?: string;
+    organization?: string;
+    deadline?: string;
+    applyUrl?: string;
+    circularKind?: JobCircularKind;
+    vacancies?: string;
+    qualification?: string;
+    applicationFee?: string;
+    salaryGrade?: string;
+  },
+  pool: JobCircular[],
+  fallbackFee: string,
+  fallbackEdu: string
+): JobCircularPosition[] {
+  const normOrg = normalizeMatchText(target.organization || '');
+  const normApply = sanitizeHttpUrlOrEmpty(target.applyUrl);
+  const specificApply = normApply && !isGenericPortalRoot(normApply) ? normApply.replace(/\/+$/, '').toLowerCase() : '';
+  const targetDeadline = (target.deadline || '').trim();
+  const matched: JobCircular[] = [];
+
+  if (normOrg) {
+    for (const c of pool) {
+      if (normalizeMatchText(c.organization) !== normOrg) continue;
+      if (target.circularKind && (c.circularKind || 'govt') !== target.circularKind) continue;
+      const cApply = sanitizeHttpUrlOrEmpty(c.applyUrl).replace(/\/+$/, '').toLowerCase();
+      const sameSpecificApply =
+        Boolean(specificApply) && Boolean(cApply) && cApply === specificApply;
+      const sameDeadline = Boolean(targetDeadline) && c.deadline.trim() === targetDeadline;
+      if (sameSpecificApply || sameDeadline || (target.id && c.id === target.id)) {
+        matched.push(c);
+      }
+    }
+  }
+
+  const seenNames = new Set<string>();
+  const positions: JobCircularPosition[] = [];
+
+  const pushEntry = (entry: {
+    postName: string;
+    vacancies?: string;
+    qualification?: string;
+    applicationFee?: string;
+    salaryGrade?: string;
+    applyUrl?: string;
+  }) => {
+    const cleanName = cleanText(entry.postName, 200);
+    if (!cleanName) return;
+    const key = normalizeMatchText(cleanName);
+    if (!key || seenNames.has(key)) return;
+    seenNames.add(key);
+
+    const cleanQual = cleanText(entry.qualification || '', 500);
+    const usableQual = looksLikeTitleTranslationOnly(cleanName, cleanQual) ? '' : cleanQual;
+    positions.push({
+      postName: cleanName,
+      vacancies: cleanText(entry.vacancies || '', 80),
+      qualification: usableQual || cleanText(fallbackEdu || '', 500),
+      applicationFee: cleanText(entry.applicationFee || fallbackFee || '', 160),
+      salaryGrade: cleanText(entry.salaryGrade || '', 120) || undefined,
+      applyUrl: sanitizeHttpUrlOrEmpty(entry.applyUrl) || undefined,
+    });
+  };
+
+  // Put the selected circular's post first so the user sees it immediately, then all sibling posts
+  if (target.title) {
+    pushEntry({
+      postName: target.title,
+      vacancies: target.vacancies,
+      qualification: target.qualification,
+      applicationFee: target.applicationFee,
+      salaryGrade: target.salaryGrade,
+      applyUrl: target.applyUrl,
+    });
+  }
+
+  for (const c of matched) {
+    if (positions.length >= 60) break;
+    if (Array.isArray(c.positions) && c.positions.length > 0) {
+      for (const p of c.positions) {
+        if (positions.length >= 60) break;
+        pushEntry(p);
+      }
+    } else {
+      pushEntry({
+        postName: c.title,
+        vacancies: c.vacancies,
+        qualification: c.qualification,
+        applicationFee: c.applicationFee,
+        salaryGrade: c.salaryGrade,
+        applyUrl: c.applyUrl,
+      });
+    }
+  }
+
+  return positions;
 }
 
 function extractAlljobsGovtJobId(urlRaw: string): string {
@@ -1348,17 +1630,55 @@ function extractBdjobsJobId(urlRaw: string): string {
 
 export async function fetchCircularDetail(input: {
   id?: string;
+  title?: string;
+  organization?: string;
+  deadline?: string;
+  vacancies?: string;
+  qualification?: string;
+  applicationFee?: string;
+  salaryGrade?: string;
+  circularKind?: JobCircularKind;
   applyUrl?: string;
   sourceUrl?: string;
+  noticePdfUrl?: string;
   syncSourceId?: string;
+  allCirculars?: JobCircular[];
 }): Promise<JobCircularRichDetail> {
   const applyUrl = sanitizeHttpUrlOrEmpty(input.applyUrl);
   const sourceUrl = sanitizeHttpUrlOrEmpty(input.sourceUrl);
-  const cacheKey = `${String(input.id || '')}|${sourceUrl}|${applyUrl}`;
+  const explicitPdfUrl = sanitizeHttpUrlOrEmpty(input.noticePdfUrl);
+  const cacheKey = `${String(input.id || '')}|${sourceUrl}|${applyUrl}|${explicitPdfUrl}`;
 
+  const pool = Array.isArray(input.allCirculars) ? input.allCirculars : [];
   const cached = circularDetailCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
-    return cached.data;
+    const refreshedPositions =
+      pool.length > 0
+        ? collectSiblingCircularPositions(
+            {
+              id: input.id,
+              title: input.title,
+              organization: input.organization,
+              deadline: cached.data.deadline || input.deadline,
+              applyUrl: cached.data.directApplyUrl || applyUrl,
+              circularKind: input.circularKind,
+              vacancies: cached.data.vacancies || input.vacancies,
+              qualification: cached.data.educationRequirements || input.qualification,
+              applicationFee: cached.data.applicationFee || input.applicationFee,
+              salaryGrade: cached.data.salaryRange || input.salaryGrade,
+            },
+            pool,
+            cached.data.applicationFee || input.applicationFee || '',
+            cached.data.educationRequirements || ''
+          )
+        : cached.data.positions;
+    return {
+      ...cached.data,
+      positions:
+        refreshedPositions && refreshedPositions.length > (cached.data.positions?.length || 0)
+          ? refreshedPositions
+          : cached.data.positions,
+    };
   }
 
   // 1) Alljobs Government Job Public Details
@@ -1384,12 +1704,16 @@ export async function fetchCircularDetail(input: {
 
         const rawNoticeFile =
           d.advertisement_file || d.notice_upload || d.result_upload || d.admit_card_upload || '';
-        const noticePdfUrl = rawNoticeFile
-          ? sanitizeHttpUrlOrEmpty(
-              `https://alljobs.teletalk.com.bd/media/${String(rawNoticeFile).replace(/^\/+/, '')}`
-            )
-          : sanitizeHttpUrlOrEmpty(d.notice_download_url || d.download_url);
+        const noticePdfUrl =
+          explicitPdfUrl ||
+          (rawNoticeFile
+            ? sanitizeHttpUrlOrEmpty(
+                `https://alljobs.teletalk.com.bd/media/${String(rawNoticeFile).replace(/^\/+/, '')}`
+              )
+            : sanitizeHttpUrlOrEmpty(d.notice_download_url || d.download_url)) ||
+          (isPdfUrl(sourceUrl) ? sourceUrl : '');
 
+        const noticeText = cleanMultilineText(d.notice_text || d.admit_card_text || '', 2500);
         const extractedNoticeLink = extractSpecificUrlFromHtml(
           d.notice_text || d.admit_card_text || ''
         );
@@ -1408,25 +1732,57 @@ export async function fetchCircularDetail(input: {
           noticePdfUrl ||
           sourceUrl;
 
+        const pdfMeta = noticePdfUrl && isPdfUrl(noticePdfUrl) ? await probePdfMetadata(noticePdfUrl) : {};
+        const detectedFee =
+          input.applicationFee || extractFeeSnippet(noticeText) || pdfMeta.extractedFee || '';
+
+        const vacancies = d.vacancy_not_specific
+          ? 'নির্দিষ্ট নয়'
+          : d.vacancy
+            ? cleanText(`${d.vacancy} টি`, 80)
+            : input.vacancies || '';
+
+        const resolvedDeadline = d.deadline_date ? toIsoDate(d.deadline_date, 21) : input.deadline || '';
+        const resolvedTitle = cleanText(d.job_title_bn || d.job_title || input.title || '', 220);
+        const resolvedOrg = cleanText(orgObj.name_bn || orgObj.name || input.organization || '', 200);
+
+        const positions = collectSiblingCircularPositions(
+          {
+            id: input.id,
+            title: resolvedTitle,
+            organization: resolvedOrg,
+            deadline: resolvedDeadline,
+            applyUrl: directApplyUrl,
+            circularKind: input.circularKind || 'govt',
+            vacancies,
+            qualification: input.qualification,
+            applicationFee: detectedFee,
+            salaryGrade: input.salaryGrade,
+          },
+          pool,
+          detectedFee,
+          ''
+        );
+
         const detail: JobCircularRichDetail = {
           sourceType: 'alljobs',
           advertisementNo: cleanText(d.advertisement_no || '', 120) || undefined,
           ageLimit: ageLimit || undefined,
-          vacancies: d.vacancy_not_specific
-            ? 'নির্দিষ্ট নয়'
-            : d.vacancy
-              ? cleanText(`${d.vacancy} টি`, 80)
-              : undefined,
+          vacancies: vacancies || undefined,
           publishedDate: d.advertisement_published_date
             ? toIsoDate(d.advertisement_published_date, 0)
             : d.published_date
               ? toIsoDate(d.published_date, 0)
               : undefined,
-          deadline: d.deadline_date ? toIsoDate(d.deadline_date, 21) : undefined,
+          deadline: resolvedDeadline || undefined,
           directApplyUrl: directApplyUrl || undefined,
           noticePdfUrl: noticePdfUrl || undefined,
+          pdfPageCount: pdfMeta.pageCount,
+          pdfIsScanned: pdfMeta.isScanned,
+          applicationFee: detectedFee || undefined,
+          positions: positions.length > 0 ? positions : undefined,
           orgWebsite: orgWebUrl || undefined,
-          jobDescription: cleanMultilineText(d.notice_text || d.admit_card_text || '', 2500) || undefined,
+          jobDescription: noticeText || undefined,
           organizationDetails: cleanMultilineText(orgObj.details || '', 1600) || undefined,
         };
         setDetailCache(cacheKey, detail);
@@ -1488,36 +1844,75 @@ export async function fetchCircularDetail(input: {
               orgWeb ||
               pageUrl;
 
+            const eduReq = cleanMultilineText(d.EducationRequirements || '', 1500);
+            const applyInstr = cleanMultilineText(d.ApplyInstruction || '', 1800);
+            const jobDesc = cleanMultilineText(d.JobDescription || '', 2500);
+            const feeFound =
+              input.applicationFee ||
+              extractFeeSnippet(applyInstr) ||
+              extractFeeSnippet(jobDesc) ||
+              '';
+            const vacancies =
+              d.JobVacancies && Number(d.JobVacancies) > 0
+                ? cleanText(`${d.JobVacancies} টি`, 80)
+                : input.vacancies || '';
+            const salaryRange =
+              rawSalary && rawSalary !== '--'
+                ? rawSalary.toLowerCase() === 'negotiable'
+                  ? 'আলোচনা সাপেক্ষে'
+                  : cleanText(rawSalary, 120)
+                : input.salaryGrade || '';
+            const noticePdfUrl =
+              explicitPdfUrl ||
+              (isPdfUrl(sourceUrl) ? sourceUrl : '') ||
+              (isPdfUrl(directExternalApply) ? directExternalApply : '');
+            const pdfMeta = noticePdfUrl && isPdfUrl(noticePdfUrl) ? await probePdfMetadata(noticePdfUrl) : {};
+
+            const positions = collectSiblingCircularPositions(
+              {
+                id: input.id,
+                title: input.title,
+                organization: input.organization,
+                deadline: d.DeadlineDB ? toIsoDate(d.DeadlineDB, 21) : input.deadline,
+                applyUrl: directApplyUrl,
+                circularKind: input.circularKind,
+                vacancies,
+                qualification: eduReq || input.qualification,
+                applicationFee: feeFound || pdfMeta.extractedFee || '',
+                salaryGrade: salaryRange,
+              },
+              pool,
+              feeFound || pdfMeta.extractedFee || '',
+              eduReq
+            );
+
             const detail: JobCircularRichDetail = {
               sourceType: 'bdjobs',
-              vacancies:
-                d.JobVacancies && Number(d.JobVacancies) > 0
-                  ? cleanText(`${d.JobVacancies} টি`, 80)
-                  : undefined,
+              vacancies: vacancies || undefined,
               publishedDate: d.PostedOn ? cleanText(d.PostedOn, 60) : undefined,
               deadline: d.DeadlineDB ? toIsoDate(d.DeadlineDB, 21) : undefined,
               jobNature: cleanText(d.JobNature || '', 80) || undefined,
               jobLocation: cleanText(d.JobLocation || '', 160) || undefined,
-              salaryRange:
-                rawSalary && rawSalary !== '--'
-                  ? rawSalary.toLowerCase() === 'negotiable'
-                    ? 'আলোচনা সাপেক্ষে'
-                    : cleanText(rawSalary, 120)
-                  : undefined,
+              salaryRange: salaryRange || undefined,
               ageLimit: rawAge && rawAge.toLowerCase() !== 'na' ? cleanText(rawAge, 80) : undefined,
               experience: cleanText(d.experience || '', 200) || undefined,
-              educationRequirements: cleanMultilineText(d.EducationRequirements || '', 1500) || undefined,
+              educationRequirements: eduReq || undefined,
               skillsRequired: cleanMultilineText(d.SkillsRequired || '', 600) || undefined,
               additionalRequirements:
                 cleanMultilineText(d.AdditionJobRequirements || '', 1500) || undefined,
-              jobDescription: cleanMultilineText(d.JobDescription || '', 2500) || undefined,
+              jobDescription: jobDesc || undefined,
               otherBenefits:
                 cleanMultilineText(d.OtherBenefits || d.JobOtherBenifits || '', 1200) || undefined,
-              applyInstruction: cleanMultilineText(d.ApplyInstruction || '', 1800) || undefined,
+              applyInstruction: applyInstr || undefined,
               applyEmail: cleanText(d.ApplyEmail || d.JobAppliedEmail || '', 160) || undefined,
               hardCopy: cleanMultilineText(d.HardCopy || '', 800) || undefined,
               walkInInterview: cleanMultilineText(d.WalkInInterview || '', 800) || undefined,
               directApplyUrl,
+              noticePdfUrl: noticePdfUrl || undefined,
+              pdfPageCount: pdfMeta.pageCount,
+              pdfIsScanned: pdfMeta.isScanned,
+              applicationFee: feeFound || pdfMeta.extractedFee || undefined,
+              positions: positions.length > 0 ? positions : undefined,
               noticeImageUrl: sanitizeHttpUrlOrEmpty(d.JObIMage) || undefined,
               orgWebsite: orgWeb || undefined,
               companyAddress: cleanText(d.CompanyAddress || '', 240) || undefined,
@@ -1535,9 +1930,37 @@ export async function fetchCircularDetail(input: {
 
   const specificApply = applyUrl && !isGenericPortalRoot(applyUrl) ? applyUrl : '';
   const specificSource = sourceUrl && !isGenericPortalRoot(sourceUrl) ? sourceUrl : '';
+  const fallbackPdfUrl =
+    explicitPdfUrl ||
+    (isPdfUrl(sourceUrl) ? sourceUrl : '') ||
+    (isPdfUrl(applyUrl) ? applyUrl : '');
+  const pdfMeta = fallbackPdfUrl && isPdfUrl(fallbackPdfUrl) ? await probePdfMetadata(fallbackPdfUrl) : {};
+  const fallbackPositions = collectSiblingCircularPositions(
+    {
+      id: input.id,
+      title: input.title,
+      organization: input.organization,
+      deadline: input.deadline,
+      applyUrl: specificApply || applyUrl,
+      circularKind: input.circularKind,
+      vacancies: input.vacancies,
+      qualification: input.qualification,
+      applicationFee: input.applicationFee || pdfMeta.extractedFee || '',
+      salaryGrade: input.salaryGrade,
+    },
+    pool,
+    input.applicationFee || pdfMeta.extractedFee || '',
+    ''
+  );
+
   const fallback: JobCircularRichDetail = {
     sourceType: 'stored',
     directApplyUrl: specificApply || specificSource || applyUrl || sourceUrl || undefined,
+    noticePdfUrl: fallbackPdfUrl || undefined,
+    pdfPageCount: pdfMeta.pageCount,
+    pdfIsScanned: pdfMeta.isScanned,
+    applicationFee: input.applicationFee || pdfMeta.extractedFee || undefined,
+    positions: fallbackPositions.length > 0 ? fallbackPositions : undefined,
   };
   setDetailCache(cacheKey, fallback);
   return fallback;

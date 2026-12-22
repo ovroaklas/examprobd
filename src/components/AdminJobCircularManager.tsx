@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileText,
   Globe,
   Link2,
   Loader2,
@@ -18,7 +19,12 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getCircularDaysRemainingDhaka } from '../utils/jobCircularExpiry';
-import type { JobCircular, JobCircularCategory, JobCircularKind } from '../types';
+import type {
+  JobCircular,
+  JobCircularCategory,
+  JobCircularKind,
+  JobCircularPosition,
+} from '../types';
 
 const ALLJOBS_PORTAL_URL = 'https://alljobs.teletalk.com.bd';
 
@@ -35,10 +41,20 @@ interface CircularFormState {
   deadline: string;
   applyUrl: string;
   sourceUrl: string;
+  noticePdfUrl: string;
   sourceName: string;
   summary: string;
   featured: boolean;
+  positions: JobCircularPosition[];
 }
+
+const EMPTY_POSITION: JobCircularPosition = {
+  postName: '',
+  vacancies: '',
+  qualification: '',
+  applicationFee: '',
+  salaryGrade: '',
+};
 
 const EMPTY_FORM: CircularFormState = {
   title: '',
@@ -53,9 +69,11 @@ const EMPTY_FORM: CircularFormState = {
   deadline: '',
   applyUrl: '',
   sourceUrl: '',
+  noticePdfUrl: '',
   sourceName: 'Alljobs (Teletalk)',
   summary: '',
   featured: false,
+  positions: [],
 };
 
 interface SyncSourceFormState {
@@ -158,6 +176,8 @@ export const AdminJobCircularManager: React.FC = () => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [pasteBoxOpen, setPasteBoxOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
+  const [bulkPositionsOpen, setBulkPositionsOpen] = useState(false);
+  const [bulkPositionsText, setBulkPositionsText] = useState('');
   const [notifyUsers, setNotifyUsers] = useState(true);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -300,6 +320,7 @@ export const AdminJobCircularManager: React.FC = () => {
       deadline: (finalDeadline || prev.deadline).slice(0, 32),
       applyUrl: (teletalkUrl || prev.applyUrl).slice(0, 600),
       sourceUrl: (pdfUrl || prev.sourceUrl).slice(0, 600),
+      noticePdfUrl: (/\.pdf(\?|$)/i.test(pdfUrl) ? pdfUrl : prev.noticePdfUrl).slice(0, 600),
       summary: raw.slice(0, 2500),
     }));
 
@@ -310,14 +331,96 @@ export const AdminJobCircularManager: React.FC = () => {
     );
   };
 
+  const addPositionRow = () => {
+    setForm((prev) => {
+      if (prev.positions.length >= 60) return prev;
+      return {
+        ...prev,
+        positions: [...prev.positions, { ...EMPTY_POSITION }],
+      };
+    });
+  };
+
+  const updatePositionRow = (index: number, field: keyof JobCircularPosition, value: string) => {
+    setForm((prev) => ({
+      ...prev,
+      positions: prev.positions.map((row, i) => (i === index ? { ...row, [field]: value } : row)),
+    }));
+  };
+
+  const removePositionRow = (index: number) => {
+    setForm((prev) => ({
+      ...prev,
+      positions: prev.positions.filter((_, i) => i !== index),
+    }));
+  };
+
+  const handleBulkImportPositions = () => {
+    const lines = bulkPositionsText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (!lines.length) return;
+    const imported: JobCircularPosition[] = [];
+    for (const line of lines) {
+      const cols = line.includes('|')
+        ? line.split('|')
+        : line.includes('\t')
+          ? line.split('\t')
+          : line.split(/[,;]/);
+      const postName = (cols[0] || '').trim().slice(0, 200);
+      if (!postName) continue;
+      if (/^(পদের\s*নাম|post\s*name|sl|ক্র\.?)$/i.test(postName)) continue;
+      imported.push({
+        postName,
+        vacancies: (cols[1] || '').trim().slice(0, 80),
+        qualification: (cols[2] || '').trim().slice(0, 500),
+        applicationFee: (cols[3] || '').trim().slice(0, 160),
+        salaryGrade: (cols[4] || '').trim().slice(0, 120) || undefined,
+      });
+    }
+    if (!imported.length) {
+      showToast(
+        bn(
+          'সঠিক ফরম্যাটে পদ পাওয়া যায়নি। প্রতি লাইনে লিখুন: পদের নাম | পদসংখ্যা | যোগ্যতা | আবেদন ফি',
+          'No valid rows found. Use format: Post | Vacancies | Eligibility | Fee'
+        ),
+        'error'
+      );
+      return;
+    }
+    setForm((prev) => ({
+      ...prev,
+      positions: [...prev.positions, ...imported].slice(0, 60),
+    }));
+    setBulkPositionsText('');
+    setBulkPositionsOpen(false);
+    showToast(
+      bn(`${imported.length} টি পদ চার্টে যুক্ত করা হয়েছে।`, `Imported ${imported.length} positions into chart.`),
+      'success'
+    );
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (saving || !form.title.trim() || !form.organization.trim() || !form.deadline.trim()) return;
     setSaving(true);
+    const cleanedPositions = form.positions
+      .map((p) => ({
+        postName: p.postName.trim().slice(0, 200),
+        vacancies: p.vacancies.trim().slice(0, 80),
+        qualification: p.qualification.trim().slice(0, 500),
+        applicationFee: p.applicationFee.trim().slice(0, 160),
+        ...(p.salaryGrade?.trim() ? { salaryGrade: p.salaryGrade.trim().slice(0, 120) } : {}),
+      }))
+      .filter((p) => p.postName.length > 0)
+      .slice(0, 60);
+
     try {
       if (editingId) {
         const ok = await updateJobCircular(editingId, {
           ...form,
+          positions: cleanedPositions,
           active: true,
         });
         if (ok) {
@@ -327,6 +430,7 @@ export const AdminJobCircularManager: React.FC = () => {
       } else {
         const createdId = await createJobCircular({
           ...form,
+          positions: cleanedPositions,
           active: true,
         });
         if (createdId) {
@@ -365,9 +469,11 @@ export const AdminJobCircularManager: React.FC = () => {
       deadline: item.deadline,
       applyUrl: item.applyUrl,
       sourceUrl: item.sourceUrl,
+      noticePdfUrl: item.noticePdfUrl || '',
       sourceName: item.sourceName || 'Alljobs (Teletalk)',
       summary: item.summary,
       featured: item.featured,
+      positions: Array.isArray(item.positions) ? item.positions.map((p) => ({ ...p })) : [],
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -928,24 +1034,38 @@ export const AdminJobCircularManager: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1">
-                {bn('আবেদন লিংক (Alljobs / Teletalk URL)', 'Apply URL (https://...)')}
+                {bn('আবেদন লিংক (সংশ্লিষ্ট জবের সরাসরি Apply URL)', 'Direct Apply URL (https://...)')}
               </label>
               <input
                 type="url"
                 maxLength={600}
                 value={form.applyUrl}
                 onChange={(e) => setForm({ ...form, applyUrl: e.target.value })}
-                placeholder="https://alljobs.teletalk.com.bd/..."
+                placeholder="https://example.teletalk.com.bd/..."
                 className="w-full px-3.5 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-white placeholder-slate-500"
               />
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1">
-                {bn('মূল বিজ্ঞপ্তি / PDF লিংক', 'Notice / PDF URL (https://...)')}
+                {bn('আসল পিডিএফ লিংক (Original PDF URL)', 'Original Notice PDF URL (https://...)')}
+              </label>
+              <input
+                type="url"
+                maxLength={600}
+                value={form.noticePdfUrl}
+                onChange={(e) => setForm({ ...form, noticePdfUrl: e.target.value })}
+                placeholder="https://.../circular.pdf"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-white placeholder-slate-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
+                {bn('মূল বিজ্ঞপ্তির পাতা (Source Page URL)', 'Source Page URL (https://...)')}
               </label>
               <input
                 type="url"
@@ -970,6 +1090,155 @@ export const AdminJobCircularManager: React.FC = () => {
                 className="w-full px-3.5 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-white placeholder-slate-500"
               />
             </div>
+          </div>
+
+          {/* Multi-Position Chart Editor */}
+          <div className="p-4 rounded-xl bg-[#062317] border border-[#1e5c42]/80 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs sm:text-sm font-extrabold text-amber-300 flex items-center gap-1.5">
+                  <FileText className="w-4 h-4" />
+                  <span>
+                    {bn(
+                      `পদসমূহের তালিকা ও চার্ট (${form.positions.length} টি পদ)`,
+                      `Multiple Positions Chart (${form.positions.length} posts)`
+                    )}
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-400 mt-0.5">
+                  {bn(
+                    'একই সার্কুলারে একাধিক পদ থাকলে প্রতিটির নাম, পদসংখ্যা, আবেদন যোগ্যতা ও আবেদন ফি এখানে যুক্ত করুন।',
+                    'Add each position’s name, vacancy count, eligibility, and application fee.'
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBulkPositionsOpen((v) => !v)}
+                  className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#0b3624] hover:bg-[#114c34] border border-[#1e5c42] text-xs font-bold text-indigo-200 inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5" />
+                  <span>{bn('একসাথে পেস্ট করুন', 'Bulk Paste Rows')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={addPositionRow}
+                  disabled={form.positions.length >= 60}
+                  className="min-h-[40px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{bn('পদ যুক্ত করুন', 'Add Post Row')}</span>
+                </button>
+              </div>
+            </div>
+
+            {bulkPositionsOpen && (
+              <div className="p-3 rounded-xl bg-[#0b3624] border border-indigo-400/40 space-y-2.5">
+                <p className="text-[11px] text-indigo-200">
+                  {bn(
+                    'প্রতি লাইনে "|" বা ট্যাব দিয়ে লিখুন: পদের নাম | পদসংখ্যা | আবেদন যোগ্যতা | আবেদন ফি | বেতন/গ্রেড (ঐচ্ছিক)',
+                    'One position per line: Post Name | Vacancies | Qualification | Fee | Salary/Grade (optional)'
+                  )}
+                </p>
+                <textarea
+                  rows={4}
+                  value={bulkPositionsText}
+                  onChange={(e) => setBulkPositionsText(e.target.value)}
+                  placeholder={bn(
+                    'সহকারী পরিচালক | ০৬ টি | স্নাতকোত্তর ডিগ্রি | ২২৩ টাকা | গ্রেড-৯\nমালী | ০২ টি | অষ্টম শ্রেণি পাস | ৫৬ টাকা | গ্রেড-২০',
+                    'Assistant Director | 06 | Masters Degree | 223 BDT | Grade-9'
+                  )}
+                  className="w-full px-3 py-2 rounded-lg bg-[#062317] border border-[#1e5c42] text-xs text-white placeholder-slate-500"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setBulkPositionsOpen(false)}
+                    className="px-3 py-1.5 rounded-lg bg-[#062317] text-xs text-slate-300 font-semibold"
+                  >
+                    {bn('বন্ধ করুন', 'Cancel')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBulkImportPositions}
+                    disabled={!bulkPositionsText.trim()}
+                    className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs text-white font-extrabold disabled:opacity-50"
+                  >
+                    {bn('চার্টে যুক্ত করুন', 'Import Rows')}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {form.positions.length > 0 && (
+              <div className="space-y-2.5">
+                {form.positions.map((pos, idx) => (
+                  <div
+                    key={idx}
+                    className="p-3 rounded-xl bg-[#0b3624] border border-[#174a35] space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-emerald-300 tabular-nums">
+                        {bn(`পদ নং ${idx + 1}`, `Position #${idx + 1}`)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => removePositionRow(idx)}
+                        aria-label={bn('পদ মুছুন', 'Remove row')}
+                        className="text-xs text-rose-300 hover:text-rose-200 inline-flex items-center gap-1 font-semibold"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{bn('সরান', 'Remove')}</span>
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+                      <input
+                        type="text"
+                        maxLength={200}
+                        value={pos.postName}
+                        onChange={(e) => updatePositionRow(idx, 'postName', e.target.value)}
+                        placeholder={bn('পদের নাম *', 'Post Name *')}
+                        className="px-3 py-2 rounded-lg bg-[#062317] border border-[#1e5c42] text-xs text-white placeholder-slate-500"
+                      />
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={pos.vacancies}
+                        onChange={(e) => updatePositionRow(idx, 'vacancies', e.target.value)}
+                        placeholder={bn('পদসংখ্যা (যেমন: ০৬ টি)', 'Vacancies')}
+                        className="px-3 py-2 rounded-lg bg-[#062317] border border-[#1e5c42] text-xs text-white placeholder-slate-500"
+                      />
+                      <input
+                        type="text"
+                        maxLength={500}
+                        value={pos.qualification}
+                        onChange={(e) => updatePositionRow(idx, 'qualification', e.target.value)}
+                        placeholder={bn('আবেদন যোগ্যতা', 'Eligibility / Qualification')}
+                        className="px-3 py-2 rounded-lg bg-[#062317] border border-[#1e5c42] text-xs text-white placeholder-slate-500"
+                      />
+                      <input
+                        type="text"
+                        maxLength={160}
+                        value={pos.applicationFee}
+                        onChange={(e) => updatePositionRow(idx, 'applicationFee', e.target.value)}
+                        placeholder={bn('আবেদন ফি (যেমন: ২২৩ টাকা)', 'Application Fee')}
+                        className="px-3 py-2 rounded-lg bg-[#062317] border border-[#1e5c42] text-xs text-white placeholder-slate-500"
+                      />
+                      <input
+                        type="text"
+                        maxLength={120}
+                        value={pos.salaryGrade || ''}
+                        onChange={(e) => updatePositionRow(idx, 'salaryGrade', e.target.value)}
+                        placeholder={bn('বেতন/গ্রেড (ঐচ্ছিক)', 'Salary/Grade (optional)')}
+                        className="px-3 py-2 rounded-lg bg-[#062317] border border-[#1e5c42] text-xs text-white placeholder-slate-500"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div>
@@ -1145,6 +1414,20 @@ export const AdminJobCircularManager: React.FC = () => {
                             ? `${bn('অটো-সিংক', 'Auto-Sync')} (${item.sourceName || 'Web'})`
                             : bn('ম্যানুয়াল', 'Manual')}
                         </span>
+                        {Array.isArray(item.positions) && item.positions.length > 0 && (
+                          <>
+                            <span className="text-slate-500">·</span>
+                            <span className="text-amber-200 font-bold tabular-nums">
+                              {bn(`${item.positions.length} টি পদ`, `${item.positions.length} Posts`)}
+                            </span>
+                          </>
+                        )}
+                        {item.noticePdfUrl && (
+                          <>
+                            <span className="text-slate-500">·</span>
+                            <span className="text-indigo-300 font-bold">PDF</span>
+                          </>
+                        )}
                       </div>
                       <div className="text-sm font-extrabold text-white">{item.title}</div>
                       <div className="text-xs text-emerald-300 font-semibold">{item.organization}</div>

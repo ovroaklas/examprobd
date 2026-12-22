@@ -41,6 +41,7 @@ import type {
   JobCircular,
   JobCircularCategory,
   JobCircularKind,
+  JobCircularPosition,
   JobSyncSource,
   NotificationActionRoute,
   NotificationCategory,
@@ -1020,6 +1021,31 @@ function sanitizeCircularHttpUrl(raw: unknown): string {
   throw new Error('লিংক অবশ্যই http:// বা https:// দিয়ে শুরু হতে হবে।');
 }
 
+function sanitizeCircularPositions(raw: unknown): JobCircularPosition[] {
+  if (!Array.isArray(raw)) return [];
+  const out: JobCircularPosition[] = [];
+  for (const item of raw.slice(0, 60)) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const postName = truncStr(stripExternalPlatformText(String(rec.postName || '')), 200);
+    if (!postName) continue;
+    const entry: JobCircularPosition = {
+      postName,
+      vacancies: truncStr(String(rec.vacancies || ''), 80),
+      qualification: truncStr(stripExternalPlatformText(String(rec.qualification || '')), 500),
+      applicationFee: truncStr(String(rec.applicationFee || ''), 160),
+    };
+    const salaryGrade = truncStr(String(rec.salaryGrade || ''), 120);
+    if (salaryGrade) entry.salaryGrade = salaryGrade;
+    const rawApply = truncStr(String(rec.applyUrl || ''), 600);
+    if (rawApply && /^https?:\/\/.+/i.test(rawApply)) {
+      entry.applyUrl = rawApply;
+    }
+    out.push(entry);
+  }
+  return out;
+}
+
 export function hydrateFirestoreJobCircular(d: Record<string, unknown>): JobCircular {
   const ts = d.createdAt as Timestamp | string | undefined;
   const createdIso =
@@ -1039,6 +1065,7 @@ export function hydrateFirestoreJobCircular(d: Record<string, unknown>): JobCirc
   const category = VALID_JOB_CIRCULAR_CATEGORIES.includes(rawCat) ? rawCat : 'other';
   const rawKind = String(d.circularKind || 'govt') as JobCircularKind;
   const circularKind = VALID_JOB_CIRCULAR_KINDS.includes(rawKind) ? rawKind : 'govt';
+  const positions = sanitizeCircularPositions(d.positions);
   return {
     id: String(d.id || ''),
     title: String(d.title || ''),
@@ -1054,6 +1081,8 @@ export function hydrateFirestoreJobCircular(d: Record<string, unknown>): JobCirc
     applyUrl: String(d.applyUrl || ''),
     sourceUrl: String(d.sourceUrl || ''),
     sourceName: String(d.sourceName || ''),
+    noticePdfUrl: d.noticePdfUrl ? String(d.noticePdfUrl) : undefined,
+    positions: positions.length > 0 ? positions : undefined,
     syncSourceId: d.syncSourceId ? String(d.syncSourceId) : undefined,
     summary: String(d.summary || ''),
     featured: Boolean(d.featured),
@@ -1079,6 +1108,8 @@ export interface JobCircularInput {
   applyUrl?: string;
   sourceUrl?: string;
   sourceName?: string;
+  noticePdfUrl?: string;
+  positions?: JobCircularPosition[];
   syncSourceId?: string;
   summary?: string;
   featured?: boolean;
@@ -1105,6 +1136,8 @@ export async function createJobCircularDoc(
     input.circularKind && VALID_JOB_CIRCULAR_KINDS.includes(input.circularKind) ? input.circularKind : 'govt';
   const applyUrl = sanitizeCircularHttpUrl(input.applyUrl);
   const sourceUrl = sanitizeCircularHttpUrl(input.sourceUrl);
+  const noticePdfUrl = sanitizeCircularHttpUrl(input.noticePdfUrl);
+  const positions = sanitizeCircularPositions(input.positions);
   const authorName = truncStr(actor.displayName || 'Admin', 120) || 'Admin';
   const path = `job_circulars/${circularId}`;
   const payload: Record<string, unknown> = {
@@ -1122,6 +1155,8 @@ export async function createJobCircularDoc(
     applyUrl,
     sourceUrl,
     sourceName: truncStr(stripExternalPlatformText(input.sourceName || 'Alljobs (Teletalk)'), 160),
+    noticePdfUrl,
+    positions,
     summary: truncStr(stripExternalPlatformText(input.summary || ''), 2500),
     featured: Boolean(input.featured),
     active: input.active !== false,
@@ -1153,6 +1188,8 @@ export async function updateJobCircularDoc(circularId: string, input: JobCircula
     input.circularKind && VALID_JOB_CIRCULAR_KINDS.includes(input.circularKind) ? input.circularKind : 'govt';
   const applyUrl = sanitizeCircularHttpUrl(input.applyUrl);
   const sourceUrl = sanitizeCircularHttpUrl(input.sourceUrl);
+  const noticePdfUrl = sanitizeCircularHttpUrl(input.noticePdfUrl);
+  const positions = sanitizeCircularPositions(input.positions);
   const path = `job_circulars/${cleanId}`;
   const payload: Record<string, unknown> = {
     title,
@@ -1168,6 +1205,8 @@ export async function updateJobCircularDoc(circularId: string, input: JobCircula
     applyUrl,
     sourceUrl,
     sourceName: truncStr(stripExternalPlatformText(input.sourceName || 'Alljobs (Teletalk)'), 160),
+    noticePdfUrl,
+    positions,
     summary: truncStr(stripExternalPlatformText(input.summary || ''), 2500),
     featured: Boolean(input.featured),
     active: input.active !== false,
@@ -1250,6 +1289,14 @@ export async function publishNewSyncedCircularsBatch(
       sourceUrl = '';
     }
 
+    let noticePdfUrl = '';
+    try {
+      noticePdfUrl = sanitizeCircularHttpUrl(item.noticePdfUrl);
+    } catch {
+      noticePdfUrl = '';
+    }
+    const positions = sanitizeCircularPositions(item.positions);
+
     const data: Record<string, unknown> = {
       id: cleanId,
       title,
@@ -1265,6 +1312,8 @@ export async function publishNewSyncedCircularsBatch(
       applyUrl,
       sourceUrl,
       sourceName: truncStr(stripExternalPlatformText(item.sourceName || 'Auto Sync'), 160),
+      noticePdfUrl,
+      positions,
       summary: truncStr(stripExternalPlatformText(item.summary || ''), 2500),
       featured: Boolean(item.featured),
       active: true,

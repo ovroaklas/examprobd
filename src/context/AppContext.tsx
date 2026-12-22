@@ -2638,6 +2638,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               applyUrl: target.applyUrl,
               sourceUrl: target.sourceUrl,
               sourceName: target.sourceName,
+              noticePdfUrl: target.noticePdfUrl,
+              positions: target.positions,
               syncSourceId: target.syncSourceId,
               summary: target.summary,
               featured: target.featured,

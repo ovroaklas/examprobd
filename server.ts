@@ -10,6 +10,7 @@ import { preprocessPdfTextForAi, stripLeadingQuestionNumber } from './src/utils/
 import { sanitizeTitleOrSource, stripExternalPlatformText } from './src/utils/platformSanitizer.ts';
 import {
   fetchCircularDetail,
+  fetchExternalPdfSafe,
   getDhakaClock,
   JobCircularSyncService,
   validateSafeExternalUrl,
@@ -638,17 +639,56 @@ async function startServer() {
   app.post('/api/job-circulars/detail', async (req, res) => {
     setNoStoreHeaders(res);
     try {
-      const id = typeof req.body?.id === 'string' ? req.body.id.trim().slice(0, 128) : '';
-      const applyUrl = typeof req.body?.applyUrl === 'string' ? req.body.applyUrl.trim().slice(0, 600) : '';
-      const sourceUrl = typeof req.body?.sourceUrl === 'string' ? req.body.sourceUrl.trim().slice(0, 600) : '';
-      const syncSourceId =
-        typeof req.body?.syncSourceId === 'string' ? req.body.syncSourceId.trim().slice(0, 128) : '';
-      const detail = await fetchCircularDetail({ id, applyUrl, sourceUrl, syncSourceId });
+      const b = (req.body || {}) as Record<string, unknown>;
+      const str = (key: string, max: number) => (typeof b[key] === 'string' ? String(b[key]).trim().slice(0, max) : '');
+      const rawKind = str('circularKind', 24);
+      const circularKind = ['govt', 'private', 'admit_card', 'notice'].includes(rawKind)
+        ? (rawKind as 'govt' | 'private' | 'admit_card' | 'notice')
+        : undefined;
+      const snap = jobSyncService.getSnapshot();
+      const detail = await fetchCircularDetail({
+        id: str('id', 128),
+        title: str('title', 220),
+        organization: str('organization', 200),
+        deadline: str('deadline', 32),
+        vacancies: str('vacancies', 80),
+        qualification: str('qualification', 400),
+        applicationFee: str('applicationFee', 120),
+        salaryGrade: str('salaryGrade', 120),
+        circularKind,
+        applyUrl: str('applyUrl', 600),
+        sourceUrl: str('sourceUrl', 600),
+        noticePdfUrl: str('noticePdfUrl', 600),
+        syncSourceId: str('syncSourceId', 128),
+        allCirculars: snap.circulars,
+      });
       res.json({ ok: true, detail });
     } catch (err) {
       res.status(400).json({
         ok: false,
         error: err instanceof Error ? err.message : 'সার্কুলারের বিস্তারিত লোড করা যায়নি।',
+      });
+    }
+  });
+
+  app.get('/api/job-circulars/pdf', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!rawUrl || !/^https?:\/\/.+/i.test(rawUrl)) {
+      res.status(400).json({ ok: false, error: 'সঠিক PDF লিংক প্রদান করা হয়নি।' });
+      return;
+    }
+    try {
+      const { buffer, contentType, filename } = await fetchExternalPdfSafe(rawUrl);
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'public, max-age=1800');
+      res.setHeader('Content-Length', String(buffer.length));
+      res.end(buffer);
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'আসল PDF ফাইল লোড করা যায়নি।',
       });
     }
   });

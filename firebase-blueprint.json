@@ -700,6 +700,8 @@
         "applyUrl": { "type": "string", "maxLength": 600 },
         "sourceUrl": { "type": "string", "maxLength": 600 },
         "sourceName": { "type": "string", "maxLength": 160 },
+        "noticePdfUrl": { "type": "string", "maxLength": 600 },
+        "positions": { "type": "array" },
         "syncSourceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "summary": { "type": "string", "maxLength": 2500 },
         "featured": { "type": "boolean" },

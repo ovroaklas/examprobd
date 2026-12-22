@@ -63,6 +63,15 @@ export type JobCircularCategory =
 
 export type JobCircularKind = 'govt' | 'private' | 'admit_card' | 'notice';
 
+export interface JobCircularPosition {
+  postName: string;
+  vacancies: string;
+  qualification: string;
+  applicationFee: string;
+  salaryGrade?: string;
+  applyUrl?: string;
+}
+
 export interface JobCircular {
   id: string;
   title: string;
@@ -78,6 +87,8 @@ export interface JobCircular {
   applyUrl: string;
   sourceUrl: string;
   sourceName: string;
+  noticePdfUrl?: string;
+  positions?: JobCircularPosition[];
   syncSourceId?: string;
   summary: string;
   featured: boolean;
