@@ -180,6 +180,7 @@ export const AdminJobCircularManager: React.FC = () => {
   const [saveSyncedToCloud, setSaveSyncedToCloud] = useState(false);
   const [notifyAfterSync, setNotifyAfterSync] = useState(false);
   const [listFilter, setListFilter] = useState<'all' | 'synced' | 'manual'>('all');
+  const [batchUpdatingRows, setBatchUpdatingRows] = useState(false);
 
   const kindLabels: Record<JobCircularKind, string> = {
     govt: bn('সরকারি চাকরি', 'Government'),
@@ -521,6 +522,160 @@ export const AdminJobCircularManager: React.FC = () => {
       }
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleBatchUpdateCircularRows = async () => {
+    if (batchUpdatingRows) return;
+    const targets = allJobCirculars.filter((c) => !c.id.startsWith('sync_'));
+    if (targets.length === 0) {
+      showToast(
+        bn('আপডেট করার মতো ম্যানুয়াল সার্কুলার পাওয়া যায়নি।', 'No stored circulars found to update.'),
+        'error'
+      );
+      return;
+    }
+
+    setBatchUpdatingRows(true);
+    let updatedCount = 0;
+    let skippedCount = 0;
+
+    try {
+      for (const item of targets) {
+        const currentPositions = Array.isArray(item.positions) ? item.positions : [];
+        const parsedSummary = parsePositionsFromSummary(item.summary, {
+          fallbackFee: item.applicationFee,
+          fallbackQualification: item.qualification,
+          fallbackSalary: item.salaryGrade,
+          applyUrl: item.applyUrl,
+        });
+
+        type FetchedDetailPayload = {
+          positions?: JobCircularPosition[];
+          applicationFee?: string;
+          educationRequirements?: string;
+          salaryRange?: string;
+          vacancies?: string;
+          noticePdfUrl?: string;
+        };
+
+        let detail: FetchedDetailPayload | null = null;
+
+        try {
+          const resp = await fetch('/api/job-circulars/detail', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              id: item.id,
+              title: item.title,
+              organization: item.organization,
+              deadline: item.deadline,
+              vacancies: item.vacancies,
+              qualification: item.qualification,
+              applicationFee: item.applicationFee,
+              salaryGrade: item.salaryGrade,
+              summary: item.summary,
+              circularKind: item.circularKind || 'govt',
+              applyUrl: item.applyUrl,
+              sourceUrl: item.sourceUrl,
+              noticePdfUrl: item.noticePdfUrl || '',
+            }),
+          });
+          if (resp.ok) {
+            const json = (await resp.json()) as { detail?: FetchedDetailPayload };
+            detail = json?.detail ?? null;
+          }
+        } catch {
+          // continue with local summary parsing
+        }
+
+        const resolvedDetail = detail as FetchedDetailPayload | null;
+        const fetchedPositions = Array.isArray(resolvedDetail?.positions)
+          ? resolvedDetail.positions
+          : [];
+        const bestFee = (item.applicationFee || resolvedDetail?.applicationFee || '').trim();
+        const bestQual = (item.qualification || resolvedDetail?.educationRequirements || '').trim();
+        const bestSalary = (item.salaryGrade || resolvedDetail?.salaryRange || '').trim();
+        const bestVacancies = (item.vacancies || resolvedDetail?.vacancies || '').trim();
+        const bestPdf = (item.noticePdfUrl || resolvedDetail?.noticePdfUrl || '').trim();
+
+        let nextPositions = currentPositions;
+        if (currentPositions.length < 2 && parsedSummary.length >= 2) {
+          nextPositions = parsedSummary;
+        } else if (currentPositions.length < 2 && fetchedPositions.length >= 2) {
+          nextPositions = fetchedPositions;
+        } else if (currentPositions.length === 0 && parsedSummary.length === 1) {
+          nextPositions = parsedSummary;
+        } else if (currentPositions.length === 0 && fetchedPositions.length >= 1) {
+          nextPositions = fetchedPositions;
+        }
+
+        // Fill blank per-row fee/qual/salary using real fetched values where present
+        const sanitizedNext = nextPositions
+          .map((p) => {
+            const cleanApply = (p.applyUrl || '').trim().slice(0, 600);
+            const fee = (p.applicationFee || bestFee).trim().slice(0, 160);
+            const qual = (p.qualification || bestQual).trim().slice(0, 500);
+            const sal = (p.salaryGrade || bestSalary).trim().slice(0, 120);
+            return {
+              postName: p.postName.trim().slice(0, 200),
+              vacancies: (p.vacancies || '').trim().slice(0, 80),
+              qualification: qual,
+              applicationFee: fee,
+              ...(sal ? { salaryGrade: sal } : {}),
+              ...(cleanApply && /^https?:\/\/.+/i.test(cleanApply) ? { applyUrl: cleanApply } : {}),
+            };
+          })
+          .filter((p) => p.postName.length > 0)
+          .slice(0, 60);
+
+        const changed =
+          sanitizedNext.length !== currentPositions.length ||
+          JSON.stringify(sanitizedNext) !== JSON.stringify(currentPositions) ||
+          bestFee !== (item.applicationFee || '').trim() ||
+          bestQual !== (item.qualification || '').trim() ||
+          bestSalary !== (item.salaryGrade || '').trim() ||
+          bestVacancies !== (item.vacancies || '').trim() ||
+          bestPdf !== (item.noticePdfUrl || '').trim();
+
+        if (!changed) {
+          skippedCount += 1;
+          continue;
+        }
+
+        const ok = await updateJobCircular(item.id, {
+          title: item.title,
+          organization: item.organization,
+          category: item.category,
+          circularKind: item.circularKind || 'govt',
+          vacancies: bestVacancies,
+          qualification: bestQual,
+          salaryGrade: bestSalary,
+          applicationFee: bestFee,
+          startDate: item.startDate,
+          deadline: item.deadline,
+          applyUrl: item.applyUrl,
+          sourceUrl: item.sourceUrl,
+          sourceName: item.sourceName,
+          noticePdfUrl: bestPdf,
+          summary: item.summary,
+          featured: item.featured,
+          active: item.active,
+          positions: sanitizedNext,
+        });
+        if (ok) updatedCount += 1;
+        else skippedCount += 1;
+      }
+
+      showToast(
+        bn(
+          `${updatedCount} টি সার্কুলারের পদের তথ্য আপডেট হয়েছে${skippedCount ? ` (${skippedCount} টি অপরিবর্তিত)` : ''}।`,
+          `Updated ${updatedCount} circulars${skippedCount ? ` (${skippedCount} unchanged)` : ''}.`
+        ),
+        updatedCount > 0 ? 'success' : 'error'
+      );
+    } finally {
+      setBatchUpdatingRows(false);
     }
   };
 
@@ -1213,7 +1368,24 @@ export const AdminJobCircularManager: React.FC = () => {
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={batchUpdatingRows}
+              onClick={() => void handleBatchUpdateCircularRows()}
+              className="min-h-[34px] px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/45 text-amber-200 text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-60"
+            >
+              {batchUpdatingRows ? (
+                <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+              ) : (
+                <RefreshCw className="w-3 h-3 shrink-0" />
+              )}
+              <span>
+                {batchUpdatingRows
+                  ? bn('আপডেট হচ্ছে...', 'Updating...')
+                  : bn('সব রো আপডেট', 'Sync All Rows')}
+              </span>
+            </button>
             {(
               [
                 { id: 'all', label: bn('সবগুলো', 'All') },
@@ -1225,7 +1397,7 @@ export const AdminJobCircularManager: React.FC = () => {
                 key={tab.id}
                 type="button"
                 onClick={() => setListFilter(tab.id)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-bold border transition-colors whitespace-nowrap ${
                   listFilter === tab.id
                     ? 'bg-emerald-600 border-emerald-500 text-white'
                     : 'bg-[#062317] border-[#1e5c42]/70 text-slate-300 hover:text-white'
@@ -1250,30 +1422,30 @@ export const AdminJobCircularManager: React.FC = () => {
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-2xl border border-[#1f6246] bg-[#062317]">
-            <table className="w-full min-w-[820px] text-left border-collapse text-xs">
+          <div className="overflow-x-auto rounded-xl border border-[#1f6246] bg-[#062317]">
+            <table className="w-full min-w-[360px] sm:min-w-[660px] text-left border-collapse text-[11px] sm:text-xs">
               <thead>
                 <tr className="bg-[#0e422c] text-emerald-100 border-b-2 border-[#23704f]">
-                  <th className="w-12 border-r border-[#1f6246] px-2.5 py-3 text-center font-extrabold whitespace-nowrap">
+                  <th className="w-7 sm:w-10 border-r border-[#1f6246] px-1 py-2 text-center font-extrabold whitespace-nowrap">
                     {bn('ক্র.', 'SL')}
                   </th>
-                  <th className="min-w-[260px] border-r border-[#1f6246] px-3 py-3 font-extrabold whitespace-nowrap">
-                    {bn('সার্কুলার ও প্রতিষ্ঠান', 'Circular & Organization')}
+                  <th className="min-w-[130px] sm:min-w-[220px] border-r border-[#1f6246] px-1.5 sm:px-2.5 py-2 font-extrabold whitespace-nowrap">
+                    {bn('সার্কুলার ও প্রতিষ্ঠান', 'Circular')}
                   </th>
-                  <th className="w-28 border-r border-[#1f6246] px-2.5 py-3 text-center font-extrabold whitespace-nowrap">
-                    {bn('পদ / রো', 'Rows')}
+                  <th className="w-12 sm:w-20 border-r border-[#1f6246] px-1 py-2 text-center font-extrabold whitespace-nowrap">
+                    {bn('রো', 'Rows')}
                   </th>
-                  <th className="w-28 border-r border-[#1f6246] px-2.5 py-3 text-center font-extrabold whitespace-nowrap">
+                  <th className="hidden md:table-cell w-24 border-r border-[#1f6246] px-2 py-2 text-center font-extrabold whitespace-nowrap">
                     {bn('ধরন', 'Type')}
                   </th>
-                  <th className="w-32 border-r border-[#1f6246] px-2.5 py-3 text-center font-extrabold whitespace-nowrap">
-                    {bn('শেষ তারিখ', 'Deadline')}
+                  <th className="w-[74px] sm:w-24 border-r border-[#1f6246] px-1 py-2 text-center font-extrabold whitespace-nowrap">
+                    {bn('শেষ', 'Due')}
                   </th>
-                  <th className="w-24 border-r border-[#1f6246] px-2.5 py-3 text-center font-extrabold whitespace-nowrap">
+                  <th className="hidden sm:table-cell w-20 border-r border-[#1f6246] px-1.5 py-2 text-center font-extrabold whitespace-nowrap">
                     {bn('অবস্থা', 'Status')}
                   </th>
-                  <th className="w-48 px-2.5 py-3 text-center font-extrabold whitespace-nowrap">
-                    {bn('কাজ', 'Actions')}
+                  <th className="w-[96px] sm:w-36 px-1 py-2 text-center font-extrabold whitespace-nowrap">
+                    {bn('কাজ', 'Act')}
                   </th>
                 </tr>
               </thead>
@@ -1295,18 +1467,16 @@ export const AdminJobCircularManager: React.FC = () => {
                         item.active ? '' : 'opacity-70'
                       }`}
                     >
-                      <td className="border-r border-[#195039] px-2.5 py-2.5 text-center font-bold tabular-nums text-emerald-300">
+                      <td className="border-r border-[#195039] px-1 py-1.5 text-center font-bold tabular-nums text-emerald-300">
                         {idx + 1}
                       </td>
-                      <td className="border-r border-[#195039] px-3 py-2.5">
-                        <div className="font-bold text-white leading-snug">{item.title}</div>
-                        <div className="text-[11px] text-emerald-300/90 mt-0.5 flex flex-wrap items-center gap-x-1.5">
+                      <td className="border-r border-[#195039] px-1.5 sm:px-2.5 py-1.5">
+                        <div className="font-bold text-white leading-snug break-words">{item.title}</div>
+                        <div className="text-[10px] sm:text-[11px] text-emerald-300/90 mt-0.5 flex flex-wrap items-center gap-x-1">
                           <span>{item.organization}</span>
                           <span className="text-slate-500">·</span>
                           <span className={isSynced ? 'text-emerald-200/80' : 'text-indigo-200/80'}>
-                            {isSynced
-                              ? `${bn('অটো-সিংক', 'Auto-Sync')}`
-                              : bn('ম্যানুয়াল', 'Manual')}
+                            {isSynced ? bn('সিংক', 'Sync') : bn('ম্যানুয়াল', 'Manual')}
                           </span>
                           {item.noticePdfUrl && (
                             <>
@@ -1316,21 +1486,19 @@ export const AdminJobCircularManager: React.FC = () => {
                           )}
                         </div>
                       </td>
-                      <td className="border-r border-[#195039] px-2.5 py-2.5 text-center font-extrabold tabular-nums whitespace-nowrap">
+                      <td className="border-r border-[#195039] px-1 py-1.5 text-center font-extrabold tabular-nums whitespace-nowrap">
                         {rowCount > 0 ? (
-                          <span className="text-amber-300">
-                            {bn(`${rowCount} টি`, `${rowCount}`)}
-                          </span>
+                          <span className="text-amber-300">{bn(`${rowCount}`, `${rowCount}`)}</span>
                         ) : (
                           <span className="text-slate-400 font-medium">
                             {item.vacancies || '—'}
                           </span>
                         )}
                       </td>
-                      <td className="border-r border-[#195039] px-2.5 py-2.5 text-center text-purple-200 font-semibold whitespace-nowrap">
+                      <td className="hidden md:table-cell border-r border-[#195039] px-2 py-1.5 text-center text-purple-200 font-semibold whitespace-nowrap">
                         {kindLabels[item.circularKind || 'govt']}
                       </td>
-                      <td className="border-r border-[#195039] px-2.5 py-2.5 text-center tabular-nums whitespace-nowrap">
+                      <td className="border-r border-[#195039] px-1 py-1.5 text-center tabular-nums whitespace-nowrap">
                         <span
                           className={
                             daysLeft !== null && daysLeft < 0
@@ -1341,10 +1509,10 @@ export const AdminJobCircularManager: React.FC = () => {
                           {item.deadline}
                         </span>
                       </td>
-                      <td className="border-r border-[#195039] px-2.5 py-2.5 text-center whitespace-nowrap">
+                      <td className="hidden sm:table-cell border-r border-[#195039] px-1.5 py-1.5 text-center whitespace-nowrap">
                         {item.active ? (
                           <span className="text-emerald-300 font-bold inline-flex items-center gap-1">
-                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                            <CheckCircle2 className="w-3 h-3 shrink-0" />
                             {bn('সক্রিয়', 'Active')}
                           </span>
                         ) : (
@@ -1353,16 +1521,17 @@ export const AdminJobCircularManager: React.FC = () => {
                           </span>
                         )}
                       </td>
-                      <td className="px-2.5 py-2 text-center whitespace-nowrap">
-                        <div className="inline-flex items-center justify-center gap-1.5">
+                      <td className="px-1 py-1 text-center whitespace-nowrap">
+                        <div className="inline-flex items-center justify-center gap-1">
                           <button
                             type="button"
                             disabled={isBusy}
                             onClick={() => startEdit(item)}
-                            className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#0b3624] hover:bg-[#145439] border border-[#1e5c42] text-xs font-bold text-indigo-200 inline-flex items-center gap-1 whitespace-nowrap"
+                            aria-label={bn('এডিট', 'Edit')}
+                            className="min-h-[30px] px-1.5 sm:px-2 py-1 rounded-md bg-[#0b3624] hover:bg-[#145439] border border-[#1e5c42] text-[11px] font-bold text-indigo-200 inline-flex items-center gap-0.5 whitespace-nowrap"
                           >
-                            <Edit3 className="w-3.5 h-3.5 shrink-0" />
-                            <span>{bn('এডিট', 'Edit')}</span>
+                            <Edit3 className="w-3 h-3 shrink-0" />
+                            <span className="hidden sm:inline">{bn('এডিট', 'Edit')}</span>
                           </button>
 
                           <button
@@ -1370,29 +1539,29 @@ export const AdminJobCircularManager: React.FC = () => {
                             disabled={isBusy}
                             onClick={() => void handleToggle(item.id, !item.active)}
                             aria-label={item.active ? bn('লুকান', 'Pause') : bn('চালু করুন', 'Activate')}
-                            className="w-8 h-8 rounded-lg bg-[#0b3624] hover:bg-[#145439] border border-[#1e5c42] text-slate-200 inline-flex items-center justify-center disabled:opacity-50"
+                            className="w-7 h-7 rounded-md bg-[#0b3624] hover:bg-[#145439] border border-[#1e5c42] text-slate-200 inline-flex items-center justify-center disabled:opacity-50"
                           >
                             {item.active ? (
-                              <EyeOff className="w-3.5 h-3.5" />
+                              <EyeOff className="w-3 h-3" />
                             ) : (
-                              <Eye className="w-3.5 h-3.5" />
+                              <Eye className="w-3 h-3" />
                             )}
                           </button>
 
                           {confirmDeleteId === item.id ? (
-                            <div className="inline-flex items-center gap-1">
+                            <div className="inline-flex items-center gap-0.5">
                               <button
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => void handleDelete(item.id)}
-                                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold disabled:opacity-50 whitespace-nowrap"
+                                className="min-h-[28px] px-1.5 py-0.5 rounded bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-bold disabled:opacity-50 whitespace-nowrap"
                               >
-                                {isBusy ? '...' : bn('মুছুন', 'Confirm')}
+                                {isBusy ? '...' : bn('হ্যাঁ', 'Yes')}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteId(null)}
-                                className="min-h-[34px] px-2 py-1 rounded-lg bg-[#0b3624] text-slate-300 text-xs font-semibold whitespace-nowrap"
+                                className="min-h-[28px] px-1.5 py-0.5 rounded bg-[#0b3624] text-slate-300 text-[10px] font-semibold whitespace-nowrap"
                               >
                                 {bn('না', 'No')}
                               </button>
@@ -1403,9 +1572,9 @@ export const AdminJobCircularManager: React.FC = () => {
                               disabled={isBusy}
                               onClick={() => setConfirmDeleteId(item.id)}
                               aria-label={bn('মুছে ফেলুন', 'Delete circular')}
-                              className="w-8 h-8 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-200 inline-flex items-center justify-center disabled:opacity-50"
+                              className="w-7 h-7 rounded-md bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-200 inline-flex items-center justify-center disabled:opacity-50"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              <Trash2 className="w-3 h-3" />
                             </button>
                           )}
                         </div>
@@ -1415,11 +1584,11 @@ export const AdminJobCircularManager: React.FC = () => {
                 })}
               </tbody>
               <tfoot>
-                <tr className="bg-[#0d3e2a] border-t-2 border-[#23704f] text-xs font-extrabold text-emerald-100">
-                  <td className="border-r border-[#1f6246] px-2.5 py-2.5 text-center text-emerald-300">
+                <tr className="bg-[#0d3e2a] border-t-2 border-[#23704f] text-[11px] sm:text-xs font-extrabold text-emerald-100">
+                  <td className="border-r border-[#1f6246] px-1 py-2 text-center text-emerald-300">
                     Σ
                   </td>
-                  <td colSpan={6} className="px-3 py-2.5 text-white tabular-nums">
+                  <td colSpan={6} className="px-2 py-2 text-white tabular-nums">
                     {bn(
                       `মোট: ${filteredCirculars.length} টি সার্কুলার`,
                       `Total: ${filteredCirculars.length} circulars`

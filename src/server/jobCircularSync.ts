@@ -460,7 +460,7 @@ async function syncAlljobsOfficial(source: SyncSourceDescriptor): Promise<JobCir
         category,
         circularKind: 'govt',
         vacancies: vacancy,
-        qualification: cleanText(j.job_title && j.job_title_bn ? String(j.job_title) : '', 400),
+        qualification: '',
         salaryGrade: '',
         applicationFee: '',
         startDate,
@@ -512,7 +512,7 @@ async function syncAlljobsOfficial(source: SyncSourceDescriptor): Promise<JobCir
         category: detectCategory(`${title} ${orgName}`, 'other'),
         circularKind: 'private',
         vacancies: cleanText(j.vacancy ? `${j.vacancy} টি` : '', 80),
-        qualification: cleanText(j.job_title && j.job_title_bn ? String(j.job_title) : '', 400),
+        qualification: '',
         salaryGrade: '',
         applicationFee: '',
         startDate: j.published_date ? toIsoDate(j.published_date, 0) : '',
@@ -693,7 +693,7 @@ async function syncBdjobs(
     const vacancies = Number.isFinite(vacCount) && vacCount > 0 ? cleanText(`${vacCount} টি`, 80) : '';
 
     const eduRec = cleanText(j.eduRec || '', 400);
-    const qualification = eduRec || (titleBn && titleEn && titleBn !== titleEn ? titleEn : '');
+    const qualification = eduRec;
 
     const rawSalary = String(j.Salary || '').trim();
     const salaryGrade =
@@ -1789,6 +1789,7 @@ export async function fetchCircularDetail(input: {
             qualification: input.qualification,
             applicationFee: detectedFee,
             salaryGrade: input.salaryGrade,
+            summary: input.summary,
           },
           pool,
           detectedFee,
@@ -1911,6 +1912,7 @@ export async function fetchCircularDetail(input: {
                 qualification: eduReq || input.qualification,
                 applicationFee: feeFound || pdfMeta.extractedFee || '',
                 salaryGrade: salaryRange,
+                summary: input.summary,
               },
               pool,
               feeFound || pdfMeta.extractedFee || '',

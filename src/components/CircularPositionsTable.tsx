@@ -116,8 +116,19 @@ export const CircularPositionsTable: React.FC<CircularPositionsTableProps> = ({
     [positions, defaultFee, defaultSalary]
   );
 
+  // Only show optional/detail columns when at least one row has real data so mobile screens stay tight
+  const showQualColumn = useMemo(
+    () => indexedRows.some((r) => r.cleanQual.length > 0),
+    [indexedRows]
+  );
+
   const showSalaryColumn = useMemo(
     () => indexedRows.some((r) => r.rowSalary.length > 0),
+    [indexedRows]
+  );
+
+  const showFeeColumn = useMemo(
+    () => indexedRows.some((r) => r.rowFee.length > 0),
     [indexedRows]
   );
 
@@ -169,12 +180,12 @@ export const CircularPositionsTable: React.FC<CircularPositionsTableProps> = ({
 
   const renderSortIcon = (key: SortKey) => {
     if (sortKey !== key) {
-      return <ArrowUpDown className="w-3.5 h-3.5 text-emerald-300/60 shrink-0" />;
+      return <ArrowUpDown className="w-3 h-3 text-emerald-300/60 shrink-0" />;
     }
     return sortDir === 'asc' ? (
-      <ArrowUp className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+      <ArrowUp className="w-3 h-3 text-amber-300 shrink-0" />
     ) : (
-      <ArrowDown className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+      <ArrowDown className="w-3 h-3 text-amber-300 shrink-0" />
     );
   };
 
@@ -208,28 +219,42 @@ export const CircularPositionsTable: React.FC<CircularPositionsTableProps> = ({
     scrollRef.current?.releasePointerCapture?.(e.pointerId);
   };
 
-  const totalColumns = 5 + (showSalaryColumn ? 1 : 0) + (showApplyColumn ? 1 : 0);
+  const totalColumns =
+    3 +
+    (showQualColumn ? 1 : 0) +
+    (showSalaryColumn ? 1 : 0) +
+    (showFeeColumn ? 1 : 0) +
+    (showApplyColumn ? 1 : 0);
+
+  const tableMinWidthClass =
+    totalColumns >= 6
+      ? 'min-w-[490px] sm:min-w-full'
+      : totalColumns === 5
+        ? 'min-w-[390px] sm:min-w-full'
+        : 'min-w-0';
+
+  const hasMissingDetails = hasPdf && (!showQualColumn || !showFeeColumn);
 
   return (
-    <section id="circular-positions-chart" className="space-y-3">
+    <section id="circular-positions-chart" className="space-y-2.5">
       {indexedRows.length >= 6 && (
         <div className="flex justify-end">
-          <div className="relative w-full sm:w-64">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <div className="relative w-full sm:w-56">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={filterText}
               onChange={(e) => setFilterText(e.target.value)}
               placeholder={bn('পদ খুঁজুন...', 'Search post...')}
               aria-label={bn('পদের তালিকা ফিল্টার করুন', 'Filter positions table')}
-              className="w-full min-h-[44px] sm:min-h-[40px] pl-9 pr-9 py-1.5 rounded-xl bg-[#062317] border border-[#1e5c42] text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-400"
+              className="w-full min-h-[38px] pl-8 pr-8 py-1 rounded-xl bg-[#062317] border border-[#1e5c42] text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-400"
             />
             {filterText && (
               <button
                 type="button"
                 onClick={() => setFilterText('')}
                 aria-label={bn('সার্চ মুছুন', 'Clear search')}
-                className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-white absolute right-1.5 top-1/2 -translate-y-1/2"
+                className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-white absolute right-1 top-1/2 -translate-y-1/2"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -238,7 +263,7 @@ export const CircularPositionsTable: React.FC<CircularPositionsTableProps> = ({
         </div>
       )}
 
-      {/* Unified Draggable Column & Row Table — Entire Table Slides Left/Right Together */}
+      {/* Compact Mobile-First Draggable Table — Entire Table Slides Left/Right Together */}
       <div
         ref={scrollRef}
         onPointerDown={handlePointerDown}
@@ -246,21 +271,21 @@ export const CircularPositionsTable: React.FC<CircularPositionsTableProps> = ({
         onPointerUp={handlePointerEnd}
         onPointerCancel={handlePointerEnd}
         onPointerLeave={handlePointerEnd}
-        className={`overflow-x-auto rounded-2xl border border-[#1f6246] bg-[#062317] shadow-inner select-none sm:select-text ${
+        className={`overflow-x-auto rounded-xl border border-[#1f6246] bg-[#062317] select-none sm:select-text ${
           isDragging ? 'cursor-grabbing select-none' : 'cursor-grab'
         }`}
       >
-        <table className="w-full min-w-[680px] text-left border-collapse text-xs sm:text-[13px]">
+        <table className={`w-full ${tableMinWidthClass} text-left border-collapse text-[11px] sm:text-xs`}>
           <thead>
             <tr className="bg-[#0e422c] text-emerald-100 border-b-2 border-[#23704f]">
               <th
                 scope="col"
-                className="w-14 border-r border-[#1f6246] p-0 text-center whitespace-nowrap"
+                className="w-7 sm:w-10 border-r border-[#1f6246] p-0 text-center whitespace-nowrap"
               >
                 <button
                   type="button"
                   onClick={() => toggleSort('index')}
-                  className="w-full min-h-[46px] px-2.5 py-2.5 font-extrabold inline-flex items-center justify-center gap-1 hover:bg-[#145439] transition-colors whitespace-nowrap"
+                  className="w-full min-h-[38px] px-1 sm:px-2 py-1.5 font-extrabold inline-flex items-center justify-center gap-0.5 hover:bg-[#145439] transition-colors whitespace-nowrap"
                 >
                   <span>{bn('ক্র.', 'SL')}</span>
                   {renderSortIcon('index')}
@@ -268,56 +293,72 @@ export const CircularPositionsTable: React.FC<CircularPositionsTableProps> = ({
               </th>
               <th
                 scope="col"
-                className="min-w-[210px] border-r border-[#1f6246] p-0"
+                className="min-w-[100px] sm:min-w-[155px] border-r border-[#1f6246] p-0"
               >
                 <button
                   type="button"
                   onClick={() => toggleSort('postName')}
-                  className="w-full min-h-[46px] px-3.5 py-2.5 font-extrabold inline-flex items-center justify-between gap-1.5 text-left hover:bg-[#145439] transition-colors whitespace-nowrap"
+                  className="w-full min-h-[38px] px-1.5 sm:px-2.5 py-1.5 font-extrabold inline-flex items-center justify-between gap-1 text-left hover:bg-[#145439] transition-colors whitespace-nowrap"
                 >
-                  <span>{bn('পদের নাম', 'Post Name')}</span>
+                  <span>{bn('পদের নাম', 'Post')}</span>
                   {renderSortIcon('postName')}
                 </button>
               </th>
               <th
                 scope="col"
-                className="min-w-[105px] border-r border-[#1f6246] p-0 text-center whitespace-nowrap"
+                className={`w-11 sm:w-16 p-0 text-center whitespace-nowrap ${
+                  totalColumns > 3 ? 'border-r border-[#1f6246]' : ''
+                }`}
               >
                 <button
                   type="button"
                   onClick={() => toggleSort('vacancies')}
-                  className="w-full min-h-[46px] px-3 py-2.5 font-extrabold inline-flex items-center justify-center gap-1 hover:bg-[#145439] transition-colors whitespace-nowrap"
+                  className="w-full min-h-[38px] px-1 sm:px-2 py-1.5 font-extrabold inline-flex items-center justify-center gap-0.5 hover:bg-[#145439] transition-colors whitespace-nowrap"
                 >
-                  <span>{bn('পদসংখ্যা', 'Vacancies')}</span>
+                  <span className="sm:hidden">{bn('পদ', 'No.')}</span>
+                  <span className="hidden sm:inline">{bn('পদসংখ্যা', 'Vacancies')}</span>
                   {renderSortIcon('vacancies')}
                 </button>
               </th>
-              <th
-                scope="col"
-                className="min-w-[200px] border-r border-[#1f6246] px-3.5 py-3 font-extrabold whitespace-nowrap"
-              >
-                {bn('আবেদন যোগ্যতা', 'Eligibility')}
-              </th>
+              {showQualColumn && (
+                <th
+                  scope="col"
+                  className={`min-w-[96px] sm:min-w-[150px] px-1.5 sm:px-2.5 py-2 font-extrabold whitespace-nowrap ${
+                    showSalaryColumn || showFeeColumn || showApplyColumn
+                      ? 'border-r border-[#1f6246]'
+                      : ''
+                  }`}
+                >
+                  <span className="sm:hidden">{bn('যোগ্যতা', 'Qual.')}</span>
+                  <span className="hidden sm:inline">{bn('আবেদন যোগ্যতা', 'Eligibility')}</span>
+                </th>
+              )}
               {showSalaryColumn && (
                 <th
                   scope="col"
-                  className="min-w-[140px] border-r border-[#1f6246] px-3.5 py-3 font-extrabold whitespace-nowrap"
+                  className={`w-[72px] sm:w-[110px] px-1.5 sm:px-2.5 py-2 font-extrabold whitespace-nowrap ${
+                    showFeeColumn || showApplyColumn ? 'border-r border-[#1f6246]' : ''
+                  }`}
                 >
-                  {bn('বেতন / গ্রেড', 'Salary / Grade')}
+                  <span className="sm:hidden">{bn('বেতন', 'Pay')}</span>
+                  <span className="hidden sm:inline">{bn('বেতন / গ্রেড', 'Salary')}</span>
                 </th>
               )}
-              <th
-                scope="col"
-                className={`min-w-[120px] px-3.5 py-3 font-extrabold whitespace-nowrap ${
-                  showApplyColumn ? 'border-r border-[#1f6246]' : ''
-                }`}
-              >
-                {bn('আবেদন ফি', 'Fee')}
-              </th>
+              {showFeeColumn && (
+                <th
+                  scope="col"
+                  className={`w-[60px] sm:w-[92px] px-1.5 sm:px-2.5 py-2 font-extrabold text-center whitespace-nowrap ${
+                    showApplyColumn ? 'border-r border-[#1f6246]' : ''
+                  }`}
+                >
+                  <span className="sm:hidden">{bn('ফি', 'Fee')}</span>
+                  <span className="hidden sm:inline">{bn('আবেদন ফি', 'Fee')}</span>
+                </th>
+              )}
               {showApplyColumn && (
                 <th
                   scope="col"
-                  className="min-w-[96px] px-3 py-3 font-extrabold text-center whitespace-nowrap"
+                  className="w-[56px] sm:w-[76px] px-1 sm:px-2 py-2 font-extrabold text-center whitespace-nowrap"
                 >
                   {bn('আবেদন', 'Apply')}
                 </th>
@@ -330,7 +371,7 @@ export const CircularPositionsTable: React.FC<CircularPositionsTableProps> = ({
               <tr>
                 <td
                   colSpan={totalColumns}
-                  className="py-8 px-4 text-center text-slate-300 text-xs sm:text-sm"
+                  className="py-6 px-3 text-center text-slate-300 text-xs"
                 >
                   {bn('কোনো পদ পাওয়া যায়নি।', 'No matching positions found.')}
                 </td>
@@ -345,86 +386,76 @@ export const CircularPositionsTable: React.FC<CircularPositionsTableProps> = ({
                     key={`${row.postName}-${row.originalIndex}`}
                     className={`${rowBg} hover:bg-[#114c34] border-b border-[#195039] transition-colors align-top`}
                   >
-                    <td className="border-r border-[#195039] px-2.5 py-3 text-center font-bold tabular-nums text-emerald-300">
+                    <td className="border-r border-[#195039] px-1 sm:px-2 py-1.5 sm:py-2 text-center font-bold tabular-nums text-emerald-300">
                       {row.originalIndex + 1}
                     </td>
 
-                    <td className="border-r border-[#195039] px-3.5 py-3 font-bold text-white leading-snug">
+                    <td className="border-r border-[#195039] px-1.5 sm:px-2.5 py-1.5 sm:py-2 font-bold text-white leading-snug break-words">
                       {row.postName}
                     </td>
 
-                    <td className="border-r border-[#195039] px-3 py-3 text-center font-extrabold text-amber-300 tabular-nums whitespace-nowrap">
+                    <td
+                      className={`px-1 sm:px-2 py-1.5 sm:py-2 text-center font-extrabold text-amber-300 tabular-nums whitespace-nowrap ${
+                        totalColumns > 3 ? 'border-r border-[#195039]' : ''
+                      }`}
+                    >
                       {row.vacancies || <span className="text-slate-400 font-medium">—</span>}
                     </td>
 
-                    <td className="border-r border-[#195039] px-3.5 py-3 text-slate-100 leading-relaxed">
-                      {row.cleanQual ? (
-                        <span className="whitespace-pre-wrap">{row.cleanQual}</span>
-                      ) : hasPdf ? (
-                        <button
-                          type="button"
-                          onClick={onJumpToPdf}
-                          className="text-indigo-300 hover:text-indigo-200 underline underline-offset-2 text-xs font-semibold"
-                        >
-                          PDF
-                        </button>
-                      ) : (
-                        <span className="text-slate-400">—</span>
-                      )}
-                    </td>
-
-                    {showSalaryColumn && (
-                      <td className="border-r border-[#195039] px-3.5 py-3 text-emerald-100 tabular-nums leading-snug">
-                        {row.rowSalary ? (
-                          <span>{row.rowSalary}</span>
-                        ) : hasPdf ? (
-                          <button
-                            type="button"
-                            onClick={onJumpToPdf}
-                            className="text-indigo-300 hover:text-indigo-200 underline underline-offset-2 text-xs font-semibold"
-                          >
-                            PDF
-                          </button>
+                    {showQualColumn && (
+                      <td
+                        className={`px-1.5 sm:px-2.5 py-1.5 sm:py-2 text-slate-100 leading-snug break-words ${
+                          showSalaryColumn || showFeeColumn || showApplyColumn
+                            ? 'border-r border-[#195039]'
+                            : ''
+                        }`}
+                      >
+                        {row.cleanQual ? (
+                          <span className="whitespace-pre-wrap">{row.cleanQual}</span>
                         ) : (
                           <span className="text-slate-400">—</span>
                         )}
                       </td>
                     )}
 
-                    <td
-                      className={`px-3.5 py-3 tabular-nums leading-snug ${
-                        showApplyColumn ? 'border-r border-[#195039]' : ''
-                      }`}
-                    >
-                      {row.rowFee ? (
-                        <span className="font-semibold text-white">{row.rowFee}</span>
-                      ) : hasPdf ? (
-                        <button
-                          type="button"
-                          onClick={onJumpToPdf}
-                          className="text-indigo-300 hover:text-indigo-200 underline underline-offset-2 text-xs font-semibold"
-                        >
-                          PDF
-                        </button>
-                      ) : (
-                        <span className="text-slate-400">—</span>
-                      )}
-                    </td>
+                    {showSalaryColumn && (
+                      <td
+                        className={`px-1.5 sm:px-2.5 py-1.5 sm:py-2 text-emerald-100 tabular-nums leading-snug break-words ${
+                          showFeeColumn || showApplyColumn ? 'border-r border-[#195039]' : ''
+                        }`}
+                      >
+                        {row.rowSalary || <span className="text-slate-400">—</span>}
+                      </td>
+                    )}
+
+                    {showFeeColumn && (
+                      <td
+                        className={`px-1.5 sm:px-2 py-1.5 sm:py-2 text-center tabular-nums leading-snug break-words ${
+                          showApplyColumn ? 'border-r border-[#195039]' : ''
+                        }`}
+                      >
+                        {row.rowFee ? (
+                          <span className="font-semibold text-white">{row.rowFee}</span>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                    )}
 
                     {showApplyColumn && (
-                      <td className="px-2.5 py-2.5 text-center align-middle">
+                      <td className="px-1 sm:px-1.5 py-1.5 text-center align-middle">
                         {row.rowApplyUrl ? (
                           <a
                             href={row.rowApplyUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="min-h-[36px] px-3 py-1.5 rounded-lg bg-red-600/90 hover:bg-red-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors"
+                            className="min-h-[30px] px-1.5 sm:px-2.5 py-1 rounded-md bg-red-600/90 hover:bg-red-500 text-white text-[10px] sm:text-xs font-bold inline-flex items-center justify-center gap-0.5 whitespace-nowrap transition-colors"
                           >
                             <span>{bn('আবেদন', 'Apply')}</span>
-                            <ExternalLink className="w-3 h-3 shrink-0" />
+                            <ExternalLink className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0" />
                           </a>
                         ) : (
-                          <span className="text-slate-500 text-xs">—</span>
+                          <span className="text-slate-500">—</span>
                         )}
                       </td>
                     )}
@@ -435,19 +466,35 @@ export const CircularPositionsTable: React.FC<CircularPositionsTableProps> = ({
           </tbody>
 
           <tfoot>
-            <tr className="bg-[#0d3e2a] border-t-2 border-[#23704f] text-xs font-extrabold text-emerald-100">
-              <td className="border-r border-[#1f6246] px-2.5 py-3 text-center text-emerald-300">
+            <tr className="bg-[#0d3e2a] border-t-2 border-[#23704f] text-[11px] sm:text-xs font-extrabold text-emerald-100">
+              <td className="border-r border-[#1f6246] px-1 sm:px-2 py-2 text-center text-emerald-300">
                 Σ
               </td>
-              <td className="border-r border-[#1f6246] px-3.5 py-3 text-white whitespace-nowrap tabular-nums">
-                {bn(`মোট: ${filteredAndSorted.length} টি পদ`, `Total: ${filteredAndSorted.length}`)}
+              <td className="border-r border-[#1f6246] px-1.5 sm:px-2.5 py-2 text-white whitespace-nowrap tabular-nums">
+                {bn(`মোট: ${filteredAndSorted.length} পদ`, `Total: ${filteredAndSorted.length}`)}
               </td>
-              <td className="border-r border-[#1f6246] px-3 py-3 text-center text-amber-300 tabular-nums whitespace-nowrap">
+              <td
+                className={`px-1 sm:px-2 py-2 text-center text-amber-300 tabular-nums whitespace-nowrap ${
+                  totalColumns > 3 ? 'border-r border-[#1f6246]' : ''
+                }`}
+              >
                 {filteredVacancyTotal > 0
-                  ? bn(`${filteredVacancyTotal} টি`, `${filteredVacancyTotal}`)
+                  ? bn(`${filteredVacancyTotal}`, `${filteredVacancyTotal}`)
                   : '—'}
               </td>
-              <td colSpan={totalColumns - 3} className="px-3.5 py-3" />
+              {totalColumns > 3 && (
+                <td colSpan={totalColumns - 3} className="px-2 py-2 text-right">
+                  {hasMissingDetails && (
+                    <button
+                      type="button"
+                      onClick={onJumpToPdf}
+                      className="text-indigo-300 hover:text-indigo-200 underline underline-offset-2 text-[11px] font-bold whitespace-nowrap"
+                    >
+                      {bn('যোগ্যতা ও ফি (PDF)', 'PDF Details')}
+                    </button>
+                  )}
+                </td>
+              )}
             </tr>
           </tfoot>
         </table>

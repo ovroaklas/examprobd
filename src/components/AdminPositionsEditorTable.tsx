@@ -137,54 +137,54 @@ export const AdminPositionsEditorTable: React.FC<AdminPositionsEditorTableProps>
   };
 
   const cellInputClass =
-    'w-full min-h-[42px] px-2.5 py-2 bg-transparent text-xs text-white placeholder-slate-500/80 focus:outline-none focus:bg-[#0f442e] focus:ring-1 focus:ring-inset focus:ring-emerald-400 transition-colors';
+    'w-full min-h-[34px] sm:min-h-[38px] px-1.5 sm:px-2 py-1 bg-transparent text-[11px] sm:text-xs text-white placeholder-slate-500/80 focus:outline-none focus:bg-[#0f442e] focus:ring-1 focus:ring-inset focus:ring-emerald-400 transition-colors';
 
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-2">
       {/* Compact Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-xs sm:text-sm font-extrabold text-amber-300 tabular-nums">
-          {bn(`পদসমূহের চার্ট (${positions.length} টি রো)`, `Positions Table (${positions.length} rows)`)}
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <div className="text-xs font-extrabold text-amber-300 tabular-nums">
+          {bn(`পদসমূহের চার্ট (${positions.length} টি রো)`, `Positions (${positions.length} rows)`)}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           {canExtractFromSummary && (
             <button
               type="button"
               onClick={onExtractFromSummary}
-              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/45 text-xs font-bold text-amber-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              className="min-h-[34px] px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/45 text-[11px] sm:text-xs font-bold text-amber-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
             >
-              <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              <span>{bn('সারাংশ থেকে আনুন', 'Fill from Summary')}</span>
+              <Sparkles className="w-3 h-3 shrink-0" />
+              <span>{bn('সারাংশ থেকে আনুন', 'From Summary')}</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => setBulkOpen((v) => !v)}
-            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#062317] hover:bg-[#114c34] border border-[#1e5c42] text-xs font-bold text-indigo-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+            className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#062317] hover:bg-[#114c34] border border-[#1e5c42] text-[11px] sm:text-xs font-bold text-indigo-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
           >
-            <ClipboardPaste className="w-3.5 h-3.5 shrink-0" />
-            <span>{bn('একসাথে পেস্ট', 'Bulk Paste')}</span>
+            <ClipboardPaste className="w-3 h-3 shrink-0" />
+            <span>{bn('পেস্ট', 'Paste')}</span>
           </button>
           <button
             type="button"
             onClick={addRow}
             disabled={positions.length >= MAX_POSITIONS}
-            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50 transition-colors"
+            className="min-h-[34px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-50 transition-colors"
           >
-            <Plus className="w-3.5 h-3.5 shrink-0" />
-            <span>{bn('রো যুক্ত করুন', 'Add Row')}</span>
+            <Plus className="w-3 h-3 shrink-0" />
+            <span>{bn('রো যোগ', 'Add Row')}</span>
           </button>
         </div>
       </div>
 
       {/* Bulk Paste Drawer */}
       {bulkOpen && (
-        <div className="p-3.5 rounded-xl bg-[#062317] border border-indigo-400/40 space-y-2.5">
+        <div className="p-3 rounded-xl bg-[#062317] border border-indigo-400/40 space-y-2">
           <div className="text-[11px] text-indigo-200 font-medium">
             {bn(
-              'প্রতি লাইনে "|" বা ট্যাব (Excel/Sheets) দিয়ে লিখুন: পদের নাম | পদসংখ্যা | যোগ্যতা | আবেদন ফি | বেতন/গ্রেড | আবেদন লিংক',
-              'One row per line (| or Tab): Post Name | Vacancies | Eligibility | Fee | Salary/Grade | Apply URL'
+              'প্রতি লাইনে "|" বা ট্যাব দিয়ে: পদের নাম | পদসংখ্যা | যোগ্যতা | ফি | বেতন | লিংক',
+              'One row per line (| or Tab): Post | Vacancies | Eligibility | Fee | Salary | URL'
             )}
           </div>
           <textarea
@@ -195,13 +195,13 @@ export const AdminPositionsEditorTable: React.FC<AdminPositionsEditorTableProps>
               'সহকারী পরিচালক | ০৬ টি | স্নাতকোত্তর ডিগ্রি | ২২৩ টাকা | গ্রেড-৯\nমালী | ০২ টি | অষ্টম শ্রেণি পাস | ৫৬ টাকা | গ্রেড-২০',
               'Assistant Director | 06 | Masters Degree | 223 BDT | Grade-9'
             )}
-            className="w-full px-3 py-2 rounded-lg bg-[#0b3624] border border-[#1e5c42] text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-400"
+            className="w-full px-2.5 py-1.5 rounded-lg bg-[#0b3624] border border-[#1e5c42] text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-400"
           />
           <div className="flex justify-end gap-2">
             <button
               type="button"
               onClick={() => setBulkOpen(false)}
-              className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#0b3624] text-xs text-slate-300 font-semibold whitespace-nowrap"
+              className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#0b3624] text-xs text-slate-300 font-semibold whitespace-nowrap"
             >
               {bn('বাতিল', 'Cancel')}
             </button>
@@ -209,15 +209,15 @@ export const AdminPositionsEditorTable: React.FC<AdminPositionsEditorTableProps>
               type="button"
               onClick={handleBulkSubmit}
               disabled={!bulkText.trim()}
-              className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs text-white font-extrabold disabled:opacity-50 whitespace-nowrap"
+              className="min-h-[32px] px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs text-white font-extrabold disabled:opacity-50 whitespace-nowrap"
             >
-              {bn('টেবিলে যুক্ত করুন', 'Import Rows')}
+              {bn('যুক্ত করুন', 'Import')}
             </button>
           </div>
         </div>
       )}
 
-      {/* Unified Draggable Column & Row Spreadsheet Editor — Entire Table Slides Left/Right Together */}
+      {/* Compact Mobile-First Draggable Editable Table */}
       <div
         ref={scrollRef}
         onPointerDown={handlePointerDown}
@@ -225,60 +225,60 @@ export const AdminPositionsEditorTable: React.FC<AdminPositionsEditorTableProps>
         onPointerUp={handlePointerEnd}
         onPointerCancel={handlePointerEnd}
         onPointerLeave={handlePointerEnd}
-        className={`overflow-x-auto rounded-2xl border border-[#1f6246] bg-[#062317] shadow-inner ${
+        className={`overflow-x-auto rounded-xl border border-[#1f6246] bg-[#062317] ${
           isDragging ? 'cursor-grabbing select-none' : 'cursor-grab'
         }`}
       >
-        <table className="w-full min-w-[980px] text-left border-collapse text-xs">
+        <table className="w-full min-w-[560px] sm:min-w-[740px] text-left border-collapse text-[11px] sm:text-xs">
           <thead>
             <tr className="bg-[#0e422c] text-emerald-100 border-b-2 border-[#23704f]">
               <th
                 scope="col"
-                className="w-14 border-r border-[#1f6246] px-2.5 py-3 text-center font-extrabold whitespace-nowrap"
+                className="w-7 sm:w-9 border-r border-[#1f6246] px-1 py-2 text-center font-extrabold whitespace-nowrap"
               >
                 {bn('ক্র.', 'SL')}
               </th>
               <th
                 scope="col"
-                className="min-w-[210px] border-r border-[#1f6246] px-3 py-3 font-extrabold whitespace-nowrap"
+                className="min-w-[115px] sm:min-w-[165px] border-r border-[#1f6246] px-1.5 sm:px-2 py-2 font-extrabold whitespace-nowrap"
               >
-                {bn('পদের নাম *', 'Post Name *')}
+                {bn('পদের নাম *', 'Post *')}
               </th>
               <th
                 scope="col"
-                className="w-28 min-w-[104px] border-r border-[#1f6246] px-2.5 py-3 text-center font-extrabold whitespace-nowrap"
+                className="w-12 sm:w-16 border-r border-[#1f6246] px-1 py-2 text-center font-extrabold whitespace-nowrap"
               >
-                {bn('পদসংখ্যা', 'Vacancies')}
+                {bn('পদ', 'No.')}
               </th>
               <th
                 scope="col"
-                className="min-w-[210px] border-r border-[#1f6246] px-3 py-3 font-extrabold whitespace-nowrap"
+                className="min-w-[110px] sm:min-w-[155px] border-r border-[#1f6246] px-1.5 sm:px-2 py-2 font-extrabold whitespace-nowrap"
               >
-                {bn('আবেদন যোগ্যতা', 'Eligibility')}
+                {bn('যোগ্যতা', 'Qual.')}
               </th>
               <th
                 scope="col"
-                className="min-w-[130px] border-r border-[#1f6246] px-3 py-3 font-extrabold whitespace-nowrap"
+                className="w-[70px] sm:w-[92px] border-r border-[#1f6246] px-1.5 py-2 text-center font-extrabold whitespace-nowrap"
               >
-                {bn('বেতন / গ্রেড', 'Salary / Grade')}
+                {bn('ফি', 'Fee')}
               </th>
               <th
                 scope="col"
-                className="min-w-[125px] border-r border-[#1f6246] px-3 py-3 font-extrabold whitespace-nowrap"
+                className="w-[68px] sm:w-[92px] border-r border-[#1f6246] px-1.5 py-2 font-extrabold whitespace-nowrap"
               >
-                {bn('আবেদন ফি', 'Fee')}
+                {bn('বেতন', 'Pay')}
               </th>
               <th
                 scope="col"
-                className="min-w-[165px] border-r border-[#1f6246] px-3 py-3 font-extrabold whitespace-nowrap"
+                className="w-[78px] sm:w-[110px] border-r border-[#1f6246] px-1.5 py-2 font-extrabold whitespace-nowrap"
               >
-                {bn('আবেদন লিংক', 'Apply URL')}
+                {bn('লিংক', 'URL')}
               </th>
               <th
                 scope="col"
-                className="w-28 px-2 py-3 text-center font-extrabold whitespace-nowrap"
+                className="w-[68px] sm:w-[78px] px-1 py-2 text-center font-extrabold whitespace-nowrap"
               >
-                {bn('সাজানো / মুছুন', 'Order')}
+                {bn('কাজ', 'Act')}
               </th>
             </tr>
           </thead>
@@ -286,17 +286,17 @@ export const AdminPositionsEditorTable: React.FC<AdminPositionsEditorTableProps>
           <tbody>
             {positions.length === 0 ? (
               <tr className="bg-[#062317]">
-                <td colSpan={8} className="py-7 px-4 text-center space-y-2.5">
-                  <div className="text-xs text-slate-300">
+                <td colSpan={8} className="py-5 px-3 text-center space-y-2">
+                  <div className="text-[11px] sm:text-xs text-slate-300">
                     {bn(
-                      'এখনো কোনো পদ যুক্ত করা হয়নি। প্রতিটি আলাদা পদের জন্য একটি করে রো যুক্ত করুন।',
+                      'এখনো কোনো পদ যুক্ত হয়নি। প্রতিটি আলাদা পদের জন্য আলাদা রো যোগ করুন।',
                       'No position rows yet. Add one row per distinct post.'
                     )}
                   </div>
                   <button
                     type="button"
                     onClick={addRow}
-                    className="min-h-[38px] px-4 py-1.5 rounded-xl bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+                    className="min-h-[34px] px-3 py-1 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>{bn('প্রথম পদ যুক্ত করুন', 'Add First Post')}</span>
@@ -311,7 +311,7 @@ export const AdminPositionsEditorTable: React.FC<AdminPositionsEditorTableProps>
                     key={idx}
                     className={`${rowBg} hover:bg-[#0d3b27] border-b border-[#195039] transition-colors align-middle`}
                   >
-                    <td className="border-r border-[#195039] px-2 py-1 text-center font-bold tabular-nums text-emerald-300 select-none">
+                    <td className="border-r border-[#195039] px-1 py-0.5 text-center font-bold tabular-nums text-emerald-300 select-none">
                       {idx + 1}
                     </td>
 
@@ -327,7 +327,7 @@ export const AdminPositionsEditorTable: React.FC<AdminPositionsEditorTableProps>
                             addRow();
                           }
                         }}
-                        placeholder={bn('পদের নাম লিখুন', 'Post name')}
+                        placeholder={bn('নাম', 'Name')}
                         aria-label={bn(`পদ ${idx + 1} এর নাম`, `Post ${idx + 1} name`)}
                         className={`${cellInputClass} font-bold`}
                       />
@@ -339,7 +339,7 @@ export const AdminPositionsEditorTable: React.FC<AdminPositionsEditorTableProps>
                         maxLength={80}
                         value={pos.vacancies}
                         onChange={(e) => updateCell(idx, 'vacancies', e.target.value)}
-                        placeholder={bn('যেমন: ৫টি', 'e.g. 5')}
+                        placeholder={bn('৫টি', '5')}
                         aria-label={bn(`পদ ${idx + 1} এর পদসংখ্যা`, `Post ${idx + 1} vacancies`)}
                         className={`${cellInputClass} text-center font-extrabold text-amber-300 tabular-nums`}
                       />
@@ -351,21 +351,9 @@ export const AdminPositionsEditorTable: React.FC<AdminPositionsEditorTableProps>
                         maxLength={500}
                         value={pos.qualification}
                         onChange={(e) => updateCell(idx, 'qualification', e.target.value)}
-                        placeholder={bn('শিক্ষাগত যোগ্যতা', 'Eligibility')}
+                        placeholder={bn('যোগ্যতা', 'Eligibility')}
                         aria-label={bn(`পদ ${idx + 1} এর যোগ্যতা`, `Post ${idx + 1} eligibility`)}
                         className={`${cellInputClass} text-slate-100`}
-                      />
-                    </td>
-
-                    <td className="border-r border-[#195039] p-0">
-                      <input
-                        type="text"
-                        maxLength={120}
-                        value={pos.salaryGrade || ''}
-                        onChange={(e) => updateCell(idx, 'salaryGrade', e.target.value)}
-                        placeholder={bn('গ্রেড-১৩', 'Grade-13')}
-                        aria-label={bn(`পদ ${idx + 1} এর বেতন`, `Post ${idx + 1} salary`)}
-                        className={`${cellInputClass} text-emerald-100 tabular-nums`}
                       />
                     </td>
 
@@ -375,9 +363,21 @@ export const AdminPositionsEditorTable: React.FC<AdminPositionsEditorTableProps>
                         maxLength={160}
                         value={pos.applicationFee}
                         onChange={(e) => updateCell(idx, 'applicationFee', e.target.value)}
-                        placeholder={bn('১১২ টাকা', '112 BDT')}
+                        placeholder={bn('১১২', '112')}
                         aria-label={bn(`পদ ${idx + 1} এর ফি`, `Post ${idx + 1} fee`)}
-                        className={`${cellInputClass} font-semibold tabular-nums`}
+                        className={`${cellInputClass} text-center font-semibold tabular-nums`}
+                      />
+                    </td>
+
+                    <td className="border-r border-[#195039] p-0">
+                      <input
+                        type="text"
+                        maxLength={120}
+                        value={pos.salaryGrade || ''}
+                        onChange={(e) => updateCell(idx, 'salaryGrade', e.target.value)}
+                        placeholder={bn('গ্রেড', 'Grade')}
+                        aria-label={bn(`পদ ${idx + 1} এর বেতন`, `Post ${idx + 1} salary`)}
+                        className={`${cellInputClass} text-emerald-100 tabular-nums`}
                       />
                     </td>
 
@@ -387,39 +387,39 @@ export const AdminPositionsEditorTable: React.FC<AdminPositionsEditorTableProps>
                         maxLength={600}
                         value={pos.applyUrl || ''}
                         onChange={(e) => updateCell(idx, 'applyUrl', e.target.value)}
-                        placeholder="https://..."
+                        placeholder="https://"
                         aria-label={bn(`পদ ${idx + 1} এর আবেদন লিংক`, `Post ${idx + 1} apply URL`)}
                         className={`${cellInputClass} text-indigo-200`}
                       />
                     </td>
 
-                    <td className="px-1.5 py-1 text-center whitespace-nowrap">
-                      <div className="inline-flex items-center gap-0.5">
+                    <td className="px-0.5 py-0.5 text-center whitespace-nowrap">
+                      <div className="inline-flex items-center">
                         <button
                           type="button"
                           onClick={() => moveRow(idx, -1)}
                           disabled={idx === 0}
                           aria-label={bn('উপরে নিন', 'Move row up')}
-                          className="w-8 h-8 rounded-lg hover:bg-[#145439] text-emerald-200 disabled:opacity-30 inline-flex items-center justify-center transition-colors"
+                          className="w-6 h-6 sm:w-7 sm:h-7 rounded hover:bg-[#145439] text-emerald-200 disabled:opacity-30 inline-flex items-center justify-center transition-colors"
                         >
-                          <ArrowUp className="w-3.5 h-3.5" />
+                          <ArrowUp className="w-3 h-3" />
                         </button>
                         <button
                           type="button"
                           onClick={() => moveRow(idx, 1)}
                           disabled={idx === positions.length - 1}
                           aria-label={bn('নিচে নিন', 'Move row down')}
-                          className="w-8 h-8 rounded-lg hover:bg-[#145439] text-emerald-200 disabled:opacity-30 inline-flex items-center justify-center transition-colors"
+                          className="w-6 h-6 sm:w-7 sm:h-7 rounded hover:bg-[#145439] text-emerald-200 disabled:opacity-30 inline-flex items-center justify-center transition-colors"
                         >
-                          <ArrowDown className="w-3.5 h-3.5" />
+                          <ArrowDown className="w-3 h-3" />
                         </button>
                         <button
                           type="button"
                           onClick={() => removeRow(idx)}
                           aria-label={bn('রো মুছুন', 'Delete row')}
-                          className="w-8 h-8 rounded-lg hover:bg-rose-500/25 text-rose-300 inline-flex items-center justify-center transition-colors"
+                          className="w-6 h-6 sm:w-7 sm:h-7 rounded hover:bg-rose-500/25 text-rose-300 inline-flex items-center justify-center transition-colors"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-3 h-3" />
                         </button>
                       </div>
                     </td>
@@ -430,24 +430,24 @@ export const AdminPositionsEditorTable: React.FC<AdminPositionsEditorTableProps>
           </tbody>
 
           <tfoot>
-            <tr className="bg-[#0d3e2a] border-t-2 border-[#23704f] text-xs font-extrabold text-emerald-100">
-              <td className="border-r border-[#1f6246] px-2 py-2.5 text-center text-emerald-300">
+            <tr className="bg-[#0d3e2a] border-t-2 border-[#23704f] text-[11px] sm:text-xs font-extrabold text-emerald-100">
+              <td className="border-r border-[#1f6246] px-1 py-2 text-center text-emerald-300">
                 Σ
               </td>
-              <td className="border-r border-[#1f6246] px-3 py-2.5 text-white whitespace-nowrap tabular-nums">
-                {bn(`মোট: ${positions.length} টি পদ`, `Total: ${positions.length}`)}
+              <td className="border-r border-[#1f6246] px-1.5 sm:px-2 py-2 text-white whitespace-nowrap tabular-nums">
+                {bn(`মোট: ${positions.length} পদ`, `Total: ${positions.length}`)}
               </td>
-              <td className="border-r border-[#1f6246] px-2.5 py-2.5 text-center text-amber-300 tabular-nums whitespace-nowrap">
-                {totalVacancies > 0 ? bn(`${totalVacancies} টি`, `${totalVacancies}`) : '—'}
+              <td className="border-r border-[#1f6246] px-1 py-2 text-center text-amber-300 tabular-nums whitespace-nowrap">
+                {totalVacancies > 0 ? bn(`${totalVacancies}`, `${totalVacancies}`) : '—'}
               </td>
-              <td colSpan={5} className="px-3 py-2.5 text-right">
+              <td colSpan={5} className="px-2 py-1.5 text-right">
                 <button
                   type="button"
                   onClick={addRow}
                   disabled={positions.length >= MAX_POSITIONS}
-                  className="min-h-[34px] px-3 py-1 rounded-lg bg-[#145439] hover:bg-[#1a6948] text-emerald-100 text-xs font-bold inline-flex items-center gap-1 disabled:opacity-40 whitespace-nowrap transition-colors"
+                  className="min-h-[30px] px-2.5 py-0.5 rounded-md bg-[#145439] hover:bg-[#1a6948] text-emerald-100 text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-40 whitespace-nowrap transition-colors"
                 >
-                  <Plus className="w-3.5 h-3.5" />
+                  <Plus className="w-3 h-3" />
                   <span>{bn('নতুন রো', 'New Row')}</span>
                 </button>
               </td>
