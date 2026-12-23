@@ -10,6 +10,11 @@ import type {
   JobCircularPosition,
 } from '../types.ts';
 import { isCircularExpiredForAutoDelete } from '../utils/jobCircularExpiry.ts';
+import {
+  extractSpecificAgencyHost,
+  isUmbrellaCircularTitle,
+  parsePositionsFromSummary,
+} from '../utils/parseCircularPositions.ts';
 import { stripExternalPlatformText } from '../utils/platformSanitizer.ts';
 
 export interface SyncSourceDescriptor {
@@ -1510,26 +1515,45 @@ function collectSiblingCircularPositions(
     qualification?: string;
     applicationFee?: string;
     salaryGrade?: string;
+    summary?: string;
   },
   pool: JobCircular[],
   fallbackFee: string,
   fallbackEdu: string
 ): JobCircularPosition[] {
+  // 1) Parse structured Bengali "পদসমূহ: ..." list directly from the circular summary (with per-SL fees)
+  const summaryPositions = parsePositionsFromSummary(target.summary, {
+    fallbackFee: target.applicationFee || fallbackFee,
+    fallbackQualification: target.qualification || fallbackEdu,
+    fallbackSalary: target.salaryGrade,
+    applyUrl: target.applyUrl,
+  });
+  if (summaryPositions.length >= 2) {
+    return summaryPositions;
+  }
+
+  // 2) Group sibling synced circulars matching normalized org name OR same specific Teletalk/gov.bd host
   const normOrg = normalizeMatchText(target.organization || '');
+  const targetAgencyHost = extractSpecificAgencyHost(target.applyUrl);
   const normApply = sanitizeHttpUrlOrEmpty(target.applyUrl);
-  const specificApply = normApply && !isGenericPortalRoot(normApply) ? normApply.replace(/\/+$/, '').toLowerCase() : '';
+  const specificApply =
+    normApply && !isGenericPortalRoot(normApply) ? normApply.replace(/\/+$/, '').toLowerCase() : '';
   const targetDeadline = (target.deadline || '').trim();
   const matched: JobCircular[] = [];
 
-  if (normOrg) {
+  if (normOrg || targetAgencyHost) {
     for (const c of pool) {
-      if (normalizeMatchText(c.organization) !== normOrg) continue;
       if (target.circularKind && (c.circularKind || 'govt') !== target.circularKind) continue;
+      const sameOrg = Boolean(normOrg) && normalizeMatchText(c.organization) === normOrg;
+      const cAgencyHost = extractSpecificAgencyHost(c.applyUrl);
+      const sameAgencyHost = Boolean(targetAgencyHost) && Boolean(cAgencyHost) && cAgencyHost === targetAgencyHost;
+      if (!sameOrg && !sameAgencyHost) continue;
+
       const cApply = sanitizeHttpUrlOrEmpty(c.applyUrl).replace(/\/+$/, '').toLowerCase();
       const sameSpecificApply =
         Boolean(specificApply) && Boolean(cApply) && cApply === specificApply;
       const sameDeadline = Boolean(targetDeadline) && c.deadline.trim() === targetDeadline;
-      if (sameSpecificApply || sameDeadline || (target.id && c.id === target.id)) {
+      if (sameSpecificApply || sameAgencyHost || sameDeadline || (target.id && c.id === target.id)) {
         matched.push(c);
       }
     }
@@ -1564,16 +1588,21 @@ function collectSiblingCircularPositions(
     });
   };
 
-  // Put the selected circular's post first so the user sees it immediately, then all sibling posts
-  if (target.title) {
-    pushEntry({
-      postName: target.title,
-      vacancies: target.vacancies,
-      qualification: target.qualification,
-      applicationFee: target.applicationFee,
-      salaryGrade: target.salaryGrade,
-      applyUrl: target.applyUrl,
-    });
+  // Put selected post first ONLY when it isn't an umbrella title covering multiple matched sibling posts
+  const skipUmbrellaTarget = matched.length >= 2 && isUmbrellaCircularTitle(target.title);
+  if (target.title && !skipUmbrellaTarget) {
+    if (summaryPositions.length === 1) {
+      pushEntry(summaryPositions[0]);
+    } else {
+      pushEntry({
+        postName: target.title,
+        vacancies: target.vacancies,
+        qualification: target.qualification,
+        applicationFee: target.applicationFee,
+        salaryGrade: target.salaryGrade,
+        applyUrl: target.applyUrl,
+      });
+    }
   }
 
   for (const c of matched) {
@@ -1637,6 +1666,7 @@ export async function fetchCircularDetail(input: {
   qualification?: string;
   applicationFee?: string;
   salaryGrade?: string;
+  summary?: string;
   circularKind?: JobCircularKind;
   applyUrl?: string;
   sourceUrl?: string;
@@ -1653,7 +1683,7 @@ export async function fetchCircularDetail(input: {
   const cached = circularDetailCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     const refreshedPositions =
-      pool.length > 0
+      pool.length > 0 || input.summary
         ? collectSiblingCircularPositions(
             {
               id: input.id,
@@ -1666,6 +1696,7 @@ export async function fetchCircularDetail(input: {
               qualification: cached.data.educationRequirements || input.qualification,
               applicationFee: cached.data.applicationFee || input.applicationFee,
               salaryGrade: cached.data.salaryRange || input.salaryGrade,
+              summary: input.summary,
             },
             pool,
             cached.data.applicationFee || input.applicationFee || '',
@@ -1947,6 +1978,7 @@ export async function fetchCircularDetail(input: {
       qualification: input.qualification,
       applicationFee: input.applicationFee || pdfMeta.extractedFee || '',
       salaryGrade: input.salaryGrade,
+      summary: input.summary,
     },
     pool,
     input.applicationFee || pdfMeta.extractedFee || '',

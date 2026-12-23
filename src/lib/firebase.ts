@@ -80,7 +80,8 @@ function createFirestoreInstance() {
       return initializeFirestore(
         app,
         {
-          experimentalForceLongPolling: true,
+          experimentalAutoDetectLongPolling: true,
+          ignoreUndefinedProperties: true,
           localCache: persistentLocalCache({
             tabManager: persistentMultipleTabManager(),
           }),
@@ -91,7 +92,10 @@ function createFirestoreInstance() {
       try {
         return initializeFirestore(
           app,
-          { experimentalForceLongPolling: true },
+          {
+            experimentalAutoDetectLongPolling: true,
+            ignoreUndefinedProperties: true,
+          },
           FIRESTORE_DB_ID
         );
       } catch {
@@ -191,7 +195,7 @@ async function testConnection() {
   }
 
   // Retry once after initial browser/IndexedDB handshake settles
-  await new Promise((r) => setTimeout(r, 1500));
+  await new Promise((r) => setTimeout(r, 2000));
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 
   try {
@@ -220,7 +224,13 @@ async function testConnection() {
     }
   }
 }
-void testConnection();
+if (typeof window !== 'undefined') {
+  window.setTimeout(() => {
+    void testConnection();
+  }, 800);
+} else {
+  void testConnection();
+}
 
 export function isFirebaseAdminUser(user: User | null): boolean {
   return Boolean(

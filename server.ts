@@ -655,6 +655,7 @@ async function startServer() {
         qualification: str('qualification', 400),
         applicationFee: str('applicationFee', 120),
         salaryGrade: str('salaryGrade', 120),
+        summary: str('summary', 2500),
         circularKind,
         applyUrl: str('applyUrl', 600),
         sourceUrl: str('sourceUrl', 600),

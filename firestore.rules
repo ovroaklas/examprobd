@@ -671,8 +671,8 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'organization', 'category', 'circularKind', 'vacancies',
           'qualification', 'salaryGrade', 'applicationFee', 'startDate', 'deadline',
-          'applyUrl', 'sourceUrl', 'sourceName', 'syncSourceId', 'summary',
-          'featured', 'active', 'updatedAt'
+          'applyUrl', 'sourceUrl', 'sourceName', 'noticePdfUrl', 'positions',
+          'syncSourceId', 'summary', 'featured', 'active', 'updatedAt'
         ])
         && isAdmin();
       allow delete: if isValidId(circularId) && isAdmin();

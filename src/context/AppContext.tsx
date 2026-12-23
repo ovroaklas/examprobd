@@ -4,6 +4,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -578,73 +579,105 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => unsub();
   }, [authReady, isAdmin]);
 
-  // Public Firestore real-time listeners (segments, questions, exams, leaderboards)
+  // Load large/static catalog collections via one-time getDocs to keep Watch stream fast & lightweight
+  const refreshCloudCatalog = useCallback(
+    async (
+      targets: Array<'segments' | 'questions' | 'exams' | 'syncSources'> = [
+        'segments',
+        'questions',
+        'exams',
+        'syncSources',
+      ]
+    ) => {
+      const targetSet = new Set(targets);
+      const tasks: Array<Promise<void>> = [];
+
+      if (targetSet.has('segments')) {
+        const segQuery = isAdmin
+          ? query(collection(db, 'segments'), limit(50))
+          : query(collection(db, 'segments'), where('enabled', '==', true), limit(50));
+        tasks.push(
+          getDocs(segQuery)
+            .then((snap) => {
+              setCloudSegments(snap.docs.map((d) => ({ ...(d.data() as ExamSegment), fromFirestore: true })));
+            })
+            .catch((err) => {
+              console.warn('Segments load:', err);
+            })
+        );
+      }
+
+      if (targetSet.has('questions')) {
+        const qQuery = isAdmin
+          ? query(collection(db, 'questions'), limit(2000))
+          : query(collection(db, 'questions'), where('publicationStatus', '==', 'published'), limit(1000));
+        tasks.push(
+          getDocs(qQuery)
+            .then((snap) => {
+              const list = snap.docs.map((d) => hydrateFirestoreQuestion(d.data()));
+              list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+              setCloudQuestions(list);
+            })
+            .catch((err) => {
+              console.warn('Questions load:', err);
+            })
+        );
+      }
+
+      if (targetSet.has('exams')) {
+        const eQuery = isAdmin
+          ? query(collection(db, 'exams'), limit(500))
+          : query(
+              collection(db, 'exams'),
+              where('status', 'in', ['live', 'practice', 'upcoming']),
+              limit(500)
+            );
+        tasks.push(
+          getDocs(eQuery)
+            .then((snap) => {
+              setCloudExams(snap.docs.map((d) => hydrateFirestoreExam(d.data())));
+            })
+            .catch((err) => {
+              console.warn('Exams load:', err);
+            })
+        );
+      }
+
+      if (targetSet.has('syncSources')) {
+        const syncSourceQuery = isAdmin
+          ? query(collection(db, 'job_sync_sources'), limit(60))
+          : query(collection(db, 'job_sync_sources'), where('enabled', '==', true), limit(60));
+        tasks.push(
+          getDocs(syncSourceQuery)
+            .then((snap) => {
+              const list = snap.docs.map((d) => hydrateFirestoreJobSyncSource(d.data()));
+              list.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+              setCloudSyncSources(list);
+            })
+            .catch((err) => {
+              console.warn('Job sync sources load:', err);
+            })
+        );
+      }
+
+      await Promise.allSettled(tasks);
+    },
+    [isAdmin]
+  );
+
+  // Initial catalog fetch (staggered slightly after lightweight live listeners attach)
+  useEffect(() => {
+    if (!authReady) return;
+    const timer = window.setTimeout(() => {
+      void refreshCloudCatalog();
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, [authReady, refreshCloudCatalog]);
+
+  // Public Firestore real-time listeners (lightweight live collections only)
   useEffect(() => {
     if (!authReady) return;
     const unsubs: Array<() => void> = [];
-
-    try {
-      const segQuery = isAdmin
-        ? query(collection(db, 'segments'), limit(50))
-        : query(collection(db, 'segments'), where('enabled', '==', true), limit(50));
-      unsubs.push(
-        onSnapshot(
-          segQuery,
-          (snap) => {
-            setCloudSegments(snap.docs.map((d) => ({ ...(d.data() as ExamSegment), fromFirestore: true })));
-          },
-          (err) => {
-            console.warn('Segments snapshot:', err);
-          }
-        )
-      );
-    } catch {
-      // ignore
-    }
-
-    try {
-      const qQuery = isAdmin
-        ? query(collection(db, 'questions'), limit(2000))
-        : query(collection(db, 'questions'), where('publicationStatus', '==', 'published'), limit(1000));
-      unsubs.push(
-        onSnapshot(
-          qQuery,
-          (snap) => {
-            const list = snap.docs.map((d) => hydrateFirestoreQuestion(d.data()));
-            list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-            setCloudQuestions(list);
-          },
-          (err) => {
-            console.warn('Questions snapshot:', err);
-          }
-        )
-      );
-    } catch {
-      // ignore
-    }
-
-    try {
-      const eQuery = isAdmin
-        ? query(collection(db, 'exams'), limit(500))
-        : query(
-            collection(db, 'exams'),
-            where('status', 'in', ['live', 'practice', 'upcoming']),
-            limit(500)
-          );
-      unsubs.push(
-        onSnapshot(
-          eQuery,
-          (snap) => {
-            setCloudExams(snap.docs.map((d) => hydrateFirestoreExam(d.data())));
-          },
-          (err) => {
-            console.warn('Exams snapshot:', err);
-          }
-        )
-      );
-    } catch {
-      // ignore
-    }
 
     try {
       const lbQuery = query(
@@ -781,27 +814,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           },
           (err) => {
             console.warn('Job circulars snapshot:', err);
-          }
-        )
-      );
-    } catch {
-      // ignore
-    }
-
-    try {
-      const syncSourceQuery = isAdmin
-        ? query(collection(db, 'job_sync_sources'), limit(60))
-        : query(collection(db, 'job_sync_sources'), where('enabled', '==', true), limit(60));
-      unsubs.push(
-        onSnapshot(
-          syncSourceQuery,
-          (snap) => {
-            const list = snap.docs.map((d) => hydrateFirestoreJobSyncSource(d.data()));
-            list.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
-            setCloudSyncSources(list);
-          },
-          (err) => {
-            console.warn('Job sync sources snapshot:', err);
           }
         )
       );
@@ -1865,6 +1877,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
 
       await commitBatchOps(ops);
+      void refreshCloudCatalog(['questions', 'exams']);
       return true;
     } catch (err) {
       showToast(formatFriendlyFirestoreError(err, lang), 'error');
@@ -1890,6 +1903,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           data: payload,
         },
       ]);
+      void refreshCloudCatalog(['questions']);
       showToast(bn('প্রশ্ন আপডেট হয়েছে!', 'Question updated!'), 'success');
       return true;
     } catch (err) {
@@ -1905,6 +1919,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (target?.fromFirestore) {
       try {
         await deleteQuestionDoc(questionId);
+        void refreshCloudCatalog(['questions']);
         showToast(bn('প্রশ্ন মুছে ফেলা হয়েছে।', 'Question deleted.'), 'info');
         return true;
       } catch (err) {
@@ -1945,6 +1960,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       });
       await commitBatchOps(ops);
+      void refreshCloudCatalog(['questions', 'exams']);
       showToast(bn('পরীক্ষার তথ্য সংরক্ষিত হয়েছে!', 'Exam metadata updated!'), 'success');
       return true;
     } catch (err) {
@@ -2007,6 +2023,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           data: payload,
         },
       ]);
+      void refreshCloudCatalog(['exams']);
 
       const statusLabelBn =
         nextStatus === 'live'
@@ -2047,6 +2064,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
       });
       await commitBatchOps(ops);
+      void refreshCloudCatalog(['questions']);
       return true;
     } catch (err) {
       showToast(formatFriendlyFirestoreError(err, lang), 'error');
@@ -2132,6 +2150,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast(bn('ডিফল্ট ডেটা লোড ও Firebase-এ আপলোড হচ্ছে...', 'Loading & uploading default data to Firebase...'), 'info');
       const fullSeed = await ensureSeedScope('all');
       await seedDefaultsToFirestore(user, SEED_SEGMENTS, fullSeed.questions, fullSeed.exams);
+      void refreshCloudCatalog(['segments', 'questions', 'exams']);
       showToast(bn('সব ডিফল্ট বিভাগ, প্রশ্ন ও পরীক্ষা ক্লাউডে সংরক্ষিত হয়েছে!', 'Default data synced to Firebase!'), 'success');
       return true;
     } catch (err) {
@@ -2394,14 +2413,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       // Update per-source reports on Firestore custom source docs if present
       if (Array.isArray(data.sourceReports)) {
+        const updatePromises: Array<Promise<void>> = [];
         for (const rep of data.sourceReports) {
           if (cloudSyncSources.some((cs) => cs.id === rep.sourceId)) {
-            updateJobSyncSourceDoc(rep.sourceId, {
-              lastSyncedAt: rep.syncedAt,
-              lastSyncedCount: rep.count,
-              lastError: rep.ok ? '' : rep.error || 'Sync failed',
-            }).catch(() => {});
+            updatePromises.push(
+              updateJobSyncSourceDoc(rep.sourceId, {
+                lastSyncedAt: rep.syncedAt,
+                lastSyncedCount: rep.count,
+                lastError: rep.ok ? '' : rep.error || 'Sync failed',
+              }).catch(() => {})
+            );
           }
+        }
+        if (updatePromises.length > 0) {
+          void Promise.allSettled(updatePromises).then(() => refreshCloudCatalog(['syncSources']));
         }
       }
 
@@ -2490,6 +2515,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         },
       ];
       await pushSourcesCacheToServer(nextList);
+      void refreshCloudCatalog(['syncSources']);
 
       showToast(bn('নতুন জব সার্কুলার সাইট যুক্ত করা হয়েছে!', 'New job circular website added!'), 'success');
       return id;
@@ -2522,6 +2548,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       const nextList = jobSyncSources.map((s) => (s.id === sourceId ? { ...s, enabled } : s));
       await pushSourcesCacheToServer(nextList);
+      void refreshCloudCatalog(['syncSources']);
       showToast(
         enabled
           ? bn('অটো-সিংক সাইট চালু করা হয়েছে।', 'Sync source enabled.')
@@ -2551,6 +2578,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await deleteJobSyncSourceDoc(sourceId);
       const nextList = jobSyncSources.filter((s) => s.id !== sourceId);
       await pushSourcesCacheToServer(nextList);
+      void refreshCloudCatalog(['syncSources']);
       showToast(bn('জব সোর্স সাইট মুছে ফেলা হয়েছে।', 'Sync source removed.'), 'info');
       return true;
     } catch (err) {

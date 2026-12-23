@@ -8,7 +8,6 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
-  FileText,
   Globe,
   Link2,
   Loader2,
@@ -19,6 +18,8 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getCircularDaysRemainingDhaka } from '../utils/jobCircularExpiry';
+import { parsePositionsFromSummary } from '../utils/parseCircularPositions';
+import { AdminPositionsEditorTable } from './AdminPositionsEditorTable';
 import type {
   JobCircular,
   JobCircularCategory,
@@ -47,14 +48,6 @@ interface CircularFormState {
   featured: boolean;
   positions: JobCircularPosition[];
 }
-
-const EMPTY_POSITION: JobCircularPosition = {
-  postName: '',
-  vacancies: '',
-  qualification: '',
-  applicationFee: '',
-  salaryGrade: '',
-};
 
 const EMPTY_FORM: CircularFormState = {
   title: '',
@@ -176,8 +169,6 @@ export const AdminJobCircularManager: React.FC = () => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [pasteBoxOpen, setPasteBoxOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
-  const [bulkPositionsOpen, setBulkPositionsOpen] = useState(false);
-  const [bulkPositionsText, setBulkPositionsText] = useState('');
   const [notifyUsers, setNotifyUsers] = useState(true);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -306,6 +297,17 @@ export const AdminJobCircularManager: React.FC = () => {
       }
     }
 
+    const nextFee = (detectedFee || '').slice(0, 120);
+    const nextQual = (detectedQual || '').slice(0, 400);
+    const nextSalary = (detectedSalary || '').slice(0, 120);
+    const nextApply = (teletalkUrl || '').slice(0, 600);
+    const parsedFromPaste = parsePositionsFromSummary(raw, {
+      fallbackFee: nextFee,
+      fallbackQualification: nextQual,
+      fallbackSalary: nextSalary,
+      applyUrl: nextApply,
+    });
+
     setForm((prev) => ({
       ...prev,
       title: (detectedTitle || prev.title).slice(0, 220),
@@ -313,15 +315,16 @@ export const AdminJobCircularManager: React.FC = () => {
       circularKind: detectKindFromText(raw),
       category: detectCategoryFromText(raw),
       vacancies: (detectedVacancies || prev.vacancies).slice(0, 80),
-      qualification: (detectedQual || prev.qualification).slice(0, 400),
-      salaryGrade: (detectedSalary || prev.salaryGrade).slice(0, 120),
-      applicationFee: (detectedFee || prev.applicationFee).slice(0, 120),
+      qualification: nextQual || prev.qualification,
+      salaryGrade: nextSalary || prev.salaryGrade,
+      applicationFee: nextFee || prev.applicationFee,
       startDate: (detectedStart ? parseDateToIso(detectedStart) : prev.startDate).slice(0, 32),
       deadline: (finalDeadline || prev.deadline).slice(0, 32),
-      applyUrl: (teletalkUrl || prev.applyUrl).slice(0, 600),
+      applyUrl: nextApply || prev.applyUrl,
       sourceUrl: (pdfUrl || prev.sourceUrl).slice(0, 600),
       noticePdfUrl: (/\.pdf(\?|$)/i.test(pdfUrl) ? pdfUrl : prev.noticePdfUrl).slice(0, 600),
       summary: raw.slice(0, 2500),
+      positions: parsedFromPaste.length > 0 ? parsedFromPaste : prev.positions,
     }));
 
     setPasteBoxOpen(false);
@@ -331,36 +334,35 @@ export const AdminJobCircularManager: React.FC = () => {
     );
   };
 
-  const addPositionRow = () => {
-    setForm((prev) => {
-      if (prev.positions.length >= 60) return prev;
-      return {
-        ...prev,
-        positions: [...prev.positions, { ...EMPTY_POSITION }],
-      };
-    });
+  const summaryExtractedPositions = useMemo(
+    () =>
+      parsePositionsFromSummary(form.summary, {
+        fallbackFee: form.applicationFee,
+        fallbackQualification: form.qualification,
+        fallbackSalary: form.salaryGrade,
+        applyUrl: form.applyUrl,
+      }),
+    [form.summary, form.applicationFee, form.qualification, form.salaryGrade, form.applyUrl]
+  );
+
+  const handleExtractPositionsFromSummary = () => {
+    if (summaryExtractedPositions.length === 0) return;
+    setForm((prev) => ({ ...prev, positions: summaryExtractedPositions }));
+    showToast(
+      bn(
+        `সারাংশ থেকে ${summaryExtractedPositions.length} টি পদ টেবিলে বসানো হয়েছে।`,
+        `Populated ${summaryExtractedPositions.length} rows from summary.`
+      ),
+      'success'
+    );
   };
 
-  const updatePositionRow = (index: number, field: keyof JobCircularPosition, value: string) => {
-    setForm((prev) => ({
-      ...prev,
-      positions: prev.positions.map((row, i) => (i === index ? { ...row, [field]: value } : row)),
-    }));
-  };
-
-  const removePositionRow = (index: number) => {
-    setForm((prev) => ({
-      ...prev,
-      positions: prev.positions.filter((_, i) => i !== index),
-    }));
-  };
-
-  const handleBulkImportPositions = () => {
-    const lines = bulkPositionsText
+  const handleBulkImportPositions = (rawText: string): boolean => {
+    const lines = rawText
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean);
-    if (!lines.length) return;
+    if (!lines.length) return false;
     const imported: JobCircularPosition[] = [];
     for (const line of lines) {
       const cols = line.includes('|')
@@ -371,12 +373,14 @@ export const AdminJobCircularManager: React.FC = () => {
       const postName = (cols[0] || '').trim().slice(0, 200);
       if (!postName) continue;
       if (/^(পদের\s*নাম|post\s*name|sl|ক্র\.?)$/i.test(postName)) continue;
+      const rawApply = (cols[5] || '').trim().slice(0, 600);
       imported.push({
         postName,
         vacancies: (cols[1] || '').trim().slice(0, 80),
         qualification: (cols[2] || '').trim().slice(0, 500),
         applicationFee: (cols[3] || '').trim().slice(0, 160),
         salaryGrade: (cols[4] || '').trim().slice(0, 120) || undefined,
+        applyUrl: /^https?:\/\/.+/i.test(rawApply) ? rawApply : undefined,
       });
     }
     if (!imported.length) {
@@ -387,18 +391,17 @@ export const AdminJobCircularManager: React.FC = () => {
         ),
         'error'
       );
-      return;
+      return false;
     }
     setForm((prev) => ({
       ...prev,
       positions: [...prev.positions, ...imported].slice(0, 60),
     }));
-    setBulkPositionsText('');
-    setBulkPositionsOpen(false);
     showToast(
-      bn(`${imported.length} টি পদ চার্টে যুক্ত করা হয়েছে।`, `Imported ${imported.length} positions into chart.`),
+      bn(`${imported.length} টি পদ টেবিলে যুক্ত করা হয়েছে।`, `Imported ${imported.length} rows into table.`),
       'success'
     );
+    return true;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -406,13 +409,17 @@ export const AdminJobCircularManager: React.FC = () => {
     if (saving || !form.title.trim() || !form.organization.trim() || !form.deadline.trim()) return;
     setSaving(true);
     const cleanedPositions = form.positions
-      .map((p) => ({
-        postName: p.postName.trim().slice(0, 200),
-        vacancies: p.vacancies.trim().slice(0, 80),
-        qualification: p.qualification.trim().slice(0, 500),
-        applicationFee: p.applicationFee.trim().slice(0, 160),
-        ...(p.salaryGrade?.trim() ? { salaryGrade: p.salaryGrade.trim().slice(0, 120) } : {}),
-      }))
+      .map((p) => {
+        const cleanApply = (p.applyUrl || '').trim().slice(0, 600);
+        return {
+          postName: p.postName.trim().slice(0, 200),
+          vacancies: p.vacancies.trim().slice(0, 80),
+          qualification: p.qualification.trim().slice(0, 500),
+          applicationFee: p.applicationFee.trim().slice(0, 160),
+          ...(p.salaryGrade?.trim() ? { salaryGrade: p.salaryGrade.trim().slice(0, 120) } : {}),
+          ...(cleanApply && /^https?:\/\/.+/i.test(cleanApply) ? { applyUrl: cleanApply } : {}),
+        };
+      })
       .filter((p) => p.postName.length > 0)
       .slice(0, 60);
 
@@ -456,6 +463,18 @@ export const AdminJobCircularManager: React.FC = () => {
 
   const startEdit = (item: JobCircular) => {
     setEditingId(item.id);
+    const storedPositions = Array.isArray(item.positions)
+      ? item.positions.map((p) => ({ ...p }))
+      : [];
+    const autoParsedPositions =
+      storedPositions.length === 0
+        ? parsePositionsFromSummary(item.summary, {
+            fallbackFee: item.applicationFee,
+            fallbackQualification: item.qualification,
+            fallbackSalary: item.salaryGrade,
+            applyUrl: item.applyUrl,
+          })
+        : [];
     setForm({
       title: item.title,
       organization: item.organization,
@@ -473,7 +492,7 @@ export const AdminJobCircularManager: React.FC = () => {
       sourceName: item.sourceName || 'Alljobs (Teletalk)',
       summary: item.summary,
       featured: item.featured,
-      positions: Array.isArray(item.positions) ? item.positions.map((p) => ({ ...p })) : [],
+      positions: storedPositions.length > 0 ? storedPositions : autoParsedPositions,
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -1092,154 +1111,15 @@ export const AdminJobCircularManager: React.FC = () => {
             </div>
           </div>
 
-          {/* Multi-Position Chart Editor */}
-          <div className="p-4 rounded-xl bg-[#062317] border border-[#1e5c42]/80 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <div className="text-xs sm:text-sm font-extrabold text-amber-300 flex items-center gap-1.5">
-                  <FileText className="w-4 h-4" />
-                  <span>
-                    {bn(
-                      `পদসমূহের তালিকা ও চার্ট (${form.positions.length} টি পদ)`,
-                      `Multiple Positions Chart (${form.positions.length} posts)`
-                    )}
-                  </span>
-                </div>
-                <div className="text-[11px] text-slate-400 mt-0.5">
-                  {bn(
-                    'একই সার্কুলারে একাধিক পদ থাকলে প্রতিটির নাম, পদসংখ্যা, আবেদন যোগ্যতা ও আবেদন ফি এখানে যুক্ত করুন।',
-                    'Add each position’s name, vacancy count, eligibility, and application fee.'
-                  )}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setBulkPositionsOpen((v) => !v)}
-                  className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#0b3624] hover:bg-[#114c34] border border-[#1e5c42] text-xs font-bold text-indigo-200 inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <ClipboardPaste className="w-3.5 h-3.5" />
-                  <span>{bn('একসাথে পেস্ট করুন', 'Bulk Paste Rows')}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={addPositionRow}
-                  disabled={form.positions.length >= 60}
-                  className="min-h-[40px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{bn('পদ যুক্ত করুন', 'Add Post Row')}</span>
-                </button>
-              </div>
-            </div>
-
-            {bulkPositionsOpen && (
-              <div className="p-3 rounded-xl bg-[#0b3624] border border-indigo-400/40 space-y-2.5">
-                <p className="text-[11px] text-indigo-200">
-                  {bn(
-                    'প্রতি লাইনে "|" বা ট্যাব দিয়ে লিখুন: পদের নাম | পদসংখ্যা | আবেদন যোগ্যতা | আবেদন ফি | বেতন/গ্রেড (ঐচ্ছিক)',
-                    'One position per line: Post Name | Vacancies | Qualification | Fee | Salary/Grade (optional)'
-                  )}
-                </p>
-                <textarea
-                  rows={4}
-                  value={bulkPositionsText}
-                  onChange={(e) => setBulkPositionsText(e.target.value)}
-                  placeholder={bn(
-                    'সহকারী পরিচালক | ০৬ টি | স্নাতকোত্তর ডিগ্রি | ২২৩ টাকা | গ্রেড-৯\nমালী | ০২ টি | অষ্টম শ্রেণি পাস | ৫৬ টাকা | গ্রেড-২০',
-                    'Assistant Director | 06 | Masters Degree | 223 BDT | Grade-9'
-                  )}
-                  className="w-full px-3 py-2 rounded-lg bg-[#062317] border border-[#1e5c42] text-xs text-white placeholder-slate-500"
-                />
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setBulkPositionsOpen(false)}
-                    className="px-3 py-1.5 rounded-lg bg-[#062317] text-xs text-slate-300 font-semibold"
-                  >
-                    {bn('বন্ধ করুন', 'Cancel')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleBulkImportPositions}
-                    disabled={!bulkPositionsText.trim()}
-                    className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs text-white font-extrabold disabled:opacity-50"
-                  >
-                    {bn('চার্টে যুক্ত করুন', 'Import Rows')}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {form.positions.length > 0 && (
-              <div className="space-y-2.5">
-                {form.positions.map((pos, idx) => (
-                  <div
-                    key={idx}
-                    className="p-3 rounded-xl bg-[#0b3624] border border-[#174a35] space-y-2"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-bold text-emerald-300 tabular-nums">
-                        {bn(`পদ নং ${idx + 1}`, `Position #${idx + 1}`)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => removePositionRow(idx)}
-                        aria-label={bn('পদ মুছুন', 'Remove row')}
-                        className="text-xs text-rose-300 hover:text-rose-200 inline-flex items-center gap-1 font-semibold"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>{bn('সরান', 'Remove')}</span>
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
-                      <input
-                        type="text"
-                        maxLength={200}
-                        value={pos.postName}
-                        onChange={(e) => updatePositionRow(idx, 'postName', e.target.value)}
-                        placeholder={bn('পদের নাম *', 'Post Name *')}
-                        className="px-3 py-2 rounded-lg bg-[#062317] border border-[#1e5c42] text-xs text-white placeholder-slate-500"
-                      />
-                      <input
-                        type="text"
-                        maxLength={80}
-                        value={pos.vacancies}
-                        onChange={(e) => updatePositionRow(idx, 'vacancies', e.target.value)}
-                        placeholder={bn('পদসংখ্যা (যেমন: ০৬ টি)', 'Vacancies')}
-                        className="px-3 py-2 rounded-lg bg-[#062317] border border-[#1e5c42] text-xs text-white placeholder-slate-500"
-                      />
-                      <input
-                        type="text"
-                        maxLength={500}
-                        value={pos.qualification}
-                        onChange={(e) => updatePositionRow(idx, 'qualification', e.target.value)}
-                        placeholder={bn('আবেদন যোগ্যতা', 'Eligibility / Qualification')}
-                        className="px-3 py-2 rounded-lg bg-[#062317] border border-[#1e5c42] text-xs text-white placeholder-slate-500"
-                      />
-                      <input
-                        type="text"
-                        maxLength={160}
-                        value={pos.applicationFee}
-                        onChange={(e) => updatePositionRow(idx, 'applicationFee', e.target.value)}
-                        placeholder={bn('আবেদন ফি (যেমন: ২২৩ টাকা)', 'Application Fee')}
-                        className="px-3 py-2 rounded-lg bg-[#062317] border border-[#1e5c42] text-xs text-white placeholder-slate-500"
-                      />
-                      <input
-                        type="text"
-                        maxLength={120}
-                        value={pos.salaryGrade || ''}
-                        onChange={(e) => updatePositionRow(idx, 'salaryGrade', e.target.value)}
-                        placeholder={bn('বেতন/গ্রেড (ঐচ্ছিক)', 'Salary/Grade (optional)')}
-                        className="px-3 py-2 rounded-lg bg-[#062317] border border-[#1e5c42] text-xs text-white placeholder-slate-500"
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          {/* Editable Column & Row Positions Spreadsheet Table */}
+          <AdminPositionsEditorTable
+            positions={form.positions}
+            onChange={(next) => setForm((prev) => ({ ...prev, positions: next }))}
+            canExtractFromSummary={summaryExtractedPositions.length > 0}
+            onExtractFromSummary={handleExtractPositionsFromSummary}
+            onBulkImport={handleBulkImportPositions}
+            bn={bn}
+          />
 
           <div>
             <label className="block text-xs font-semibold text-slate-300 mb-1">
@@ -1370,124 +1250,184 @@ export const AdminJobCircularManager: React.FC = () => {
             </p>
           </div>
         ) : (
-          <div className="space-y-3">
-            {filteredCirculars.map((item) => {
-              const isBusy = busyId === item.id;
-              const isSynced = item.id.startsWith('sync_') || Boolean(item.syncSourceId);
-              const daysLeft = getCircularDaysRemainingDhaka(item.deadline);
-              return (
-                <div
-                  key={item.id}
-                  className={`p-4 rounded-xl border transition-colors ${
-                    item.active
-                      ? 'bg-[#062317] border-[#1e5c42]/80'
-                      : 'bg-[#062317]/60 border-[#174a35]/50 opacity-75'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-3 flex-wrap">
-                    <div className="space-y-1 min-w-0 flex-1">
-                      <div className="text-xs font-semibold text-slate-300 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                        <span className={item.active ? 'text-emerald-300 font-bold' : 'text-slate-400 font-bold'}>
-                          {item.active ? (
-                            <span className="inline-flex items-center gap-1">
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              {bn('সক্রিয়', 'Active')}
-                            </span>
-                          ) : (
-                            bn('লুকানো', 'Paused')
+          <div className="overflow-x-auto rounded-2xl border border-[#1f6246] bg-[#062317]">
+            <table className="w-full min-w-[820px] text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-[#0e422c] text-emerald-100 border-b-2 border-[#23704f]">
+                  <th className="w-12 border-r border-[#1f6246] px-2.5 py-3 text-center font-extrabold whitespace-nowrap">
+                    {bn('ক্র.', 'SL')}
+                  </th>
+                  <th className="min-w-[260px] border-r border-[#1f6246] px-3 py-3 font-extrabold whitespace-nowrap">
+                    {bn('সার্কুলার ও প্রতিষ্ঠান', 'Circular & Organization')}
+                  </th>
+                  <th className="w-28 border-r border-[#1f6246] px-2.5 py-3 text-center font-extrabold whitespace-nowrap">
+                    {bn('পদ / রো', 'Rows')}
+                  </th>
+                  <th className="w-28 border-r border-[#1f6246] px-2.5 py-3 text-center font-extrabold whitespace-nowrap">
+                    {bn('ধরন', 'Type')}
+                  </th>
+                  <th className="w-32 border-r border-[#1f6246] px-2.5 py-3 text-center font-extrabold whitespace-nowrap">
+                    {bn('শেষ তারিখ', 'Deadline')}
+                  </th>
+                  <th className="w-24 border-r border-[#1f6246] px-2.5 py-3 text-center font-extrabold whitespace-nowrap">
+                    {bn('অবস্থা', 'Status')}
+                  </th>
+                  <th className="w-48 px-2.5 py-3 text-center font-extrabold whitespace-nowrap">
+                    {bn('কাজ', 'Actions')}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredCirculars.map((item, idx) => {
+                  const isBusy = busyId === item.id;
+                  const isSynced = item.id.startsWith('sync_') || Boolean(item.syncSourceId);
+                  const daysLeft = getCircularDaysRemainingDhaka(item.deadline);
+                  const storedCount = Array.isArray(item.positions) ? item.positions.length : 0;
+                  const parsedCount =
+                    storedCount === 0 ? parsePositionsFromSummary(item.summary).length : 0;
+                  const rowCount = storedCount > 0 ? storedCount : parsedCount;
+                  const rowBg = idx % 2 === 1 ? 'bg-[#082d1e]' : 'bg-[#062317]';
+
+                  return (
+                    <tr
+                      key={item.id}
+                      className={`${rowBg} hover:bg-[#114c34] border-b border-[#195039] transition-colors align-middle ${
+                        item.active ? '' : 'opacity-70'
+                      }`}
+                    >
+                      <td className="border-r border-[#195039] px-2.5 py-2.5 text-center font-bold tabular-nums text-emerald-300">
+                        {idx + 1}
+                      </td>
+                      <td className="border-r border-[#195039] px-3 py-2.5">
+                        <div className="font-bold text-white leading-snug">{item.title}</div>
+                        <div className="text-[11px] text-emerald-300/90 mt-0.5 flex flex-wrap items-center gap-x-1.5">
+                          <span>{item.organization}</span>
+                          <span className="text-slate-500">·</span>
+                          <span className={isSynced ? 'text-emerald-200/80' : 'text-indigo-200/80'}>
+                            {isSynced
+                              ? `${bn('অটো-সিংক', 'Auto-Sync')}`
+                              : bn('ম্যানুয়াল', 'Manual')}
+                          </span>
+                          {item.noticePdfUrl && (
+                            <>
+                              <span className="text-slate-500">·</span>
+                              <span className="text-indigo-300 font-bold">PDF</span>
+                            </>
                           )}
-                        </span>
-                        <span className="text-slate-500">·</span>
-                        <span className="text-purple-300 font-bold">
-                          {kindLabels[item.circularKind || 'govt']}
-                        </span>
-                        <span className="text-slate-500">·</span>
-                        <span className={daysLeft !== null && daysLeft < 0 ? 'text-rose-300 font-bold' : 'text-amber-300'}>
-                          {bn('শেষ তারিখ:', 'Deadline:')} {item.deadline}
-                          {daysLeft === -1
-                            ? ` (${bn('সময় শেষ · আগামীকাল অটো-ডিলিট হবে', 'Ended · Auto-deletes tomorrow')})`
-                            : ''}
-                        </span>
-                        <span className="text-slate-500">·</span>
-                        <span className={isSynced ? 'text-emerald-200' : 'text-indigo-200'}>
-                          {isSynced
-                            ? `${bn('অটো-সিংক', 'Auto-Sync')} (${item.sourceName || 'Web'})`
-                            : bn('ম্যানুয়াল', 'Manual')}
-                        </span>
-                        {Array.isArray(item.positions) && item.positions.length > 0 && (
-                          <>
-                            <span className="text-slate-500">·</span>
-                            <span className="text-amber-200 font-bold tabular-nums">
-                              {bn(`${item.positions.length} টি পদ`, `${item.positions.length} Posts`)}
-                            </span>
-                          </>
+                        </div>
+                      </td>
+                      <td className="border-r border-[#195039] px-2.5 py-2.5 text-center font-extrabold tabular-nums whitespace-nowrap">
+                        {rowCount > 0 ? (
+                          <span className="text-amber-300">
+                            {bn(`${rowCount} টি`, `${rowCount}`)}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 font-medium">
+                            {item.vacancies || '—'}
+                          </span>
                         )}
-                        {item.noticePdfUrl && (
-                          <>
-                            <span className="text-slate-500">·</span>
-                            <span className="text-indigo-300 font-bold">PDF</span>
-                          </>
+                      </td>
+                      <td className="border-r border-[#195039] px-2.5 py-2.5 text-center text-purple-200 font-semibold whitespace-nowrap">
+                        {kindLabels[item.circularKind || 'govt']}
+                      </td>
+                      <td className="border-r border-[#195039] px-2.5 py-2.5 text-center tabular-nums whitespace-nowrap">
+                        <span
+                          className={
+                            daysLeft !== null && daysLeft < 0
+                              ? 'text-rose-300 font-bold'
+                              : 'text-amber-200 font-semibold'
+                          }
+                        >
+                          {item.deadline}
+                        </span>
+                      </td>
+                      <td className="border-r border-[#195039] px-2.5 py-2.5 text-center whitespace-nowrap">
+                        {item.active ? (
+                          <span className="text-emerald-300 font-bold inline-flex items-center gap-1">
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                            {bn('সক্রিয়', 'Active')}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 font-bold">
+                            {bn('লুকানো', 'Paused')}
+                          </span>
                         )}
-                      </div>
-                      <div className="text-sm font-extrabold text-white">{item.title}</div>
-                      <div className="text-xs text-emerald-300 font-semibold">{item.organization}</div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => startEdit(item)}
-                        className="px-3 py-1.5 rounded-xl bg-[#0b3624] hover:bg-[#10452f] border border-[#1e5c42]/70 text-xs font-semibold text-indigo-200 inline-flex items-center gap-1"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        <span>{bn('এডিট', 'Edit')}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void handleToggle(item.id, !item.active)}
-                        className="px-3 py-1.5 rounded-xl bg-[#0b3624] hover:bg-[#10452f] border border-[#1e5c42]/70 text-xs font-semibold text-slate-200 inline-flex items-center gap-1 disabled:opacity-50"
-                      >
-                        {item.active ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                        <span>{item.active ? bn('লুকান', 'Pause') : bn('চালু করুন', 'Activate')}</span>
-                      </button>
-
-                      {confirmDeleteId === item.id ? (
-                        <div className="flex items-center gap-1.5">
+                      </td>
+                      <td className="px-2.5 py-2 text-center whitespace-nowrap">
+                        <div className="inline-flex items-center justify-center gap-1.5">
                           <button
                             type="button"
                             disabled={isBusy}
-                            onClick={() => void handleDelete(item.id)}
-                            className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold disabled:opacity-50"
+                            onClick={() => startEdit(item)}
+                            className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#0b3624] hover:bg-[#145439] border border-[#1e5c42] text-xs font-bold text-indigo-200 inline-flex items-center gap-1 whitespace-nowrap"
                           >
-                            {isBusy ? '...' : bn('নিশ্চিত মুছুন', 'Confirm')}
+                            <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                            <span>{bn('এডিট', 'Edit')}</span>
                           </button>
+
                           <button
                             type="button"
-                            onClick={() => setConfirmDeleteId(null)}
-                            className="px-2.5 py-1.5 rounded-xl bg-[#0b3624] text-slate-300 text-xs font-semibold"
+                            disabled={isBusy}
+                            onClick={() => void handleToggle(item.id, !item.active)}
+                            aria-label={item.active ? bn('লুকান', 'Pause') : bn('চালু করুন', 'Activate')}
+                            className="w-8 h-8 rounded-lg bg-[#0b3624] hover:bg-[#145439] border border-[#1e5c42] text-slate-200 inline-flex items-center justify-center disabled:opacity-50"
                           >
-                            {bn('না', 'No')}
+                            {item.active ? (
+                              <EyeOff className="w-3.5 h-3.5" />
+                            ) : (
+                              <Eye className="w-3.5 h-3.5" />
+                            )}
                           </button>
+
+                          {confirmDeleteId === item.id ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleDelete(item.id)}
+                                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold disabled:opacity-50 whitespace-nowrap"
+                              >
+                                {isBusy ? '...' : bn('মুছুন', 'Confirm')}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="min-h-[34px] px-2 py-1 rounded-lg bg-[#0b3624] text-slate-300 text-xs font-semibold whitespace-nowrap"
+                              >
+                                {bn('না', 'No')}
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setConfirmDeleteId(item.id)}
+                              aria-label={bn('মুছে ফেলুন', 'Delete circular')}
+                              className="w-8 h-8 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-200 inline-flex items-center justify-center disabled:opacity-50"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => setConfirmDeleteId(item.id)}
-                          aria-label={bn('মুছে ফেলুন', 'Delete circular')}
-                          className="p-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-200 transition-colors disabled:opacity-50"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr className="bg-[#0d3e2a] border-t-2 border-[#23704f] text-xs font-extrabold text-emerald-100">
+                  <td className="border-r border-[#1f6246] px-2.5 py-2.5 text-center text-emerald-300">
+                    Σ
+                  </td>
+                  <td colSpan={6} className="px-3 py-2.5 text-white tabular-nums">
+                    {bn(
+                      `মোট: ${filteredCirculars.length} টি সার্কুলার`,
+                      `Total: ${filteredCirculars.length} circulars`
+                    )}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
           </div>
         )}
       </section>
