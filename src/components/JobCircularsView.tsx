@@ -510,9 +510,9 @@ export const JobCircularsView: React.FC = () => {
         </div>
 
         {/* Full Circular Page Container */}
-        <article className="bg-[#0b3624] border border-[#1e5c42] rounded-3xl overflow-hidden shadow-xl">
+        <article className="bg-[#0b3624] border border-[#1e5c42] rounded-2xl sm:rounded-3xl overflow-hidden shadow-xl">
           {/* Circular Page Header */}
-          <div className="p-5 sm:p-7 bg-gradient-to-br from-[#0d3e2a] via-[#114c34] to-[#082d1e] border-b border-[#1e5c42]/80 space-y-2.5">
+          <div className="p-4 sm:p-7 bg-gradient-to-br from-[#0d3e2a] via-[#114c34] to-[#082d1e] border-b border-[#1e5c42]/80 space-y-2">
             <div className="text-xs font-semibold text-slate-300 flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="text-emerald-300 font-bold">{getKindLabel(selectedCircular.circularKind)}</span>
               <span className="text-slate-500" aria-hidden="true">·</span>
@@ -531,7 +531,7 @@ export const JobCircularsView: React.FC = () => {
               )}
             </div>
 
-            <h1 className="text-xl sm:text-2xl font-extrabold text-white leading-snug text-balance">
+            <h1 className="text-lg sm:text-2xl font-extrabold text-white leading-snug text-balance">
               {selectedCircular.title}
             </h1>
 
@@ -542,7 +542,7 @@ export const JobCircularsView: React.FC = () => {
           </div>
 
           {/* Circular Page Body */}
-          <div className="p-4 sm:p-6 space-y-5 text-sm text-slate-200">
+          <div className="px-2 py-3.5 sm:p-6 space-y-4 sm:space-y-5 text-sm text-slate-200">
             {detailLoading && (
               <div className="flex items-center gap-2.5 px-4 py-3 rounded-xl bg-[#062317] border border-emerald-500/40 text-xs sm:text-sm text-emerald-200">
                 <Loader2 className="w-4 h-4 animate-spin shrink-0" />
