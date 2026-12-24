@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  ArrowRight,
   Briefcase,
   Building2,
   Calendar,
@@ -1011,12 +1010,26 @@ export const JobCircularsView: React.FC = () => {
           )}
         </section>
       ) : (
-        <div className="space-y-3.5">
+        <div className="space-y-2.5">
           {filteredCirculars.map((item) => {
             const diff = getDeadlineDaysLeft(item.deadline);
             const isClosed = diff !== null && diff < 0;
             const isUrgent = diff !== null && diff >= 0 && diff <= 5;
-            const cardDirectUrl = safeHttpUrl(item.applyUrl) || safeHttpUrl(item.sourceUrl);
+            const storedPostCount = Array.isArray(item.positions) ? item.positions.length : 0;
+            const parsedPostCount =
+              storedPostCount === 0 ? parsePositionsFromSummary(item.summary).length : 0;
+            const postCount = storedPostCount > 0 ? storedPostCount : parsedPostCount;
+            const cleanVac = (item.vacancies || '').trim();
+            const postLabel = cleanVac
+              ? postCount > 1
+                ? bn(`${postCount} টি পদ (${cleanVac})`, `${postCount} Posts (${cleanVac})`)
+                : cleanVac
+              : postCount > 0
+                ? bn(`${postCount} টি পদ`, `${postCount} Posts`)
+                : '—';
+
+            const cardTheme =
+              'bg-[#471c2f] hover:bg-[#59233b] border-rose-400/45 hover:border-rose-300/80';
 
             return (
               <article
@@ -1031,120 +1044,34 @@ export const JobCircularsView: React.FC = () => {
                   }
                 }}
                 aria-label={`${item.title} — ${bn('বিস্তারিত দেখুন', 'View Details')}`}
-                className={`group bg-[#0b3624] hover:bg-[#0e422c] border rounded-2xl p-4 sm:p-5 space-y-3 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
-                  item.featured
-                    ? 'border-amber-400/50 hover:border-amber-300'
-                    : 'border-[#174a35]/85 hover:border-emerald-400/60'
-                }`}
+                className={`group border rounded-2xl px-4 py-3.5 sm:px-5 sm:py-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 ${cardTheme}`}
               >
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                  <div className="space-y-1.5 min-w-0 flex-1">
-                    {/* Clean unboxed metadata row */}
-                    <div className="text-xs font-semibold text-slate-300 flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <span className="text-emerald-300 font-bold">{getKindLabel(item.circularKind)}</span>
-                      <span className="text-slate-500" aria-hidden="true">·</span>
-                      <span className="text-purple-300 font-bold">{getCategoryLabel(item.category)}</span>
-                      {item.featured && (
-                        <>
-                          <span className="text-slate-500" aria-hidden="true">·</span>
-                          <span className="text-amber-300 font-bold">{bn('গুরুত্বপূর্ণ বিজ্ঞপ্তি', 'Featured')}</span>
-                        </>
-                      )}
-                      {item.sourceName && (
-                        <>
-                          <span className="text-slate-500" aria-hidden="true">·</span>
-                          <span className="text-slate-400">{item.sourceName}</span>
-                        </>
-                      )}
-                      {Array.isArray(item.positions) && item.positions.length > 1 && (
-                        <>
-                          <span className="text-slate-500" aria-hidden="true">·</span>
-                          <span className="text-amber-300 font-bold tabular-nums">
-                            {bn(`${item.positions.length} টি পদ`, `${item.positions.length} Posts`)}
-                          </span>
-                        </>
-                      )}
-                      {(item.noticePdfUrl || isLikelyPdfUrl(item.sourceUrl)) && (
-                        <>
-                          <span className="text-slate-500" aria-hidden="true">·</span>
-                          <span className="text-indigo-300 font-bold">PDF</span>
-                        </>
-                      )}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <h2 className="text-sm sm:text-base font-extrabold text-white group-hover:text-amber-100 transition-colors leading-snug min-w-0 flex-1">
+                    {item.title}
+                  </h2>
+
+                  <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0 text-xs tabular-nums pt-1.5 sm:pt-0 border-t border-white/15 sm:border-t-0">
+                    <div className="min-w-0">
+                      <span className="text-slate-200/80 mr-1">{bn('পদ:', 'Post:')}</span>
+                      <span className="font-bold text-emerald-200">{postLabel}</span>
                     </div>
 
-                    <h2 className="text-base sm:text-lg font-extrabold text-white group-hover:text-emerald-200 transition-colors leading-snug">
-                      {item.title}
-                    </h2>
-                    <div className="text-xs sm:text-sm font-semibold text-emerald-300">
-                      {item.organization}
+                    <div
+                      className={`text-right shrink-0 font-extrabold ${
+                        isClosed
+                          ? 'text-slate-300'
+                          : isUrgent
+                            ? 'text-rose-200'
+                            : 'text-amber-200'
+                      }`}
+                    >
+                      <span className="text-slate-200/80 font-semibold mr-1">
+                        {bn('শেষ তারিখ:', 'Deadline:')}
+                      </span>
+                      <span>{formatDeadlineText(item)}</span>
                     </div>
                   </div>
-
-                  {/* Deadline readout */}
-                  <div
-                    className={`text-xs font-extrabold tabular-nums shrink-0 sm:text-right ${
-                      isClosed
-                        ? 'text-slate-400'
-                        : isUrgent
-                          ? 'text-rose-300'
-                          : 'text-amber-300'
-                    }`}
-                  >
-                    <div className="text-[11px] font-semibold text-slate-400">
-                      {item.circularKind === 'admit_card' || item.circularKind === 'notice'
-                        ? bn('প্রকাশ / প্রযোজ্য তারিখ', 'Notice Date')
-                        : bn('আবেদনের শেষ তারিখ', 'Deadline')}
-                    </div>
-                    <div>{formatDeadlineText(item)}</div>
-                  </div>
-                </div>
-
-                {/* Key Attributes Grid */}
-                {(item.vacancies || item.qualification || item.salaryGrade || item.applicationFee || item.startDate) && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-1 text-xs">
-                    {item.vacancies && (
-                      <div className="bg-[#062317]/80 border border-[#174a35]/70 rounded-xl px-3 py-2">
-                        <div className="text-[11px] text-slate-400">{bn('পদসংখ্যা', 'Vacancies')}</div>
-                        <div className="font-bold text-white mt-0.5 tabular-nums">{item.vacancies}</div>
-                      </div>
-                    )}
-                    {item.qualification && (
-                      <div className="bg-[#062317]/80 border border-[#174a35]/70 rounded-xl px-3 py-2">
-                        <div className="text-[11px] text-slate-400">{bn('শিক্ষাগত যোগ্যতা / বিবরণ', 'Qualification / Details')}</div>
-                        <div className="font-semibold text-slate-100 mt-0.5 line-clamp-2">{item.qualification}</div>
-                      </div>
-                    )}
-                    {item.salaryGrade && (
-                      <div className="bg-[#062317]/80 border border-[#174a35]/70 rounded-xl px-3 py-2">
-                        <div className="text-[11px] text-slate-400">{bn('বেতন / গ্রেড', 'Salary / Grade')}</div>
-                        <div className="font-semibold text-slate-100 mt-0.5">{item.salaryGrade}</div>
-                      </div>
-                    )}
-                    {(item.applicationFee || item.startDate) && (
-                      <div className="bg-[#062317]/80 border border-[#174a35]/70 rounded-xl px-3 py-2">
-                        <div className="text-[11px] text-slate-400">
-                          {item.applicationFee ? bn('আবেদন ফি', 'Application Fee') : bn('শুরুর তারিখ', 'Published / Start')}
-                        </div>
-                        <div className="font-semibold text-slate-100 mt-0.5">
-                          {item.applicationFee || item.startDate}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Card Footer Prompt */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#174a35]/80 text-xs">
-                  <span className="text-slate-300 truncate max-w-full sm:max-w-[60%]">
-                    {cardDirectUrl
-                      ? `${bn('আবেদন লিংক:', 'Apply Link:')} ${cardDirectUrl.replace(/^https?:\/\//, '')}`
-                      : bn('বিস্তারিত তথ্য দেখতে চাপ দিন', 'Tap to view circular details')}
-                  </span>
-
-                  <span className="font-extrabold text-emerald-300 group-hover:text-emerald-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0">
-                    <span>{bn('বিস্তারিত ও আবেদন করুন', 'View Details & Apply')}</span>
-                    <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
-                  </span>
                 </div>
               </article>
             );

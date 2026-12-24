@@ -3,6 +3,7 @@ import { BookOpen, Briefcase, ChevronRight, FolderArchive, Play, Search } from '
 import { useApp } from '../context/AppContext';
 import { isPreviousYearExam, isPreviousYearQuestion, sortExamsBySerial } from '../data/modelTestBuilder';
 import { SEED_HOME_SUMMARY } from '../data/seedLite';
+import { getExamBorderColor } from '../utils/cardBorders';
 
 export const HomeView: React.FC = () => {
   const {
@@ -202,12 +203,13 @@ export const HomeView: React.FC = () => {
           </button>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-          {liveExams.slice(0, 3).map((ex) => {
+          {liveExams.slice(0, 3).map((ex, idx) => {
             const seg = segments.find((s) => s.id === ex.segmentId);
+            const borderColor = getExamBorderColor(idx);
             return (
               <div
                 key={ex.id}
-                className="bg-[#0b3624] border border-[#174a35]/80 hover:border-indigo-500/45 rounded-2xl p-4 flex flex-col justify-between gap-4 transition-colors"
+                className={`bg-[#0b3624] border ${borderColor} rounded-2xl p-4 flex flex-col justify-between gap-4 transition-colors`}
               >
                 <div>
                   <div className="flex items-center justify-between text-xs">
@@ -247,7 +249,7 @@ export const HomeView: React.FC = () => {
           </button>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          {visibleSegs.map((s) => {
+          {visibleSegs.map((s, idx) => {
             const rawCnt = publishedCountBySeg.get(s.id) ?? 0;
             const cnt = seedStatus.regularLoaded
               ? rawCnt
@@ -256,12 +258,13 @@ export const HomeView: React.FC = () => {
             const eCnt = seedStatus.regularLoaded
               ? rawECnt
               : Math.max(rawECnt, SEED_HOME_SUMMARY.nonPreviousExamCountBySegment[s.id] ?? 0);
+            const borderColor = getExamBorderColor(idx);
             return (
               <button
                 key={s.id}
                 type="button"
                 onClick={() => navigate('segment_detail', s.id)}
-                className="bg-[#0b3624] border border-[#174a35]/80 hover:border-indigo-500/45 rounded-2xl p-3.5 text-left flex items-center justify-between gap-2 transition-colors"
+                className={`bg-[#0b3624] border ${borderColor} rounded-2xl p-3.5 text-left flex items-center justify-between gap-2 transition-colors`}
               >
                 <div className="min-w-0">
                   <div className="text-sm font-bold text-white truncate">{bn(s.nameBn, s.nameEn)}</div>

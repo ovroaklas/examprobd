@@ -76,12 +76,16 @@ const FIRESTORE_DB_ID =
 
 function createFirestoreInstance() {
   if (typeof window !== 'undefined') {
+    const longPollingSettings = {
+      experimentalForceLongPolling: true,
+      experimentalLongPollingOptions: { timeoutSeconds: 20 },
+      ignoreUndefinedProperties: true,
+    };
     try {
       return initializeFirestore(
         app,
         {
-          experimentalAutoDetectLongPolling: true,
-          ignoreUndefinedProperties: true,
+          ...longPollingSettings,
           localCache: persistentLocalCache({
             tabManager: persistentMultipleTabManager(),
           }),
@@ -90,14 +94,7 @@ function createFirestoreInstance() {
       );
     } catch {
       try {
-        return initializeFirestore(
-          app,
-          {
-            experimentalAutoDetectLongPolling: true,
-            ignoreUndefinedProperties: true,
-          },
-          FIRESTORE_DB_ID
-        );
+        return initializeFirestore(app, longPollingSettings, FIRESTORE_DB_ID);
       } catch {
         return getFirestore(app, FIRESTORE_DB_ID);
       }
@@ -181,6 +178,11 @@ export function formatFriendlyFirestoreError(err: unknown, lang: 'bn' | 'en' = '
       ? 'অনুমতি পাওয়া যায়নি। দয়া করে অনুমোদিত অ্যাডমিন Google অ্যাকাউন্টে সাইন-ইন করুন।'
       : 'Permission denied. Sign in with an authorized admin Google account.';
   }
+  if (lower.includes('the client is offline') || lower.includes('unavailable') || lower.includes('could not reach cloud firestore')) {
+    return lang === 'bn'
+      ? 'সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি। ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।'
+      : 'Could not reach the database. Please check your connection and try again.';
+  }
   return inner || (lang === 'bn' ? 'ডাটাবেজ অপারেশন ব্যর্থ হয়েছে।' : 'Database operation failed.');
 }
 
@@ -189,47 +191,36 @@ async function testConnection() {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return;
-  } catch (firstErr) {
-    const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr || '');
-    if (!firstMsg.includes('the client is offline')) return;
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error || '');
+    if (!msg.includes('the client is offline')) return;
   }
 
-  // Retry once after initial browser/IndexedDB handshake settles
-  await new Promise((r) => setTimeout(r, 2000));
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      try {
-        const probeUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-          firebaseConfig.projectId
-        )}/databases/${encodeURIComponent(FIRESTORE_DB_ID)}/documents/test/connection?key=${encodeURIComponent(
-          firebaseConfig.apiKey
-        )}`;
-        const res = await fetch(probeUrl);
-        if (res.ok) return;
-        if (res.status === 404) {
-          const text = await res.text();
-          if (text.includes('not found') && !text.includes('Database')) {
-            return;
-          }
-        }
-      } catch {
-        // Network itself may be temporarily blocked or offline
+    const probeUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      firebaseConfig.projectId
+    )}/databases/${encodeURIComponent(FIRESTORE_DB_ID)}/documents/test/connection?key=${encodeURIComponent(
+      firebaseConfig.apiKey
+    )}`;
+    const res = await fetch(probeUrl);
+    if (res.ok) return;
+    if (res.status === 404) {
+      const text = await res.text();
+      if (text.includes('not found') && !text.includes('Database')) {
         return;
       }
-      console.error('Please check your Firebase configuration.');
     }
+  } catch {
+    // Network itself may be temporarily blocked or offline
+    return;
   }
+  console.error('Please check your Firebase configuration.');
 }
 if (typeof window !== 'undefined') {
   window.setTimeout(() => {
     void testConnection();
   }, 800);
-} else {
-  void testConnection();
 }
 
 export function isFirebaseAdminUser(user: User | null): boolean {

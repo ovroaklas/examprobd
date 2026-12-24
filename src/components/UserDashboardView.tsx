@@ -20,6 +20,7 @@ import {
   pushAppUrl,
   type DashboardTabKey,
 } from '../utils/appRouter';
+import { getExamBorderColor } from '../utils/cardBorders';
 import { McqCard } from './McqCard';
 
 export const UserDashboardView: React.FC = () => {
@@ -393,12 +394,12 @@ export const UserDashboardView: React.FC = () => {
                     'All your Live and Practice exam attempts are saved here in your Profile. Only Live Exam scores appear on the Global Leaderboard.'
                   )}
                 </div>
-                {userAttempts.map((att) => {
+                {userAttempts.map((att, idx) => {
                   const isLiveAtt = isAttemptFromLiveExam(att, examStatusById);
                   return (
                   <div
                     key={att.id}
-                    className="p-4 rounded-xl bg-[#062317] border border-[#174a35] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    className={`p-4 rounded-xl bg-[#062317] border ${getExamBorderColor(idx)} flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors`}
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">

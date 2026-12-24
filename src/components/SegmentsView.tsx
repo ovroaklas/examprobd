@@ -8,6 +8,7 @@ import {
   pushAppUrl,
   type SegmentTabKey,
 } from '../utils/appRouter';
+import { getExamBorderColor } from '../utils/cardBorders';
 import { McqCard } from './McqCard';
 
 export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = false }) => {
@@ -118,13 +119,13 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
         <h1 className="text-2xl font-extrabold text-white">{bn('সকল পরীক্ষাভিত্তিক বিভাগ', 'All Exam Segments')}</h1>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {segments.map((s) => {
+          {segments.map((s, idx) => {
             const qCnt = published.filter((q) => q.segmentId === s.id).length;
             const eCnt = nonPreviousExams.filter((e) => e.segmentId === s.id).length;
             return (
               <div
                 key={s.id}
-                className="bg-[#0b3624] border border-[#174a35]/80 hover:border-indigo-500/45 rounded-2xl p-5 flex flex-col justify-between transition-colors"
+                className={`bg-[#0b3624] border ${getExamBorderColor(idx)} rounded-2xl p-5 flex flex-col justify-between transition-colors`}
               >
                 <div>
                   <div className="text-xs font-semibold text-indigo-300">{s.nameEn}</div>
@@ -280,7 +281,7 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
                   key={ex.id}
                   type="button"
                   onClick={() => openExamInstructions(ex)}
-                  className="group text-left bg-[#0b3624] hover:bg-[#10452f] border border-[#174a35]/90 hover:border-indigo-500/60 rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4 transition-all active:scale-[0.99]"
+                  className={`group text-left bg-[#0b3624] hover:bg-[#10452f] border ${getExamBorderColor(idx)} rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4 transition-all active:scale-[0.99]`}
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">

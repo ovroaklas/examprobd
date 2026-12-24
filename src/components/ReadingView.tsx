@@ -8,6 +8,7 @@ import {
   pushAppUrl,
   replaceAppUrl,
 } from '../utils/appRouter';
+import { getExamBorderColor } from '../utils/cardBorders';
 import type { Exam, ExamSegment, Question } from '../types';
 import { McqCard } from './McqCard';
 
@@ -593,7 +594,7 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
         </section>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {previousCategories.map(({ segment, count, papers }) => {
+          {previousCategories.map(({ segment, count, papers }, idx) => {
             const isBcsCat = segment.id === 'seg-bcs';
             const hasLatestBcs =
               isBcsCat && papers.some((p) => extractBcsNumber(p.name) === bcsRange.max);
@@ -612,10 +613,10 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
                   setSearch('');
                   syncPrevUrl({ catId: segment.id }, 'push');
                 }}
-                className={`group text-left rounded-2xl p-4 sm:p-5 border transition-all flex flex-col justify-between gap-3 active:scale-[0.99] ${
+                className={`group text-left rounded-2xl p-4 sm:p-5 border ${getExamBorderColor(idx)} transition-all flex flex-col justify-between gap-3 active:scale-[0.99] ${
                   hasLatestBcs
-                    ? 'bg-[#0e432d] border-amber-400/50 hover:border-amber-300 shadow-lg shadow-emerald-950/50'
-                    : 'bg-[#0b3624] border-[#174a35]/85 hover:border-emerald-400/50 hover:bg-[#0e402b]'
+                    ? 'bg-[#0e432d] shadow-lg shadow-emerald-950/50'
+                    : 'bg-[#0b3624] hover:bg-[#0e402b]'
                 }`}
               >
                 <div>
@@ -691,7 +692,7 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
         : activePrevCategory.papers;
     const displayedQuestionCount = displayedPapers.reduce((acc, p) => acc + p.count, 0);
 
-    const renderPaperCard = (paper: { name: string; count: number; latestYear: number }) => {
+    const renderPaperCard = (paper: { name: string; count: number; latestYear: number }, idx = 0) => {
       const isLatestBcs =
         activePrevCategory.segment.id === 'seg-bcs' &&
         extractBcsNumber(paper.name) === bcsRange.max &&
@@ -709,10 +710,10 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
       return (
         <div
           key={paper.name}
-          className={`rounded-2xl p-5 border flex flex-col justify-between gap-4 transition-all ${
+          className={`rounded-2xl p-5 border ${getExamBorderColor(idx)} flex flex-col justify-between gap-4 transition-all ${
             isLatestBcs
-              ? 'bg-[#0e432d] border-amber-400/55 shadow-lg shadow-emerald-950/50'
-              : 'bg-[#0b3624] border-[#174a35]/85'
+              ? 'bg-[#0e432d] shadow-lg shadow-emerald-950/50'
+              : 'bg-[#0b3624]'
           }`}
         >
           <div>
@@ -854,7 +855,7 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
         {isBankCat && !activeBankSlotConfig ? (
           <>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {BANK_PREVIOUS_SLOTS.map((slot) => {
+              {BANK_PREVIOUS_SLOTS.map((slot, idx) => {
                 const slotPapers = activePrevCategory.papers.filter(
                   (p) => getBankPreviousSlotId(p.name) === slot.id
                 );
@@ -868,10 +869,10 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
                       setPaperSearch('');
                       syncPrevUrl({ catId: prevCategoryId, slot: slot.id }, 'push');
                     }}
-                    className={`group text-left rounded-2xl p-5 border transition-all flex flex-col justify-between gap-4 active:scale-[0.99] ${
+                    className={`group text-left rounded-2xl p-5 border ${getExamBorderColor(idx)} transition-all flex flex-col justify-between gap-4 active:scale-[0.99] ${
                       slotPapers.length > 0
-                        ? 'bg-[#0e432d] border-amber-400/50 hover:border-amber-300 shadow-lg shadow-emerald-950/50'
-                        : 'bg-[#0b3624] border-[#174a35]/85 hover:border-emerald-400/50 hover:bg-[#0e402b]'
+                        ? 'bg-[#0e432d] shadow-lg shadow-emerald-950/50'
+                        : 'bg-[#0b3624] hover:bg-[#0e402b]'
                     }`}
                   >
                     <div>
@@ -989,7 +990,7 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
                       String(paper.latestYear).includes(toEnDigits(q))
                     );
                   })
-                  .map((paper) => renderPaperCard(paper))}
+                  .map((paper, idx) => renderPaperCard(paper, idx))}
               </div>
             )}
           </>

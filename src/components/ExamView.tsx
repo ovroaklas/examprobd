@@ -8,6 +8,7 @@ import {
   pushAppUrl,
   replaceAppUrl,
 } from '../utils/appRouter';
+import { getExamBorderColor } from '../utils/cardBorders';
 import type { Exam, ExamAttempt, OptionKey, Question } from '../types';
 import { ExamCountdownTimer } from './ExamCountdownTimer';
 import { RichText } from './RichText';
@@ -1037,12 +1038,12 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {filteredExams.map((ex) => {
+        {filteredExams.map((ex, idx) => {
           const seg = segments.find((s) => s.id === ex.segmentId);
           return (
             <div
               key={ex.id}
-              className="bg-[#0b3624] border border-[#174a35]/80 hover:border-indigo-500/45 rounded-2xl p-5 flex flex-col justify-between gap-4 transition-colors"
+              className={`bg-[#0b3624] border ${getExamBorderColor(idx)} rounded-2xl p-5 flex flex-col justify-between gap-4 transition-colors`}
             >
               <div>
                 <div className="text-xs text-slate-400">
