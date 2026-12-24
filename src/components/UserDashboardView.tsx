@@ -14,6 +14,12 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { isAttemptFromLiveExam } from '../lib/firebase';
+import {
+  buildAppPath,
+  parseAppLocation,
+  pushAppUrl,
+  type DashboardTabKey,
+} from '../utils/appRouter';
 import { McqCard } from './McqCard';
 
 export const UserDashboardView: React.FC = () => {
@@ -43,9 +49,32 @@ export const UserDashboardView: React.FC = () => {
 
   const [nameInput, setNameInput] = useState(profile.name);
   const [targetSegInput, setTargetSegInput] = useState(profile.targetSegmentId);
-  const [activeTab, setActiveTab] = useState<'history' | 'bookmarks' | 'studied'>('history');
+  const [activeTab, setActiveTab] = useState<DashboardTabKey>(() => {
+    if (typeof window === 'undefined') return 'history';
+    const parsed = parseAppLocation(window.location.pathname, window.location.search);
+    return parsed.route === 'dashboard' && parsed.dashboardTab ? parsed.dashboardTab : 'history';
+  });
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [savingProfile, setSavingProfile] = useState(false);
+
+  const selectTab = (nextTab: DashboardTabKey) => {
+    setActiveTab(nextTab);
+    pushAppUrl(buildAppPath('dashboard', { dashboardTab: nextTab }), {
+      route: 'dashboard',
+      dashboardTab: nextTab,
+    });
+  };
+
+  React.useEffect(() => {
+    const onPopState = () => {
+      const parsed = parseAppLocation(window.location.pathname, window.location.search);
+      if (parsed.route === 'dashboard') {
+        setActiveTab(parsed.dashboardTab || 'history');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   // Sync inputs when profile hydrates from Firestore
   React.useEffect(() => {
@@ -308,7 +337,7 @@ export const UserDashboardView: React.FC = () => {
         <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
-            onClick={() => setActiveTab('history')}
+            onClick={() => selectTab('history')}
             className={`px-4 py-2 rounded-xl text-xs font-bold border transition-colors ${
               activeTab === 'history'
                 ? 'bg-indigo-600 border-indigo-500 text-white'
@@ -319,7 +348,7 @@ export const UserDashboardView: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('bookmarks')}
+            onClick={() => selectTab('bookmarks')}
             className={`px-4 py-2 rounded-xl text-xs font-bold border transition-colors ${
               activeTab === 'bookmarks'
                 ? 'bg-amber-600 border-amber-500 text-white'
@@ -330,7 +359,7 @@ export const UserDashboardView: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('studied')}
+            onClick={() => selectTab('studied')}
             className={`px-4 py-2 rounded-xl text-xs font-bold border transition-colors ${
               activeTab === 'studied'
                 ? 'bg-emerald-600 border-emerald-500 text-white'

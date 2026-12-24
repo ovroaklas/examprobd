@@ -2,6 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, ChevronRight, FolderArchive, Layers, Play, Sparkles } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { isPreviousYearQuestion, toBnDigits, toEnDigits } from '../data/modelTestBuilder';
+import {
+  buildAppPath,
+  parseAppLocation,
+  pushAppUrl,
+  replaceAppUrl,
+} from '../utils/appRouter';
 import type { Exam, ExamSegment, Question } from '../types';
 import { McqCard } from './McqCard';
 
@@ -184,41 +190,84 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
     openExamInstructions,
     markStudied,
     goBack,
-    registerBackHandler,
     ensureSeedScope,
     seedStatus,
   } = useApp();
 
+  const initialParsed = useMemo(() => {
+    if (typeof window === 'undefined') return null;
+    return parseAppLocation(window.location.pathname, window.location.search);
+  }, []);
+
+  const prevOnly = modeType === 'previous_year';
+
   const [search, setSearch] = useState('');
-  const [bookmarkedOnly, setBookmarkedOnly] = useState(false);
+  const [bookmarkedOnly, setBookmarkedOnly] = useState<boolean>(() =>
+    Boolean(initialParsed && initialParsed.route === modeType && initialParsed.savedOnly)
+  );
   const [showAllExp, setShowAllExp] = useState(false);
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
   const [visibleCount, setVisibleCount] = useState(50);
 
   // 3-step state for Previous Year Questions: Category -> (Bank Sub-slot ->) Exam Paper -> Questions
-  const [prevCategoryId, setPrevCategoryId] = useState<string | null>(null);
-  const [prevBankSlot, setPrevBankSlot] = useState<BankPreviousSlotId | null>(null);
-  const [prevPaperFilter, setPrevPaperFilter] = useState<string | null>(null);
-  const [prevSubjectFilter, setPrevSubjectFilter] = useState<string>('all');
+  const [prevCategoryId, setPrevCategoryId] = useState<string | null>(() => {
+    if (!prevOnly) return null;
+    if (initialParsed?.route === 'previous_year' && initialParsed.segmentId) {
+      return initialParsed.segmentId;
+    }
+    return readingSegFilter !== 'all' ? readingSegFilter : null;
+  });
+  const [prevBankSlot, setPrevBankSlot] = useState<BankPreviousSlotId | null>(() => {
+    if (!prevOnly || initialParsed?.route !== 'previous_year' || !initialParsed.prevSlot) return null;
+    const valid = BANK_PREVIOUS_SLOTS.some((s) => s.id === initialParsed.prevSlot);
+    return valid ? (initialParsed.prevSlot as BankPreviousSlotId) : null;
+  });
+  const [prevPaperFilter, setPrevPaperFilter] = useState<string | null>(() => {
+    if (!prevOnly || initialParsed?.route !== 'previous_year') return null;
+    return initialParsed.paperName || null;
+  });
+  const [prevSubjectFilter, setPrevSubjectFilter] = useState<string>(() => {
+    if (!prevOnly || initialParsed?.route !== 'previous_year') return 'all';
+    return initialParsed.subjectFilter || 'all';
+  });
   const [paperSearch, setPaperSearch] = useState('');
 
-  const prevCategoryIdRef = useRef<string | null>(null);
-  const prevBankSlotRef = useRef<BankPreviousSlotId | null>(null);
-  const prevPaperFilterRef = useRef<string | null>(null);
+  const syncPrevUrl = (
+    next: {
+      catId: string | null;
+      slot?: BankPreviousSlotId | null;
+      paper?: string | null;
+      subject?: string;
+      saved?: boolean;
+    },
+    mode: 'push' | 'replace' = 'push'
+  ) => {
+    const path = buildAppPath('previous_year', {
+      segmentId: next.catId || undefined,
+      prevSlot: next.slot || undefined,
+      paperName: next.paper || undefined,
+      subjectFilter: next.subject || 'all',
+      savedOnly: next.saved,
+    });
+    const state = {
+      route: 'previous_year',
+      segmentId: next.catId || undefined,
+      prevSlot: next.slot || undefined,
+      paperName: next.paper || undefined,
+    };
+    if (mode === 'push') pushAppUrl(path, state);
+    else replaceAppUrl(path, state);
+  };
 
-  const prevOnly = modeType === 'previous_year';
-
-  useEffect(() => {
-    prevCategoryIdRef.current = prevCategoryId;
-  }, [prevCategoryId]);
-
-  useEffect(() => {
-    prevBankSlotRef.current = prevBankSlot;
-  }, [prevBankSlot]);
-
-  useEffect(() => {
-    prevPaperFilterRef.current = prevPaperFilter;
-  }, [prevPaperFilter]);
+  const syncReadingUrl = (nextSeg: string, nextSaved: boolean) => {
+    replaceAppUrl(
+      buildAppPath(modeType, {
+        segmentId: nextSeg,
+        savedOnly: nextSaved,
+      }),
+      { route: modeType, segmentId: nextSeg, savedOnly: nextSaved }
+    );
+  };
 
   useEffect(() => {
     setVisibleCount(50);
@@ -227,50 +276,58 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
   useEffect(() => {
     if (prevOnly) {
       void ensureSeedScope('previous', { fastMode: true });
-      const nextCat = readingSegFilter !== 'all' ? readingSegFilter : null;
-      prevCategoryIdRef.current = nextCat;
-      prevBankSlotRef.current = null;
-      prevPaperFilterRef.current = null;
-      setPrevCategoryId(nextCat);
-      setPrevBankSlot(null);
-      setPrevPaperFilter(null);
-      setPrevSubjectFilter('all');
+      const parsed =
+        typeof window !== 'undefined'
+          ? parseAppLocation(window.location.pathname, window.location.search)
+          : null;
+      if (parsed && parsed.route === 'previous_year') {
+        const nextCat = parsed.segmentId || (readingSegFilter !== 'all' ? readingSegFilter : null);
+        const validSlot =
+          parsed.prevSlot && BANK_PREVIOUS_SLOTS.some((s) => s.id === parsed.prevSlot)
+            ? (parsed.prevSlot as BankPreviousSlotId)
+            : null;
+        setPrevCategoryId(nextCat);
+        setPrevBankSlot(validSlot);
+        setPrevPaperFilter(parsed.paperName || null);
+        setPrevSubjectFilter(parsed.subjectFilter || 'all');
+        setBookmarkedOnly(Boolean(parsed.savedOnly));
+      } else {
+        const nextCat = readingSegFilter !== 'all' ? readingSegFilter : null;
+        setPrevCategoryId(nextCat);
+        setPrevBankSlot(null);
+        setPrevPaperFilter(null);
+        setPrevSubjectFilter('all');
+        setBookmarkedOnly(false);
+      }
       setPaperSearch('');
       setSearch('');
-      setBookmarkedOnly(false);
     }
   }, [prevOnly, modeType, readingSegFilter, ensureSeedScope]);
 
+  // Browser Back/Forward sync across Previous-Year categories, bank slots, papers & filters
   useEffect(() => {
-    if (!prevOnly || prevCategoryId === null) return;
-    return registerBackHandler('reading-prev-step', () => {
-      if (prevPaperFilterRef.current !== null) {
-        prevPaperFilterRef.current = null;
-        setPrevPaperFilter(null);
-        setPrevSubjectFilter('all');
-        setSearch('');
-        return true;
-      }
-      if (prevBankSlotRef.current !== null) {
-        prevBankSlotRef.current = null;
-        setPrevBankSlot(null);
+    const onPopState = () => {
+      const parsed = parseAppLocation(window.location.pathname, window.location.search);
+      if (prevOnly && parsed.route === 'previous_year') {
+        const validSlot =
+          parsed.prevSlot && BANK_PREVIOUS_SLOTS.some((s) => s.id === parsed.prevSlot)
+            ? (parsed.prevSlot as BankPreviousSlotId)
+            : null;
+        setPrevCategoryId(parsed.segmentId || null);
+        setPrevBankSlot(validSlot);
+        setPrevPaperFilter(parsed.paperName || null);
+        setPrevSubjectFilter(parsed.subjectFilter || 'all');
+        setBookmarkedOnly(Boolean(parsed.savedOnly));
         setPaperSearch('');
-        return true;
-      }
-      if (prevCategoryIdRef.current !== null) {
-        prevCategoryIdRef.current = null;
-        setPrevCategoryId(null);
-        setPrevBankSlot(null);
-        setPrevPaperFilter(null);
-        setPrevSubjectFilter('all');
-        setPaperSearch('');
-        setReadingSegFilter('all');
         setSearch('');
-        return true;
+      } else if (!prevOnly && (parsed.route === 'reading' || parsed.route === 'latest_questions')) {
+        setReadingSegFilter(parsed.segmentId || 'all');
+        setBookmarkedOnly(Boolean(parsed.savedOnly));
       }
-      return false;
-    });
-  }, [prevOnly, prevCategoryId, registerBackHandler, setReadingSegFilter]);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [prevOnly, setReadingSegFilter]);
 
   const allPreviousQuestions = useMemo(() => {
     if (!prevOnly) return [];
@@ -553,6 +610,7 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
                   setPrevSubjectFilter('all');
                   setPaperSearch('');
                   setSearch('');
+                  syncPrevUrl({ catId: segment.id }, 'push');
                 }}
                 className={`group text-left rounded-2xl p-4 sm:p-5 border transition-all flex flex-col justify-between gap-3 active:scale-[0.99] ${
                   hasLatestBcs
@@ -707,6 +765,10 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
                 setPrevSubjectFilter('all');
                 setSearch('');
                 setVisibleCount(50);
+                syncPrevUrl(
+                  { catId: prevCategoryId, slot: prevBankSlot, paper: paper.name },
+                  'push'
+                );
               }}
               className="w-full py-2.5 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors active:scale-[0.98]"
             >
@@ -727,6 +789,7 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
               onClick={() => {
                 setPrevBankSlot(null);
                 setPaperSearch('');
+                syncPrevUrl({ catId: prevCategoryId, slot: null }, 'push');
               }}
               className="px-3.5 py-2 rounded-xl bg-[#10452f] border border-[#1e5c42]/60 text-sm font-semibold text-slate-100 hover:border-indigo-500 inline-flex items-center gap-1.5"
             >
@@ -744,6 +807,7 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
               setPaperSearch('');
               setReadingSegFilter('all');
               setSearch('');
+              syncPrevUrl({ catId: null }, 'push');
             }}
             className="px-3.5 py-2 rounded-xl bg-[#10452f] border border-[#1e5c42]/60 text-sm font-semibold text-slate-100 hover:border-indigo-500 inline-flex items-center gap-1.5"
           >
@@ -802,6 +866,7 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
                     onClick={() => {
                       setPrevBankSlot(slot.id);
                       setPaperSearch('');
+                      syncPrevUrl({ catId: prevCategoryId, slot: slot.id }, 'push');
                     }}
                     className={`group text-left rounded-2xl p-5 border transition-all flex flex-col justify-between gap-4 active:scale-[0.99] ${
                       slotPapers.length > 0
@@ -965,6 +1030,7 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
               setPrevPaperFilter(null);
               setPrevSubjectFilter('all');
               setSearch('');
+              syncPrevUrl({ catId: prevCategoryId, slot: prevBankSlot, paper: null }, 'push');
             } else {
               goBack();
             }
@@ -986,6 +1052,7 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
               setPaperSearch('');
               setReadingSegFilter('all');
               setSearch('');
+              syncPrevUrl({ catId: null }, 'push');
             }}
             className="px-3.5 py-2 rounded-xl bg-[#0b3624] border border-[#1e5c42]/60 text-xs font-semibold text-slate-300 hover:text-white"
           >
@@ -1045,7 +1112,20 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
         {prevOnly ? (
           <select
             value={prevSubjectFilter}
-            onChange={(e) => setPrevSubjectFilter(e.target.value)}
+            onChange={(e) => {
+              const nextSub = e.target.value;
+              setPrevSubjectFilter(nextSub);
+              syncPrevUrl(
+                {
+                  catId: prevCategoryId,
+                  slot: prevBankSlot,
+                  paper: prevPaperFilter,
+                  subject: nextSub,
+                  saved: bookmarkedOnly,
+                },
+                'replace'
+              );
+            }}
             className="px-3.5 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-white focus:outline-none focus:border-indigo-500"
           >
             <option value="all">{bn('সকল বিষয়', 'All Subjects')}</option>
@@ -1058,7 +1138,11 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
         ) : (
           <select
             value={readingSegFilter}
-            onChange={(e) => setReadingSegFilter(e.target.value)}
+            onChange={(e) => {
+              const nextSeg = e.target.value;
+              setReadingSegFilter(nextSeg);
+              syncReadingUrl(nextSeg, bookmarkedOnly);
+            }}
             className="px-3.5 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-white focus:outline-none focus:border-indigo-500"
           >
             <option value="all">{bn('সকল পরীক্ষা', 'All Examinations')}</option>
@@ -1072,7 +1156,24 @@ export const ReadingView: React.FC<{ modeType: 'reading' | 'latest_questions' | 
 
         <button
           type="button"
-          onClick={() => setBookmarkedOnly((v) => !v)}
+          onClick={() => {
+            const nextSaved = !bookmarkedOnly;
+            setBookmarkedOnly(nextSaved);
+            if (prevOnly) {
+              syncPrevUrl(
+                {
+                  catId: prevCategoryId,
+                  slot: prevBankSlot,
+                  paper: prevPaperFilter,
+                  subject: prevSubjectFilter,
+                  saved: nextSaved,
+                },
+                'replace'
+              );
+            } else {
+              syncReadingUrl(readingSegFilter, nextSaved);
+            }
+          }}
           className={`px-4 py-2.5 rounded-xl text-xs font-bold border transition-colors ${
             bookmarkedOnly
               ? 'bg-amber-500/20 border-amber-500/45 text-amber-200'

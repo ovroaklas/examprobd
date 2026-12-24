@@ -1,15 +1,64 @@
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { isPreviousYearExam, sortExamsBySerial } from '../data/modelTestBuilder';
+import {
+  buildAppPath,
+  parseAppLocation,
+  replaceAppUrl,
+  type LeaderboardRangeKey,
+} from '../utils/appRouter';
 
 export const LeaderboardView: React.FC<{ isLeaderboard?: boolean; onOpenLogin: () => void }> = ({
   isLeaderboard = true,
   onOpenLogin,
 }) => {
   const { bn, leaderboard, segments, exams, user, goBack, navigate } = useApp();
-  const [range, setRange] = useState<'daily' | 'weekly' | 'monthly' | 'all'>('all');
-  const [segFilter, setSegFilter] = useState('all');
-  const [examFilter, setExamFilter] = useState('all');
+  const routeKey = isLeaderboard ? 'leaderboard' : 'results';
+  const [range, setRange] = useState<LeaderboardRangeKey>(() => {
+    if (typeof window === 'undefined') return 'all';
+    const parsed = parseAppLocation(window.location.pathname, window.location.search);
+    return (parsed.route === 'leaderboard' || parsed.route === 'results') && parsed.leaderboardRange
+      ? parsed.leaderboardRange
+      : 'all';
+  });
+  const [segFilter, setSegFilter] = useState(() => {
+    if (typeof window === 'undefined') return 'all';
+    const parsed = parseAppLocation(window.location.pathname, window.location.search);
+    return (parsed.route === 'leaderboard' || parsed.route === 'results') && parsed.segmentId
+      ? parsed.segmentId
+      : 'all';
+  });
+  const [examFilter, setExamFilter] = useState(() => {
+    if (typeof window === 'undefined') return 'all';
+    const parsed = parseAppLocation(window.location.pathname, window.location.search);
+    return (parsed.route === 'leaderboard' || parsed.route === 'results') && parsed.examId
+      ? parsed.examId
+      : 'all';
+  });
+
+  const syncUrl = (nextRange: LeaderboardRangeKey, nextSeg: string, nextExam: string) => {
+    replaceAppUrl(
+      buildAppPath(routeKey, {
+        leaderboardRange: nextRange,
+        segmentId: nextSeg,
+        examId: nextExam,
+      }),
+      { route: routeKey, leaderboardRange: nextRange, segmentId: nextSeg, examId: nextExam }
+    );
+  };
+
+  React.useEffect(() => {
+    const onPopState = () => {
+      const parsed = parseAppLocation(window.location.pathname, window.location.search);
+      if (parsed.route === 'leaderboard' || parsed.route === 'results') {
+        setRange(parsed.leaderboardRange || 'all');
+        setSegFilter(parsed.segmentId || 'all');
+        setExamFilter(parsed.examId || 'all');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const rows = useMemo(() => {
     const now = Date.now();
@@ -69,7 +118,10 @@ export const LeaderboardView: React.FC<{ isLeaderboard?: boolean; onOpenLogin: (
             <button
               key={id}
               type="button"
-              onClick={() => setRange(id)}
+              onClick={() => {
+                setRange(id);
+                syncUrl(id, segFilter, examFilter);
+              }}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
                 range === id ? 'bg-indigo-600 text-white' : 'bg-[#10452f] text-slate-300 hover:text-white'
               }`}
@@ -84,8 +136,10 @@ export const LeaderboardView: React.FC<{ isLeaderboard?: boolean; onOpenLogin: (
         <select
           value={segFilter}
           onChange={(e) => {
-            setSegFilter(e.target.value);
+            const nextSeg = e.target.value;
+            setSegFilter(nextSeg);
             setExamFilter('all');
+            syncUrl(range, nextSeg, 'all');
           }}
           className="px-3.5 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-white"
         >
@@ -99,7 +153,11 @@ export const LeaderboardView: React.FC<{ isLeaderboard?: boolean; onOpenLogin: (
 
         <select
           value={examFilter}
-          onChange={(e) => setExamFilter(e.target.value)}
+          onChange={(e) => {
+            const nextExam = e.target.value;
+            setExamFilter(nextExam);
+            syncUrl(range, segFilter, nextExam);
+          }}
           className="px-3.5 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-sm text-white"
         >
           <option value="all">{bn('সকল লাইভ পরীক্ষা', 'All Live Exams')}</option>

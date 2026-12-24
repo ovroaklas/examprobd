@@ -343,7 +343,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const guardPushedRef = useRef<boolean>(false);
   const guardPathRef = useRef<string>('');
   const pendingExamIdRef = useRef<string>(
-    initialLocation.route === 'exam' && initialLocation.examId ? initialLocation.examId : ''
+    (initialLocation.route === 'exam' || initialLocation.route === 'live_exams') &&
+      initialLocation.examId
+      ? initialLocation.examId
+      : ''
   );
   const cleanedCloudDocIdsRef = useRef<Set<string>>(new Set());
 
@@ -1257,13 +1260,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   examsRef.current = exams;
 
   useEffect(() => {
-    if (!pendingExamIdRef.current || exams.length === 0) return;
-    const target = exams.find((ex) => ex.id === pendingExamIdRef.current);
+    const targetId = pendingExamIdRef.current;
+    if (!targetId) return;
+    const target = exams.find((ex) => ex.id === targetId);
     if (target) {
       pendingExamIdRef.current = '';
       setSelectedExamForStart(target);
+      return;
     }
-  }, [exams]);
+    if (!regularLoaded && !loadingRegular) {
+      void ensureSeedScope('regular', { fastMode: true });
+    }
+    if (!previousLoaded && !loadingPrevious) {
+      void ensureSeedScope('previous', { fastMode: true });
+    }
+  }, [exams, regularLoaded, loadingRegular, previousLoaded, loadingPrevious, ensureSeedScope]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -1366,7 +1377,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ) {
         setReadingSegFilter(parsed.segmentId || 'all');
       }
-      if (nextRoute === 'exam') {
+      if (nextRoute === 'exam' || nextRoute === 'live_exams') {
         if (parsed.examId) {
           const matched = examsRef.current.find((ex) => ex.id === parsed.examId) || null;
           setSelectedExamForStart(matched);
@@ -1374,8 +1385,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         } else {
           setSelectedExamForStart(null);
         }
-      } else if (nextRoute === 'live_exams') {
-        setSelectedExamForStart(null);
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     };

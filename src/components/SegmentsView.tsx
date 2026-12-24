@@ -2,6 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, BookOpen, CheckCircle2, Clock, FileCheck2, Play } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { extractModelTestSerial, isPreviousYearExam, isPreviousYearQuestion, toBnDigits } from '../data/modelTestBuilder';
+import {
+  buildAppPath,
+  parseAppLocation,
+  pushAppUrl,
+  type SegmentTabKey,
+} from '../utils/appRouter';
 import { McqCard } from './McqCard';
 
 export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = false }) => {
@@ -19,7 +25,11 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
   } = useApp();
 
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
-  const [activeTab, setActiveTab] = useState<'tests' | 'questions'>('tests');
+  const [activeTab, setActiveTab] = useState<SegmentTabKey>(() => {
+    if (typeof window === 'undefined') return 'tests';
+    const parsed = parseAppLocation(window.location.pathname, window.location.search);
+    return parsed.route === 'segment_detail' && parsed.segmentTab ? parsed.segmentTab : 'tests';
+  });
   const published = useMemo(
     () => questions.filter((q) => q.publicationStatus !== 'draft' && !isPreviousYearQuestion(q)),
     [questions]
@@ -28,9 +38,37 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
 
   const seg = segments.find((s) => s.id === activeSegmentId) || segments[0];
 
+  const selectTab = (nextTab: SegmentTabKey) => {
+    setActiveTab(nextTab);
+    if (seg) {
+      pushAppUrl(buildAppPath('segment_detail', { segmentId: seg.id, segmentTab: nextTab }), {
+        route: 'segment_detail',
+        segmentId: seg.id,
+        segmentTab: nextTab,
+      });
+    }
+  };
+
   useEffect(() => {
-    setActiveTab('tests');
+    if (!detailMode) return;
+    const parsed = parseAppLocation(window.location.pathname, window.location.search);
+    if (parsed.route === 'segment_detail' && parsed.segmentId === seg?.id) {
+      setActiveTab(parsed.segmentTab || 'tests');
+    } else {
+      setActiveTab('tests');
+    }
   }, [seg?.id, detailMode]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const parsed = parseAppLocation(window.location.pathname, window.location.search);
+      if (parsed.route === 'segment_detail') {
+        setActiveTab(parsed.segmentTab || 'tests');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const segQs = useMemo(
     () => (seg ? published.filter((q) => q.segmentId === seg.id) : []),
@@ -181,7 +219,7 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setActiveTab('tests')}
+            onClick={() => selectTab('tests')}
             className={`px-4 py-2 rounded-xl text-sm font-bold transition-colors tabular-nums ${
               activeTab === 'tests'
                 ? 'bg-indigo-600 text-white shadow-sm'
@@ -192,7 +230,7 @@ export const SegmentsView: React.FC<{ detailMode?: boolean }> = ({ detailMode = 
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('questions')}
+            onClick={() => selectTab('questions')}
             className={`px-4 py-2 rounded-xl text-sm font-bold transition-colors tabular-nums ${
               activeTab === 'questions'
                 ? 'bg-emerald-600 text-white shadow-sm'

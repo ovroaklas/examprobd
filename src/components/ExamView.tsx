@@ -2,6 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, BookOpen, Check, Flag, Flame, FolderArchive, Lightbulb, Trophy } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { isPreviousYearExam, isPreviousYearQuestion, sortExamsBySerial, toBnDigits } from '../data/modelTestBuilder';
+import {
+  buildAppPath,
+  parseAppLocation,
+  pushAppUrl,
+  replaceAppUrl,
+} from '../utils/appRouter';
 import type { Exam, ExamAttempt, OptionKey, Question } from '../types';
 import { ExamCountdownTimer } from './ExamCountdownTimer';
 import { RichText } from './RichText';
@@ -163,8 +169,19 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
     registerBackHandler,
   } = useApp();
 
-  const [segFilter, setSegFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const routeKey = liveOnly ? 'live_exams' : 'exam';
+  const [segFilter, setSegFilter] = useState(() => {
+    if (typeof window === 'undefined') return 'all';
+    const parsed = parseAppLocation(window.location.pathname, window.location.search);
+    return (parsed.route === 'exam' || parsed.route === 'live_exams') && parsed.segmentId
+      ? parsed.segmentId
+      : 'all';
+  });
+  const [statusFilter, setStatusFilter] = useState(() => {
+    if (typeof window === 'undefined' || liveOnly) return 'all';
+    const parsed = parseAppLocation(window.location.pathname, window.location.search);
+    return parsed.route === 'exam' && parsed.examStatus ? parsed.examStatus : 'all';
+  });
 
   const [phase, setPhase] = useState<'catalog' | 'instructions' | 'active' | 'result'>('catalog');
   const [activeExam, setActiveExam] = useState<Exam | null>(null);
@@ -222,8 +239,9 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
     }
   }, [selectedExamForStart, setSelectedExamForStart]);
 
+  // Keep exit-confirmation back guard ONLY while an exam is actively running
   useEffect(() => {
-    if (phase === 'catalog') return;
+    if (phase !== 'active') return;
     return registerBackHandler('exam-phase', () => {
       const curPhase = phaseRef.current;
       if (curPhase === 'active') {
@@ -238,24 +256,36 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
         setPhase('instructions');
         return true;
       }
-      if (curPhase === 'instructions' || curPhase === 'result') {
-        if (openedExternallyRef.current) {
-          openedExternallyRef.current = false;
-          setOpenedExternally(false);
-          setActiveExam(null);
-          phaseRef.current = 'catalog';
-          setPhase('catalog');
-          goBack();
-          return true;
-        }
-        phaseRef.current = 'catalog';
-        setPhase('catalog');
-        setActiveExam(null);
-        return true;
-      }
       return false;
     });
-  }, [phase, registerBackHandler, goBack]);
+  }, [phase, registerBackHandler]);
+
+  // Browser Back/Forward sync between catalog and specific exam questionnaires
+  useEffect(() => {
+    const onPopState = () => {
+      if (phaseRef.current === 'active') return;
+      const parsed = parseAppLocation(window.location.pathname, window.location.search);
+      if (parsed.route === 'exam' || parsed.route === 'live_exams') {
+        setSegFilter(parsed.segmentId || 'all');
+        if (!liveOnly && parsed.examStatus) setStatusFilter(parsed.examStatus);
+        if (parsed.examId) {
+          const found = exams.find((ex) => ex.id === parsed.examId);
+          if (found) {
+            setActiveExam(found);
+            phaseRef.current = 'instructions';
+            setPhase('instructions');
+          }
+        } else {
+          phaseRef.current = 'catalog';
+          setPhase('catalog');
+          setActiveExam(null);
+          setOpenedExternally(false);
+        }
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [exams, liveOnly]);
 
   const handleSubmit = async (autoExpired = false) => {
     if (!activeExam || phase !== 'active' || submittingRef.current) return;
@@ -417,6 +447,13 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
             } else {
               setPhase('catalog');
               setActiveExam(null);
+              pushAppUrl(
+                buildAppPath(routeKey, {
+                  segmentId: segFilter,
+                  examStatus: liveOnly ? undefined : statusFilter,
+                }),
+                { route: routeKey }
+              );
             }
           }}
           className="px-3.5 py-2 rounded-xl bg-[#10452f] border border-[#1e5c42]/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
@@ -651,6 +688,14 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
                 goBack();
               } else {
                 setPhase('catalog');
+                setActiveExam(null);
+                pushAppUrl(
+                  buildAppPath(routeKey, {
+                    segmentId: segFilter,
+                    examStatus: liveOnly ? undefined : statusFilter,
+                  }),
+                  { route: routeKey }
+                );
               }
             }}
             className="px-3.5 py-2 rounded-xl bg-[#10452f] border border-[#1e5c42]/60 text-sm font-semibold text-slate-100 hover:border-indigo-500"
@@ -663,6 +708,8 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
               onClick={() => {
                 setOpenedExternally(false);
                 setPhase('catalog');
+                setActiveExam(null);
+                pushAppUrl(buildAppPath(routeKey), { route: routeKey });
               }}
               className="px-3.5 py-2 rounded-xl bg-[#10452f] border border-[#1e5c42]/60 text-sm font-semibold text-slate-300 hover:border-indigo-500 hover:text-white"
             >
@@ -944,7 +991,17 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
         <div className="flex flex-wrap gap-2">
           <select
             value={segFilter}
-            onChange={(e) => setSegFilter(e.target.value)}
+            onChange={(e) => {
+              const nextSeg = e.target.value;
+              setSegFilter(nextSeg);
+              replaceAppUrl(
+                buildAppPath(routeKey, {
+                  segmentId: nextSeg,
+                  examStatus: liveOnly ? undefined : statusFilter,
+                }),
+                { route: routeKey, segmentId: nextSeg }
+              );
+            }}
             className="px-3 py-2 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-xs sm:text-sm text-white"
           >
             <option value="all">{bn('সকল সেগমেন্ট', 'All Segments')}</option>
@@ -957,7 +1014,17 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
           {!liveOnly && (
             <select
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+              onChange={(e) => {
+                const nextStatus = e.target.value;
+                setStatusFilter(nextStatus);
+                replaceAppUrl(
+                  buildAppPath(routeKey, {
+                    segmentId: segFilter,
+                    examStatus: nextStatus,
+                  }),
+                  { route: routeKey, segmentId: segFilter, examStatus: nextStatus }
+                );
+              }}
               className="px-3 py-2 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-xs sm:text-sm text-white"
             >
               <option value="all">{bn('সকল অবস্থা', 'All Status')}</option>
@@ -993,6 +1060,10 @@ export const ExamView: React.FC<{ liveOnly?: boolean }> = ({ liveOnly = false })
                 onClick={() => {
                   setActiveExam(ex);
                   setPhase('instructions');
+                  pushAppUrl(buildAppPath(routeKey, { examId: ex.id }), {
+                    route: routeKey,
+                    examId: ex.id,
+                  });
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-bold transition-colors"

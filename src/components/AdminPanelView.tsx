@@ -75,6 +75,7 @@ import {
   buildAppPath,
   parseAppLocation,
   pushAppUrl,
+  type AdminCreateModeKey,
   type AdminTabKey,
 } from '../utils/appRouter';
 
@@ -119,13 +120,31 @@ export const AdminPanelView: React.FC = () => {
       const parsed = parseAppLocation(window.location.pathname, window.location.search);
       if (parsed.route === 'admin') {
         setActiveTab(parsed.adminTab || 'create');
+        if (parsed.adminTab === 'create' && parsed.adminCreateMode) {
+          setCreateMode(parsed.adminCreateMode);
+        }
       }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  const [createMode, setCreateMode] = useState<'single' | 'bulk'>('single');
+  const [createMode, setCreateMode] = useState<AdminCreateModeKey>(() => {
+    if (typeof window === 'undefined') return 'single';
+    const parsed = parseAppLocation(window.location.pathname, window.location.search);
+    return parsed.route === 'admin' && parsed.adminTab === 'create' && parsed.adminCreateMode
+      ? parsed.adminCreateMode
+      : 'single';
+  });
+
+  const selectCreateMode = (mode: AdminCreateModeKey) => {
+    setCreateMode(mode);
+    pushAppUrl(buildAppPath('admin', { adminTab: 'create', adminCreateMode: mode }), {
+      route: 'admin',
+      adminTab: 'create',
+      adminCreateMode: mode,
+    });
+  };
   const [lastDiagnostic, setLastDiagnostic] = useState<ExtractionDiagnosticTrace | null>(null);
 
   // Shared PDF/OCR engine settings
@@ -1759,7 +1778,7 @@ a) 48  b) 58  c) 79  d) 100
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setCreateMode('single')}
+                  onClick={() => selectCreateMode('single')}
                   className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors ${
                     createMode === 'single'
                       ? 'bg-emerald-600 border-emerald-500 text-white'
@@ -1770,7 +1789,7 @@ a) 48  b) 58  c) 79  d) 100
                 </button>
                 <button
                   type="button"
-                  onClick={() => setCreateMode('bulk')}
+                  onClick={() => selectCreateMode('bulk')}
                   className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors ${
                     createMode === 'bulk'
                       ? 'bg-emerald-600 border-emerald-500 text-white'
