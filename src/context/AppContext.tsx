@@ -81,6 +81,14 @@ import {
 import { getDhakaTodayIso, isCircularExpiredForAutoDelete } from '../utils/jobCircularExpiry';
 import { stripExternalPlatformText } from '../utils/platformSanitizer';
 import { writeOfflineBankCache } from '../utils/offlineBankCache';
+import {
+  buildAppPath,
+  currentBrowserUrlPath,
+  getRouteDocumentTitle,
+  parseAppLocation,
+  pushAppUrl,
+  replaceAppUrl,
+} from '../utils/appRouter';
 import type {
   AdminEmailRecord,
   AppNotification,
@@ -308,17 +316,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [profile, setProfile] = useState<UserProfile>(initialLocal.profile);
   const [localAttempts, setLocalAttempts] = useState<ExamAttempt[]>(initialLocal.attempts);
 
-  const [route, setRoute] = useState<AppRoute>('home');
+  const initialLocation = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return { route: 'home' as AppRoute };
+    }
+    return parseAppLocation(window.location.pathname, window.location.search);
+  }, []);
+
+  const [route, setRoute] = useState<AppRoute>(initialLocation.route);
   const [history, setHistory] = useState<Array<{ route: AppRoute; segId: string }>>([]);
-  const [activeSegmentId, setActiveSegmentId] = useState<string>('seg-bcs');
-  const [readingSegFilter, setReadingSegFilter] = useState<string>('all');
+  const [activeSegmentId, setActiveSegmentId] = useState<string>(initialLocation.segmentId || 'seg-bcs');
+  const [readingSegFilter, setReadingSegFilter] = useState<string>(
+    (initialLocation.route === 'reading' ||
+      initialLocation.route === 'latest_questions' ||
+      initialLocation.route === 'previous_year') &&
+      initialLocation.segmentId
+      ? initialLocation.segmentId
+      : 'all'
+  );
   const [selectedExamForStart, setSelectedExamForStart] = useState<Exam | null>(null);
 
-  const routeRef = useRef<AppRoute>('home');
-  const activeSegmentIdRef = useRef<string>('seg-bcs');
+  const routeRef = useRef<AppRoute>(initialLocation.route);
+  const activeSegmentIdRef = useRef<string>(initialLocation.segmentId || 'seg-bcs');
   const historyRef = useRef<Array<{ route: AppRoute; segId: string }>>([]);
   const backHandlersRef = useRef<Array<{ id: string; handler: () => boolean | void }>>([]);
   const guardPushedRef = useRef<boolean>(false);
+  const guardPathRef = useRef<string>('');
+  const pendingExamIdRef = useRef<string>(
+    initialLocation.route === 'exam' && initialLocation.examId ? initialLocation.examId : ''
+  );
   const cleanedCloudDocIdsRef = useRef<Set<string>>(new Set());
 
   const [user, setUser] = useState<User | null>(null);
@@ -1227,11 +1253,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   }, [cloudUserAttempts, localAttempts]);
 
+  const examsRef = useRef<Exam[]>(exams);
+  examsRef.current = exams;
+
+  useEffect(() => {
+    if (!pendingExamIdRef.current || exams.length === 0) return;
+    const target = exams.find((ex) => ex.id === pendingExamIdRef.current);
+    if (target) {
+      pendingExamIdRef.current = '';
+      setSelectedExamForStart(target);
+    }
+  }, [exams]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.title = getRouteDocumentTitle(route, lang, siteSettings.siteName || 'JOB EXAM PRO');
+  }, [route, lang, siteSettings.siteName]);
+
   const ensureBrowserBackGuard = useCallback(() => {
     if (typeof window === 'undefined' || guardPushedRef.current) return;
     try {
-      window.history.pushState({ __jobExamGuard: true, ts: Date.now() }, '', window.location.href);
+      const curPath = currentBrowserUrlPath();
+      window.history.pushState({ __jobExamGuard: true, path: curPath, ts: Date.now() }, '', curPath);
       guardPushedRef.current = true;
+      guardPathRef.current = curPath;
     } catch {
       // ignore
     }
@@ -1239,11 +1284,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const performRouteBack = useCallback((): boolean => {
     const prev = historyRef.current;
+    guardPushedRef.current = false;
+    guardPathRef.current = '';
     if (prev.length === 0) {
       if (routeRef.current !== 'home') {
         routeRef.current = 'home';
         setRoute('home');
         setHistory([]);
+        replaceAppUrl(buildAppPath('home'));
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return true;
       }
@@ -1257,6 +1305,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setHistory(nextHist);
     setRoute(last.route);
     setActiveSegmentId(last.segId);
+    replaceAppUrl(
+      buildAppPath(last.route, {
+        segmentId: last.route === 'segment_detail' ? last.segId : undefined,
+      })
+    );
     window.scrollTo({ top: 0, behavior: 'smooth' });
     return true;
   }, []);
@@ -1275,41 +1328,61 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    try {
-      window.history.replaceState({ __jobExamRoot: true }, '', window.location.href);
-    } catch {
-      // ignore
-    }
+    const initPath = currentBrowserUrlPath();
+    replaceAppUrl(initPath, { __jobExamRoot: true });
 
     const onPopState = () => {
+      const nowPath = currentBrowserUrlPath();
+      const wasGuardForSamePath = guardPushedRef.current && nowPath === guardPathRef.current;
       guardPushedRef.current = false;
+      guardPathRef.current = '';
 
-      const handlers = backHandlersRef.current;
-      let handled = false;
-      for (let i = handlers.length - 1; i >= 0; i--) {
-        const res = handlers[i].handler();
-        if (res !== false) {
-          handled = true;
-          break;
+      if (wasGuardForSamePath) {
+        const handlers = backHandlersRef.current;
+        for (let i = handlers.length - 1; i >= 0; i--) {
+          const res = handlers[i].handler();
+          if (res !== false) {
+            return;
+          }
         }
+        performRouteBack();
+        return;
       }
 
-      if (!handled) {
-        handled = performRouteBack();
-      }
+      // Real URL change via browser Back/Forward
+      const parsed = parseAppLocation(window.location.pathname, window.location.search);
+      const nextRoute = parsed.route;
+      routeRef.current = nextRoute;
+      setRoute(nextRoute);
 
+      if (parsed.segmentId) {
+        activeSegmentIdRef.current = parsed.segmentId;
+        setActiveSegmentId(parsed.segmentId);
+      }
       if (
-        routeRef.current !== 'home' ||
-        historyRef.current.length > 0 ||
-        (handled && handlers.length > 1)
+        nextRoute === 'reading' ||
+        nextRoute === 'latest_questions' ||
+        nextRoute === 'previous_year'
       ) {
-        ensureBrowserBackGuard();
+        setReadingSegFilter(parsed.segmentId || 'all');
       }
+      if (nextRoute === 'exam') {
+        if (parsed.examId) {
+          const matched = examsRef.current.find((ex) => ex.id === parsed.examId) || null;
+          setSelectedExamForStart(matched);
+          if (!matched) pendingExamIdRef.current = parsed.examId;
+        } else {
+          setSelectedExamForStart(null);
+        }
+      } else if (nextRoute === 'live_exams') {
+        setSelectedExamForStart(null);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [ensureBrowserBackGuard, performRouteBack]);
+  }, [performRouteBack]);
 
   const navigate = (next: AppRoute, segId?: string) => {
     const curRoute = routeRef.current;
@@ -1324,6 +1397,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setHistory(nextHist);
       }
     }
+    const resolvedSeg = segId || curSeg;
     if (segId) {
       activeSegmentIdRef.current = segId;
       setActiveSegmentId(segId);
@@ -1336,13 +1410,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     routeRef.current = next;
     setRoute(next);
-    if (next !== 'home' || historyRef.current.length > 0) {
-      ensureBrowserBackGuard();
-    }
+    guardPushedRef.current = false;
+    guardPathRef.current = '';
+    const nextPath = buildAppPath(next, {
+      segmentId:
+        next === 'segment_detail'
+          ? resolvedSeg
+          : (next === 'reading' || next === 'latest_questions' || next === 'previous_year') && segId
+            ? segId
+            : undefined,
+    });
+    pushAppUrl(nextPath, { route: next, segId: resolvedSeg });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const goBack = () => {
+    if (typeof window !== 'undefined' && historyRef.current.length > 0) {
+      try {
+        window.history.back();
+        return;
+      } catch {
+        // fallback below
+      }
+    }
     performRouteBack();
   };
 
@@ -1353,7 +1443,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setHistory(nextHist);
     setReadingSegFilter(segId || 'all');
     setRoute('reading');
-    ensureBrowserBackGuard();
+    guardPushedRef.current = false;
+    guardPathRef.current = '';
+    pushAppUrl(buildAppPath('reading', { segmentId: segId || 'all' }), {
+      route: 'reading',
+      segId: segId || 'all',
+    });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -1364,7 +1459,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setHistory(nextHist);
     setSelectedExamForStart(exam);
     setRoute('exam');
-    ensureBrowserBackGuard();
+    guardPushedRef.current = false;
+    guardPathRef.current = '';
+    pushAppUrl(buildAppPath('exam', { examId: exam.id }), {
+      route: 'exam',
+      examId: exam.id,
+    });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 

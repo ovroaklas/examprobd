@@ -71,6 +71,12 @@ import {
   isBuiltInAdminEmail,
   MAX_TOTAL_ADMINS,
 } from '../lib/firebase';
+import {
+  buildAppPath,
+  parseAppLocation,
+  pushAppUrl,
+  type AdminTabKey,
+} from '../utils/appRouter';
 
 export const AdminPanelView: React.FC = () => {
   const {
@@ -97,7 +103,28 @@ export const AdminPanelView: React.FC = () => {
     showToast,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'create' | 'live_exams' | 'edit' | 'diagnostics' | 'circulars' | 'notifications' | 'apk' | 'admins'>('create');
+  const [activeTab, setActiveTab] = useState<AdminTabKey>(() => {
+    if (typeof window === 'undefined') return 'create';
+    const parsed = parseAppLocation(window.location.pathname, window.location.search);
+    return parsed.route === 'admin' && parsed.adminTab ? parsed.adminTab : 'create';
+  });
+
+  const selectAdminTab = (tab: AdminTabKey) => {
+    setActiveTab(tab);
+    pushAppUrl(buildAppPath('admin', { adminTab: tab }), { route: 'admin', adminTab: tab });
+  };
+
+  React.useEffect(() => {
+    const onPopState = () => {
+      const parsed = parseAppLocation(window.location.pathname, window.location.search);
+      if (parsed.route === 'admin') {
+        setActiveTab(parsed.adminTab || 'create');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
   const [createMode, setCreateMode] = useState<'single' | 'bulk'>('single');
   const [lastDiagnostic, setLastDiagnostic] = useState<ExtractionDiagnosticTrace | null>(null);
 
@@ -1608,7 +1635,7 @@ a) 48  b) 58  c) 79  d) 100
       <div className="flex items-center gap-2 flex-wrap">
         <button
           type="button"
-          onClick={() => setActiveTab('create')}
+          onClick={() => selectAdminTab('create')}
           className={`px-4 py-2.5 rounded-xl text-sm font-bold border transition-colors flex items-center gap-2 ${
             activeTab === 'create'
               ? 'bg-indigo-600 border-indigo-500 text-white'
@@ -1621,7 +1648,7 @@ a) 48  b) 58  c) 79  d) 100
 
         <button
           type="button"
-          onClick={() => setActiveTab('live_exams')}
+          onClick={() => selectAdminTab('live_exams')}
           className={`px-4 py-2.5 rounded-xl text-sm font-bold border transition-colors flex items-center gap-2 ${
             activeTab === 'live_exams'
               ? 'bg-red-600 border-red-500 text-white'
@@ -1634,7 +1661,7 @@ a) 48  b) 58  c) 79  d) 100
 
         <button
           type="button"
-          onClick={() => setActiveTab('edit')}
+          onClick={() => selectAdminTab('edit')}
           className={`px-4 py-2.5 rounded-xl text-sm font-bold border transition-colors flex items-center gap-2 ${
             activeTab === 'edit'
               ? 'bg-indigo-600 border-indigo-500 text-white'
@@ -1647,7 +1674,7 @@ a) 48  b) 58  c) 79  d) 100
 
         <button
           type="button"
-          onClick={() => setActiveTab('diagnostics')}
+          onClick={() => selectAdminTab('diagnostics')}
           className={`px-4 py-2.5 rounded-xl text-sm font-bold border transition-colors flex items-center gap-2 ${
             activeTab === 'diagnostics'
               ? 'bg-indigo-600 border-indigo-500 text-white'
@@ -1664,7 +1691,7 @@ a) 48  b) 58  c) 79  d) 100
 
         <button
           type="button"
-          onClick={() => setActiveTab('circulars')}
+          onClick={() => selectAdminTab('circulars')}
           className={`px-4 py-2.5 rounded-xl text-sm font-bold border transition-colors flex items-center gap-2 ${
             activeTab === 'circulars'
               ? 'bg-purple-600 border-purple-500 text-white'
@@ -1677,7 +1704,7 @@ a) 48  b) 58  c) 79  d) 100
 
         <button
           type="button"
-          onClick={() => setActiveTab('notifications')}
+          onClick={() => selectAdminTab('notifications')}
           className={`px-4 py-2.5 rounded-xl text-sm font-bold border transition-colors flex items-center gap-2 ${
             activeTab === 'notifications'
               ? 'bg-amber-500 border-amber-400 text-slate-950'
@@ -1690,7 +1717,7 @@ a) 48  b) 58  c) 79  d) 100
 
         <button
           type="button"
-          onClick={() => setActiveTab('apk')}
+          onClick={() => selectAdminTab('apk')}
           className={`px-4 py-2.5 rounded-xl text-sm font-bold border transition-colors flex items-center gap-2 ${
             activeTab === 'apk'
               ? 'bg-emerald-600 border-emerald-500 text-white'
@@ -1703,7 +1730,7 @@ a) 48  b) 58  c) 79  d) 100
 
         <button
           type="button"
-          onClick={() => setActiveTab('admins')}
+          onClick={() => selectAdminTab('admins')}
           className={`px-4 py-2.5 rounded-xl text-sm font-bold border transition-colors flex items-center gap-2 ${
             activeTab === 'admins'
               ? 'bg-emerald-600 border-emerald-500 text-white'
@@ -1760,7 +1787,7 @@ a) 48  b) 58  c) 79  d) 100
                 {lastDiagnostic && (
                   <button
                     type="button"
-                    onClick={() => setActiveTab('diagnostics')}
+                    onClick={() => selectAdminTab('diagnostics')}
                     className="px-3 py-1.5 rounded-lg bg-[#062317] hover:bg-[#15573c] border border-indigo-500/40 text-indigo-300 text-xs font-semibold flex items-center gap-1.5 transition-colors"
                   >
                     <FileSearch className="w-3.5 h-3.5" />

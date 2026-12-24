@@ -20,6 +20,12 @@ import {
 import { useApp } from '../context/AppContext';
 import { getCircularDaysRemainingDhaka } from '../utils/jobCircularExpiry';
 import { parsePositionsFromSummary } from '../utils/parseCircularPositions';
+import {
+  buildAppPath,
+  parseAppLocation,
+  pushAppUrl,
+  replaceAppUrl,
+} from '../utils/appRouter';
 import { CircularPositionsTable } from './CircularPositionsTable';
 import { InlinePdfViewer } from './InlinePdfViewer';
 import type {
@@ -118,10 +124,22 @@ function formatDhakaTimeLabel(isoStr: string, lang: 'bn' | 'en'): string {
   }
 }
 
-export const JobCircularsView: React.FC = () => {
-  const { bn, lang, jobCirculars, jobSyncStatus, registerBackHandler } = useApp();
+function readInitialCircularLocation(): { kind: 'all' | JobCircularKind; circularId: string } {
+  if (typeof window === 'undefined') return { kind: 'all', circularId: '' };
+  const parsed = parseAppLocation(window.location.pathname, window.location.search);
+  if (parsed.route !== 'job_circulars') return { kind: 'all', circularId: '' };
+  return {
+    kind: parsed.circularKind || 'all',
+    circularId: parsed.circularId || '',
+  };
+}
 
-  const [kindFilter, setKindFilter] = useState<'all' | JobCircularKind>('all');
+export const JobCircularsView: React.FC = () => {
+  const { bn, lang, jobCirculars, jobSyncStatus } = useApp();
+
+  const [kindFilter, setKindFilter] = useState<'all' | JobCircularKind>(
+    () => readInitialCircularLocation().kind
+  );
   const [category, setCategory] = useState<'all' | JobCircularCategory>('all');
   const [statusFilter, setStatusFilter] = useState<'ongoing' | 'all'>('ongoing');
   const [searchQuery, setSearchQuery] = useState('');
@@ -136,8 +154,23 @@ export const JobCircularsView: React.FC = () => {
   const detailCacheRef = useRef<Map<string, JobCircularRichDetail>>(new Map());
   const activeRequestIdRef = useRef(0);
   const copyTimerRef = useRef<number | null>(null);
+  const deepLinkAppliedRef = useRef(false);
 
-  const closeDetailPage = useCallback(() => {
+  const selectPortalPage = useCallback((nextKind: 'all' | JobCircularKind, syncMode: 'push' | 'replace' | 'none' = 'push') => {
+    setKindFilter(nextKind);
+    setCategory('all');
+    setSearchQuery('');
+    const nextPath = buildAppPath('job_circulars', { circularKind: nextKind });
+    if (syncMode === 'push') pushAppUrl(nextPath, { route: 'job_circulars', circularKind: nextKind });
+    else if (syncMode === 'replace') replaceAppUrl(nextPath, { route: 'job_circulars', circularKind: nextKind });
+    try {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch {
+      window.scrollTo(0, 0);
+    }
+  }, []);
+
+  const closeDetailPage = useCallback((syncMode: 'push' | 'replace' | 'none' = 'push') => {
     activeRequestIdRef.current += 1;
     setSelectedCircular(null);
     setDetailData(null);
@@ -145,16 +178,26 @@ export const JobCircularsView: React.FC = () => {
     setDetailError(null);
     setCopiedApplyLink(false);
     setNoticeImgFailed(false);
-  }, []);
+    const nextPath = buildAppPath('job_circulars', { circularKind: kindFilter });
+    if (syncMode === 'push') pushAppUrl(nextPath, { route: 'job_circulars', circularKind: kindFilter });
+    else if (syncMode === 'replace') replaceAppUrl(nextPath, { route: 'job_circulars', circularKind: kindFilter });
+  }, [kindFilter]);
 
   const openCircularDetail = useCallback(
-    async (item: JobCircular) => {
+    async (item: JobCircular, syncMode: 'push' | 'replace' | 'none' = 'push') => {
       const reqId = activeRequestIdRef.current + 1;
       activeRequestIdRef.current = reqId;
       setSelectedCircular(item);
       setCopiedApplyLink(false);
       setNoticeImgFailed(false);
       setDetailError(null);
+      const nextKind = item.circularKind || kindFilter;
+      const nextPath = buildAppPath('job_circulars', {
+        circularKind: nextKind,
+        circularId: item.id,
+      });
+      if (syncMode === 'push') pushAppUrl(nextPath, { route: 'job_circulars', circularKind: nextKind, circularId: item.id });
+      else if (syncMode === 'replace') replaceAppUrl(nextPath, { route: 'job_circulars', circularKind: nextKind, circularId: item.id });
 
       try {
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -225,17 +268,55 @@ export const JobCircularsView: React.FC = () => {
         }
       }
     },
-    [bn]
+    [bn, kindFilter]
   );
+
+  // Auto-open circular deep link once circulars finish loading
+  useEffect(() => {
+    if (deepLinkAppliedRef.current || jobCirculars.length === 0) return;
+    const { circularId } = readInitialCircularLocation();
+    if (!circularId) {
+      deepLinkAppliedRef.current = true;
+      return;
+    }
+    const found = jobCirculars.find((c) => c.id === circularId);
+    deepLinkAppliedRef.current = true;
+    if (found) {
+      if (kindFilter === 'all' && found.circularKind) {
+        setKindFilter(found.circularKind);
+      }
+      void openCircularDetail(found, 'replace');
+    }
+  }, [jobCirculars, kindFilter, openCircularDetail]);
+
+  // Sync sub-page and circular detail view on browser Back/Forward
+  useEffect(() => {
+    const onPopState = () => {
+      const parsed = parseAppLocation(window.location.pathname, window.location.search);
+      if (parsed.route !== 'job_circulars') return;
+      const nextKind = parsed.circularKind || 'all';
+      setKindFilter(nextKind);
+      if (parsed.circularId) {
+        const found = jobCirculars.find((c) => c.id === parsed.circularId);
+        if (found) {
+          void openCircularDetail(found, 'none');
+        }
+      } else {
+        activeRequestIdRef.current += 1;
+        setSelectedCircular(null);
+        setDetailData(null);
+        setDetailLoading(false);
+        setDetailError(null);
+        setCopiedApplyLink(false);
+        setNoticeImgFailed(false);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [jobCirculars, openCircularDetail]);
 
   useEffect(() => {
     if (!selectedCircular) return;
-
-    const unregister = registerBackHandler('circular-detail-page', () => {
-      closeDetailPage();
-      return true;
-    });
-
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -243,12 +324,10 @@ export const JobCircularsView: React.FC = () => {
       }
     };
     window.addEventListener('keydown', onKeyDown);
-
     return () => {
-      unregister();
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [selectedCircular, registerBackHandler, closeDetailPage]);
+  }, [selectedCircular, closeDetailPage]);
 
   useEffect(() => {
     return () => {
@@ -487,7 +566,7 @@ export const JobCircularsView: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
-            onClick={closeDetailPage}
+            onClick={() => closeDetailPage()}
             className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0b3624] hover:bg-[#114c34] border border-[#1e5c42] text-xs sm:text-sm font-bold text-emerald-200 inline-flex items-center gap-2 whitespace-nowrap transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -667,7 +746,7 @@ export const JobCircularsView: React.FC = () => {
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                     <button
                       type="button"
-                      onClick={closeDetailPage}
+                      onClick={() => closeDetailPage()}
                       className="min-h-[44px] px-4 py-2 rounded-xl bg-[#062317] hover:bg-[#10452f] border border-[#1e5c42] text-xs font-bold text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
                     >
                       <ArrowLeft className="w-3.5 h-3.5" />
@@ -698,7 +777,7 @@ export const JobCircularsView: React.FC = () => {
                   </span>
                   <button
                     type="button"
-                    onClick={closeDetailPage}
+                    onClick={() => closeDetailPage()}
                     className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0b3624] hover:bg-[#10452f] border border-[#1e5c42] text-white font-bold whitespace-nowrap"
                   >
                     {bn('তালিকায় ফিরে যান', 'Back to List')}
@@ -714,94 +793,120 @@ export const JobCircularsView: React.FC = () => {
 
   return (
     <div className="space-y-5 my-4">
-      {/* Page Header & Search */}
-      <section className="rounded-3xl p-5 sm:p-6 bg-gradient-to-br from-[#0d3e2a] via-[#114c34] to-[#0b3624] border border-[#1e5c42]/60 shadow-xl space-y-4">
-        <div className="flex items-start gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-purple-500/25 border border-purple-400/40 text-purple-200 flex items-center justify-center shrink-0">
-            <Briefcase className="w-5 h-5" />
-          </div>
-          <div>
-            <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight text-balance">
-              {bn('জব সার্কুলার ও নিয়োগ বিজ্ঞপ্তি', 'Job Circulars & Recruitment Notices')}
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-300 tabular-nums mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span>
-                {bn(
-                  `${ongoingCount} টি চলমান বিজ্ঞপ্তি · মোট ${jobCirculars.length} টি প্রকাশিত`,
-                  `${ongoingCount} Ongoing · ${jobCirculars.length} Published`
-                )}
-              </span>
-              <span className="text-slate-500" aria-hidden="true">·</span>
-              <span className="inline-flex items-center gap-1 text-emerald-300 font-semibold">
-                <Clock className="w-3.5 h-3.5" />
-                {bn('প্রতিদিন সকাল ৮:০০ টায় অটো-আপডেট', 'Auto-updated daily 8:00 AM BST')}
-                {lastSyncLabel ? ` (${lastSyncLabel})` : ''}
-              </span>
-              <span className="text-slate-500" aria-hidden="true">·</span>
-              <span className="text-slate-300">
-                {bn(
-                  'যেকোনো সার্কুলারে চাপ দিলে ভেতরে বিস্তারিত ও সরাসরি আবেদন লিংক খুলবে',
-                  'Tap any circular to open full details & direct apply link'
-                )}
-              </span>
-            </p>
-          </div>
-        </div>
-
-        {/* 4 Large Category Buttons */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          {categoryCards.map((btn) => {
-            const Icon = btn.icon;
-            const isActive = kindFilter === btn.id;
-            return (
-              <button
-                key={btn.id}
-                type="button"
-                onClick={() => setKindFilter((prev) => (prev === btn.id ? 'all' : btn.id))}
-                className={`group text-left rounded-2xl p-4 border transition-all flex flex-col justify-between gap-3 ${btn.cardClass} ${
-                  isActive ? btn.activeRingClass : 'opacity-95 hover:opacity-100'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div
-                    className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 transition-transform group-hover:scale-105 ${btn.iconWrapClass}`}
-                  >
-                    <Icon className="w-5 h-5" />
-                  </div>
-                  <span className="text-lg sm:text-xl font-extrabold text-white tabular-nums">
-                    {btn.count}
-                  </span>
-                </div>
-                <div>
-                  <div className="text-sm sm:text-base font-extrabold text-white leading-snug">
-                    {btn.title}
-                  </div>
-                  <div className="text-[11px] sm:text-xs text-slate-300 mt-0.5 leading-snug">
-                    {btn.subtitle}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Selected Category Indicator */}
-        {activeKindMeta && (
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-[#062317]/90 border border-[#1e5c42]/70 text-xs">
-            <div className="text-slate-200 font-semibold">
-              {bn(
-                `দেখানো হচ্ছে: ${activeKindMeta.title} (${scopedCount} টি)`,
-                `Showing: ${activeKindMeta.title} (${scopedCount})`
-              )}
-            </div>
+      {/* Dedicated Sub-Page Header when inside a specific portal page (govt / private / admit_card / notice) */}
+      {activeKindMeta ? (
+        <section className={`rounded-3xl p-5 sm:p-6 border shadow-xl space-y-4 ${activeKindMeta.cardClass}`}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"
-              onClick={() => setKindFilter('all')}
-              className="text-amber-300 hover:text-amber-200 font-bold whitespace-nowrap"
+              onClick={() => selectPortalPage('all')}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#062317]/85 hover:bg-[#062317] border border-white/15 text-xs font-bold text-white inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
             >
-              {bn('সব ধরন দেখুন', 'Show All Types')}
+              <ArrowLeft className="w-4 h-4 shrink-0" />
+              <span>{bn('সকল জব সার্কুলার', 'All Circular Pages')}</span>
             </button>
+
+            <div className="flex items-center gap-1.5 overflow-x-auto">
+              {categoryCards.map((btn) => (
+                <button
+                  key={btn.id}
+                  type="button"
+                  onClick={() => selectPortalPage(btn.id)}
+                  className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-bold border whitespace-nowrap shrink-0 transition-colors ${
+                    kindFilter === btn.id
+                      ? 'bg-white text-slate-950 border-white'
+                      : 'bg-[#062317]/60 text-slate-200 border-white/15 hover:bg-[#062317]/90'
+                  }`}
+                >
+                  {btn.title}
+                </button>
+              ))}
+            </div>
           </div>
+
+          <div className="flex items-start gap-3">
+            <div className={`w-11 h-11 rounded-2xl border flex items-center justify-center shrink-0 ${activeKindMeta.iconWrapClass}`}>
+              <activeKindMeta.icon className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight text-balance">
+                {activeKindMeta.title}
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-200/90 tabular-nums mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span>
+                  {bn(`${ongoingCount} টি চলমান · মোট ${scopedCount} টি`, `${ongoingCount} Ongoing · ${scopedCount} Total`)}
+                </span>
+                <span className="text-white/40" aria-hidden="true">·</span>
+                <span>{activeKindMeta.subtitle}</span>
+              </p>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      {/* Page Header & Search (Hub page when kindFilter === 'all'; filters only inside dedicated sub-page) */}
+      <section className="rounded-3xl p-5 sm:p-6 bg-gradient-to-br from-[#0d3e2a] via-[#114c34] to-[#0b3624] border border-[#1e5c42]/60 shadow-xl space-y-4">
+        {!activeKindMeta && (
+          <>
+            <div className="flex items-start gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-purple-500/25 border border-purple-400/40 text-purple-200 flex items-center justify-center shrink-0">
+                <Briefcase className="w-5 h-5" />
+              </div>
+              <div>
+                <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight text-balance">
+                  {bn('জব সার্কুলার ও নিয়োগ বিজ্ঞপ্তি', 'Job Circulars & Recruitment Notices')}
+                </h1>
+                <p className="text-xs sm:text-sm text-slate-300 tabular-nums mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span>
+                    {bn(
+                      `${ongoingCount} টি চলমান বিজ্ঞপ্তি · মোট ${jobCirculars.length} টি প্রকাশিত`,
+                      `${ongoingCount} Ongoing · ${jobCirculars.length} Published`
+                    )}
+                  </span>
+                  <span className="text-slate-500" aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1 text-emerald-300 font-semibold">
+                    <Clock className="w-3.5 h-3.5" />
+                    {bn('প্রতিদিন সকাল ৮:০০ টায় অটো-আপডেট', 'Auto-updated daily 8:00 AM BST')}
+                    {lastSyncLabel ? ` (${lastSyncLabel})` : ''}
+                  </span>
+                </p>
+              </div>
+            </div>
+
+            {/* 4 Dedicated Portal Sub-Page Cards */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              {categoryCards.map((btn) => {
+                const Icon = btn.icon;
+                return (
+                  <button
+                    key={btn.id}
+                    type="button"
+                    onClick={() => selectPortalPage(btn.id)}
+                    className={`group text-left rounded-2xl p-4 border transition-all flex flex-col justify-between gap-3 opacity-95 hover:opacity-100 ${btn.cardClass}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div
+                        className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 transition-transform group-hover:scale-105 ${btn.iconWrapClass}`}
+                      >
+                        <Icon className="w-5 h-5" />
+                      </div>
+                      <span className="text-lg sm:text-xl font-extrabold text-white tabular-nums">
+                        {btn.count}
+                      </span>
+                    </div>
+                    <div>
+                      <div className="text-sm sm:text-base font-extrabold text-white leading-snug">
+                        {btn.title}
+                      </div>
+                      <div className="text-[11px] sm:text-xs text-slate-300 mt-0.5 leading-snug">
+                        {btn.subtitle}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </>
         )}
 
         {/* Search & Ongoing/All Filter */}
@@ -893,14 +998,14 @@ export const JobCircularsView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  setKindFilter('all');
+                  selectPortalPage('all');
                   setCategory('all');
                   setStatusFilter('all');
                   setSearchQuery('');
                 }}
                 className="min-h-[44px] px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold whitespace-nowrap"
               >
-                {bn('সব ফিল্টার রিসেট করুন', 'Reset Filters')}
+                {bn('সকল জব সার্কুলার পেজে ফিরুন', 'Back to All Circulars')}
               </button>
             </div>
           )}

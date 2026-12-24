@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Briefcase,
   CheckCircle2,
@@ -19,6 +19,12 @@ import {
 import { useApp } from '../context/AppContext';
 import { getCircularDaysRemainingDhaka } from '../utils/jobCircularExpiry';
 import { parsePositionsFromSummary } from '../utils/parseCircularPositions';
+import {
+  buildAppPath,
+  parseAppLocation,
+  pushAppUrl,
+  type AdminCircularPageKey,
+} from '../utils/appRouter';
 import { AdminPositionsEditorTable } from './AdminPositionsEditorTable';
 import type {
   JobCircular,
@@ -180,13 +186,77 @@ export const AdminJobCircularManager: React.FC = () => {
   const [saveSyncedToCloud, setSaveSyncedToCloud] = useState(false);
   const [notifyAfterSync, setNotifyAfterSync] = useState(false);
   const [listFilter, setListFilter] = useState<'all' | 'synced' | 'manual'>('all');
+  const [adminPage, setAdminPage] = useState<AdminCircularPageKey>(() => {
+    if (typeof window === 'undefined') return 'list';
+    const parsed = parseAppLocation(window.location.pathname, window.location.search);
+    return parsed.route === 'admin' && parsed.adminTab === 'circulars' && parsed.adminCircularPage
+      ? parsed.adminCircularPage
+      : 'list';
+  });
+  const [kindTab, setKindTab] = useState<'all' | JobCircularKind>(() => {
+    if (typeof window === 'undefined') return 'all';
+    const parsed = parseAppLocation(window.location.pathname, window.location.search);
+    return parsed.route === 'admin' && parsed.adminTab === 'circulars' && parsed.adminCircularKind
+      ? parsed.adminCircularKind
+      : 'all';
+  });
   const [batchUpdatingRows, setBatchUpdatingRows] = useState(false);
+
+  const selectAdminPage = useCallback(
+    (nextPage: AdminCircularPageKey, nextKind?: 'all' | JobCircularKind) => {
+      const resolvedKind = nextKind !== undefined ? nextKind : kindTab;
+      setAdminPage(nextPage);
+      if (nextKind !== undefined) setKindTab(nextKind);
+      pushAppUrl(
+        buildAppPath('admin', {
+          adminTab: 'circulars',
+          adminCircularPage: nextPage,
+          adminCircularKind: resolvedKind,
+        }),
+        { route: 'admin', adminTab: 'circulars', adminCircularPage: nextPage, adminCircularKind: resolvedKind }
+      );
+    },
+    [kindTab]
+  );
+
+  const selectKindTab = useCallback((nextKind: 'all' | JobCircularKind) => {
+    setKindTab(nextKind);
+    setAdminPage('list');
+    pushAppUrl(
+      buildAppPath('admin', {
+        adminTab: 'circulars',
+        adminCircularPage: 'list',
+        adminCircularKind: nextKind,
+      }),
+      { route: 'admin', adminTab: 'circulars', adminCircularPage: 'list', adminCircularKind: nextKind }
+    );
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const parsed = parseAppLocation(window.location.pathname, window.location.search);
+      if (parsed.route === 'admin' && parsed.adminTab === 'circulars') {
+        setAdminPage(parsed.adminCircularPage || 'list');
+        setKindTab(parsed.adminCircularKind || 'all');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const kindLabels: Record<JobCircularKind, string> = {
     govt: bn('সরকারি চাকরি', 'Government'),
     private: bn('বেসরকারি চাকরি', 'Private'),
     admit_card: bn('প্রবেশপত্র', 'Admit Card'),
     notice: bn('সাধারণ নোটিশ ও ফলাফল', 'Notice & Result'),
+  };
+
+  const kindTabLabels: Record<'all' | JobCircularKind, string> = {
+    all: bn('সবগুলো', 'All'),
+    govt: bn('সরকারি', 'Govt'),
+    private: bn('বেসরকারি', 'Private'),
+    admit_card: bn('প্রবেশপত্র', 'Admit'),
+    notice: bn('নোটিশ ও ফল', 'Notice'),
   };
 
   const triggerLabel =
@@ -204,15 +274,34 @@ export const AdminJobCircularManager: React.FC = () => {
     return map;
   }, [jobSyncStatus.sourceReports]);
 
+  const kindCounts = useMemo(() => {
+    const counts: Record<'all' | JobCircularKind, number> = {
+      all: allJobCirculars.length,
+      govt: 0,
+      private: 0,
+      admit_card: 0,
+      notice: 0,
+    };
+    for (const c of allJobCirculars) {
+      const k = c.circularKind || 'govt';
+      counts[k] = (counts[k] || 0) + 1;
+    }
+    return counts;
+  }, [allJobCirculars]);
+
   const filteredCirculars = useMemo(() => {
+    let items = allJobCirculars;
+    if (kindTab !== 'all') {
+      items = items.filter((c) => (c.circularKind || 'govt') === kindTab);
+    }
     if (listFilter === 'synced') {
-      return allJobCirculars.filter((c) => c.id.startsWith('sync_') || Boolean(c.syncSourceId));
+      return items.filter((c) => c.id.startsWith('sync_') || Boolean(c.syncSourceId));
     }
     if (listFilter === 'manual') {
-      return allJobCirculars.filter((c) => !c.id.startsWith('sync_') && !c.syncSourceId);
+      return items.filter((c) => !c.id.startsWith('sync_') && !c.syncSourceId);
     }
-    return allJobCirculars;
-  }, [allJobCirculars, listFilter]);
+    return items;
+  }, [allJobCirculars, kindTab, listFilter]);
 
   const handleAddSource = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -434,6 +523,7 @@ export const AdminJobCircularManager: React.FC = () => {
         if (ok) {
           setEditingId(null);
           setForm(EMPTY_FORM);
+          selectAdminPage('list');
         }
       } else {
         const createdId = await createJobCircular({
@@ -455,6 +545,7 @@ export const AdminJobCircularManager: React.FC = () => {
             });
           }
           setForm(EMPTY_FORM);
+          selectAdminPage('list');
         }
       }
     } finally {
@@ -495,6 +586,7 @@ export const AdminJobCircularManager: React.FC = () => {
       featured: item.featured,
       positions: storedPositions.length > 0 ? storedPositions : autoParsedPositions,
     });
+    selectAdminPage('editor');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -527,7 +619,9 @@ export const AdminJobCircularManager: React.FC = () => {
 
   const handleBatchUpdateCircularRows = async () => {
     if (batchUpdatingRows) return;
-    const targets = allJobCirculars.filter((c) => !c.id.startsWith('sync_'));
+    const targets = allJobCirculars.filter(
+      (c) => !c.id.startsWith('sync_') && (kindTab === 'all' || (c.circularKind || 'govt') === kindTab)
+    );
     if (targets.length === 0) {
       showToast(
         bn('আপডেট করার মতো ম্যানুয়াল সার্কুলার পাওয়া যায়নি।', 'No stored circulars found to update.'),
@@ -680,8 +774,60 @@ export const AdminJobCircularManager: React.FC = () => {
   };
 
   return (
-    <div className="space-y-5">
-      {/* 1. Automated Daily 8:00 AM Sync & External Job Sites Panel */}
+    <div className="space-y-4">
+      {/* Dedicated Sub-Page Switcher for Admin Job Circular Manager */}
+      <nav
+        aria-label={bn('সার্কুলার ম্যানেজমেন্ট পেজসমূহ', 'Circular management pages')}
+        className="flex flex-wrap items-center gap-2 bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-2"
+      >
+        <button
+          type="button"
+          onClick={() => selectAdminPage('list')}
+          className={`flex-1 min-w-[110px] min-h-[40px] px-3 py-2 rounded-xl text-xs sm:text-sm font-extrabold border transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${
+            adminPage === 'list'
+              ? 'bg-emerald-600 border-emerald-400 text-white'
+              : 'bg-[#062317] border-[#1e5c42]/70 text-slate-300 hover:text-white'
+          }`}
+        >
+          <Briefcase className="w-4 h-4 shrink-0" />
+          <span>{bn(`তালিকা (${allJobCirculars.length})`, `List (${allJobCirculars.length})`)}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => selectAdminPage('editor')}
+          className={`flex-1 min-w-[120px] min-h-[40px] px-3 py-2 rounded-xl text-xs sm:text-sm font-extrabold border transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${
+            adminPage === 'editor'
+              ? 'bg-purple-600 border-purple-400 text-white'
+              : 'bg-[#062317] border-[#1e5c42]/70 text-slate-300 hover:text-white'
+          }`}
+        >
+          {editingId ? <Edit3 className="w-4 h-4 shrink-0" /> : <Plus className="w-4 h-4 shrink-0" />}
+          <span>
+            {editingId
+              ? bn('এডিট মোড', 'Editing')
+              : bn('নতুন যোগ / এডিট', 'Add / Edit')}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => selectAdminPage('sync')}
+          className={`flex-1 min-w-[120px] min-h-[40px] px-3 py-2 rounded-xl text-xs sm:text-sm font-extrabold border transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${
+            adminPage === 'sync'
+              ? 'bg-amber-500 border-amber-300 text-slate-950'
+              : 'bg-[#062317] border-[#1e5c42]/70 text-slate-300 hover:text-white'
+          }`}
+        >
+          <RefreshCw className={`w-4 h-4 shrink-0 ${syncingJobCirculars ? 'animate-spin' : ''}`} />
+          <span>
+            {bn(`অটো-সিংক সাইট (${jobSyncSources.length})`, `Auto-Sync (${jobSyncSources.length})`)}
+          </span>
+        </button>
+      </nav>
+
+      {/* 1. Automated Daily 8:00 AM Sync & External Job Sites Page */}
+      {adminPage === 'sync' && (
       <section className="bg-[#0b3624] border border-emerald-500/35 rounded-2xl p-5 sm:p-6 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-3">
@@ -968,8 +1114,10 @@ export const AdminJobCircularManager: React.FC = () => {
           </div>
         </form>
       </section>
+      )}
 
-      {/* 2. Create / Edit Manual Job Circular */}
+      {/* 2. Create / Edit Manual Job Circular Page */}
+      {adminPage === 'editor' && (
       <section className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-5 sm:p-6 space-y-4">
         <div className="flex items-start justify-between gap-3 flex-wrap">
           <div className="flex items-start gap-3">
@@ -1319,18 +1467,17 @@ export const AdminJobCircularManager: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-2">
-              {editingId && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingId(null);
-                    setForm(EMPTY_FORM);
-                  }}
-                  className="px-4 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-xs font-bold text-slate-300"
-                >
-                  {bn('বাতিল', 'Cancel')}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingId(null);
+                  setForm(EMPTY_FORM);
+                  selectAdminPage('list');
+                }}
+                className="px-4 py-2.5 rounded-xl bg-[#062317] border border-[#1e5c42]/70 text-xs font-bold text-slate-300 hover:text-white"
+              >
+                {editingId ? bn('বাতিল', 'Cancel') : bn('তালিকায় ফিরুন', 'Back to List')}
+              </button>
               <button
                 type="submit"
                 disabled={saving || !form.title.trim() || !form.organization.trim() || !form.deadline.trim()}
@@ -1349,15 +1496,17 @@ export const AdminJobCircularManager: React.FC = () => {
           </div>
         </form>
       </section>
+      )}
 
-      {/* 3. Published & Auto-Synced Circulars List */}
-      <section className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-5 sm:p-6 space-y-4">
-        <div className="flex items-center justify-between gap-3 flex-wrap">
+      {/* 3. Published & Auto-Synced Circulars List Page */}
+      {adminPage === 'list' && (
+      <section className="bg-[#0b3624] border border-[#174a35]/80 rounded-2xl p-4 sm:p-6 space-y-4">
+        <div className="flex items-start justify-between gap-3 flex-wrap">
           <div>
             <h3 className="text-base font-extrabold text-white">
               {bn(
-                `প্রকাশিত ও সিংককৃত জব সার্কুলার (${allJobCirculars.length})`,
-                `Published & Synced Circulars (${allJobCirculars.length})`
+                `${kindTab === 'all' ? 'প্রকাশিত ও সিংককৃত জব সার্কুলার' : kindLabels[kindTab]} (${filteredCirculars.length})`,
+                `${kindTab === 'all' ? 'Published & Synced Circulars' : kindLabels[kindTab]} (${filteredCirculars.length})`
               )}
             </h3>
             <span className="text-xs text-slate-400">
@@ -1369,6 +1518,21 @@ export const AdminJobCircularManager: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setEditingId(null);
+                setForm({
+                  ...EMPTY_FORM,
+                  circularKind: kindTab === 'all' ? 'govt' : kindTab,
+                });
+                selectAdminPage('editor');
+              }}
+              className="min-h-[34px] px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5 shrink-0" />
+              <span>{bn('নতুন সার্কুলার', 'New Circular')}</span>
+            </button>
             <button
               type="button"
               disabled={batchUpdatingRows}
@@ -1386,6 +1550,29 @@ export const AdminJobCircularManager: React.FC = () => {
                   : bn('সব রো আপডেট', 'Sync All Rows')}
               </span>
             </button>
+          </div>
+        </div>
+
+        {/* Category Sub-Pages + Source Filter Row */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-1 border-b border-[#174a35]/80">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+            {(['all', 'govt', 'private', 'admit_card', 'notice'] as const).map((k) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => selectKindTab(k)}
+                className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-bold border transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+                  kindTab === k
+                    ? 'bg-amber-400 border-amber-300 text-slate-950'
+                    : 'bg-[#062317] border-[#1e5c42]/70 text-slate-300 hover:text-white'
+                }`}
+              >
+                {kindTabLabels[k]} ({kindCounts[k]})
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
             {(
               [
                 { id: 'all', label: bn('সবগুলো', 'All') },
@@ -1600,6 +1787,7 @@ export const AdminJobCircularManager: React.FC = () => {
           </div>
         )}
       </section>
+      )}
     </div>
   );
 };
